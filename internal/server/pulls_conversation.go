@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"go.laravel.com/web"
 	"net/http"
 	"net/url"
 	"sort"
@@ -395,53 +396,45 @@ func timeOrZero(t *time.Time) time.Time {
 // handlePullConversation reads a PR conversation for a github.com PR URL.
 // POST is used for the same reason as /api/pulls/resolve: the URL stays out of
 // query strings and logs.
-func (s *Server) handlePullConversation(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handlePullConversation(r *web.Request) *web.Response {
 	var req struct {
 		URL string `json:"url"`
 	}
-	if err := decodePullJSON(r, &req); err != nil {
-		writePullError(w, err)
-		return
+	if err := decodePullJSON(r.Request, &req); err != nil {
+		return writePullError(err)
 	}
 	target, err := parsePullTarget(req.URL)
 	if err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
 	if target.Kind != "pull" {
-		writePullError(w, newPullClientError(http.StatusBadRequest, "invalid_url", "conversation reads require a pull request URL: github.com/{owner}/{repo}/pull/{number}"))
-		return
+		return writePullError(newPullClientError(http.StatusBadRequest, "invalid_url", "conversation reads require a pull request URL: github.com/{owner}/{repo}/pull/{number}"))
 	}
 	provider, err := s.pullProvider()
 	if err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
 	conversation, err := loadPullConversation(r.Context(), provider, target)
 	if err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
-	writeJSON(w, http.StatusOK, conversation)
+	return jsonResponse(http.StatusOK, conversation)
 }
 
 // handlePullProjectConversation reads the conversation for a saved PR project.
 // The stored manifest supplies the target, so the client never sends a URL.
-func (s *Server) handlePullProjectConversation(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handlePullProjectConversation(r *web.Request) *web.Response {
 	manifest, ok := s.pullProjectManifest(r.PathValue("projectID"))
 	if !ok {
-		writePullError(w, newPullClientError(http.StatusNotFound, "not_pull_project", "project is not a pull request project"))
-		return
+		return writePullError(newPullClientError(http.StatusNotFound, "not_pull_project", "project is not a pull request project"))
 	}
 	provider, err := s.pullProvider()
 	if err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
 	conversation, err := loadPullConversation(r.Context(), provider, manifest.Target)
 	if err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
-	writeJSON(w, http.StatusOK, conversation)
+	return jsonResponse(http.StatusOK, conversation)
 }

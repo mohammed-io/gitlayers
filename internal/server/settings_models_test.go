@@ -15,14 +15,12 @@ func TestModelSettingsRoundTripOverHTTP(t *testing.T) {
 	body := `{"defaultProvider":"codex","defaultModel":"gpt-a","defaultEffort":"high",
 		"steps":{"review":{"provider":"claude","model":"","effort":""}},
 		"providers":{"claude":{"model":"claude-b","effort":"low","steps":{"describe":{"model":"c-d","effort":""}}}}}`
-	put := httptest.NewRecorder()
-	s.putModelSettings(put, httptest.NewRequest(http.MethodPut, "/api/settings/models", strings.NewReader(body)))
+	put := callHandler(s.putModelSettings, httptest.NewRequest(http.MethodPut, "/api/settings/models", strings.NewReader(body)))
 	if put.Code != http.StatusOK {
 		t.Fatalf("PUT status = %d body %s", put.Code, put.Body.String())
 	}
 
-	get := httptest.NewRecorder()
-	s.getModelSettings(get, httptest.NewRequest(http.MethodGet, "/api/settings/models", nil))
+	get := callHandler(s.getModelSettings, httptest.NewRequest(http.MethodGet, "/api/settings/models", nil))
 	var got struct {
 		DefaultProvider string `json:"defaultProvider"`
 		DefaultModel    string `json:"defaultModel"`
@@ -62,8 +60,7 @@ func TestPutModelSettingsRejectsBadInput(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			rec := httptest.NewRecorder()
-			s.putModelSettings(rec, httptest.NewRequest(http.MethodPut, "/api/settings/models", strings.NewReader(tc.body)))
+			rec := callHandler(s.putModelSettings, httptest.NewRequest(http.MethodPut, "/api/settings/models", strings.NewReader(tc.body)))
 			if rec.Code != tc.code {
 				t.Errorf("status = %d, want %d (body %s)", rec.Code, tc.code, rec.Body.String())
 			}
@@ -74,7 +71,7 @@ func TestPutModelSettingsRejectsBadInput(t *testing.T) {
 // PUT goes through the same Host/Origin guard as every mutating route.
 func TestModelSettingsPutIsOriginGuarded(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	handler := withRequestGuards("127.0.0.1", "55492", http.HandlerFunc((&Server{}).putModelSettings))
+	handler := withRequestGuards("127.0.0.1", "55492", asHTTP((&Server{}).putModelSettings))
 	const body = `{"defaultProvider":"agy"}`
 
 	cases := map[string]struct {

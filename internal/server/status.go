@@ -1,6 +1,7 @@
 package server
 
 import (
+	"go.laravel.com/web"
 	"net/http"
 	"time"
 
@@ -46,8 +47,8 @@ type statusResponse struct {
 	Projects []statusProject `json:"projects"`
 }
 
-func (s *Server) status(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.buildStatus())
+func (s *Server) status(r *web.Request) *web.Response {
+	return jsonResponse(http.StatusOK, s.buildStatus())
 }
 
 // buildStatus assembles the summary. Every query is best-effort like the

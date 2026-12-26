@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go.laravel.com/web"
 	"io"
 	"net/http"
 	"os"
@@ -90,14 +91,13 @@ func fileExists(path string) bool {
 	return err == nil && !st.IsDir()
 }
 
-func (s *Server) pipelineFor(w http.ResponseWriter, r *http.Request, projectID string) {
+func (s *Server) pipelineFor(r *web.Request, projectID string) *web.Response {
 	if _, ok := s.project(projectID); !ok {
-		writeError(w, http.StatusNotFound, errors.New("project not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("project not found"))
 	}
 	snapshot := s.Pipeline.Snapshot(projectID)
 	s.Pipeline.MarkStale(r.Context(), projectID, &snapshot)
-	writeJSON(w, http.StatusOK, snapshot)
+	return jsonResponse(http.StatusOK, snapshot)
 }
 
 // hasStoredRun reports whether the project has any pipeline run row. A
@@ -107,10 +107,9 @@ func (s *Server) hasStoredRun(projectID string) bool {
 	return err != nil || len(runs) > 0
 }
 
-func (s *Server) pipelineRetryFor(w http.ResponseWriter, r *http.Request, projectID string) {
+func (s *Server) pipelineRetryFor(r *web.Request, projectID string) *web.Response {
 	if _, ok := s.project(projectID); !ok {
-		writeError(w, http.StatusNotFound, errors.New("project not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("project not found"))
 	}
 	var req struct {
 		Pass string `json:"pass"`
@@ -124,21 +123,18 @@ func (s *Server) pipelineRetryFor(w http.ResponseWriter, r *http.Request, projec
 	}
 	mode, err := runner.ParseRetryMode(req.Mode)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
+		return errorResponse(http.StatusBadRequest, err)
 	}
 	var from layergen.PassName
 	switch req.Pass {
 	case "", "layers", "describe", "security", "review", "diagrams", "deps":
 		from = layergen.PassName(req.Pass)
 	default:
-		writeError(w, http.StatusBadRequest, errors.New("pass must be layers, describe, security, review, diagrams, or empty"))
-		return
+		return errorResponse(http.StatusBadRequest, errors.New("pass must be layers, describe, security, review, diagrams, or empty"))
 	}
 
 	if opts, err := s.pipelineOptions(); err == nil && from != "" && opts.DisabledPasses[from] {
-		writeError(w, http.StatusConflict, fmt.Errorf("pass %s is disabled in the configuration", from))
-		return
+		return errorResponse(http.StatusConflict, fmt.Errorf("pass %s is disabled in the configuration", from))
 	}
 	// A named pass retry never starts a new run once the project has one:
 	// with no live pipeline it rebuilds the stored run (Runner.RetryPass).
@@ -150,24 +146,19 @@ func (s *Server) pipelineRetryFor(w http.ResponseWriter, r *http.Request, projec
 		// fills RepoPath/BaseRef/OutDir from the project and defaults.
 		opts, err := s.pipelineOptions()
 		if err != nil {
-			writeError(w, http.StatusUnprocessableEntity, err)
-			return
+			return errorResponse(http.StatusUnprocessableEntity, err)
 		}
 		pipe, err := s.StartPipeline(r.Context(), projectID, opts)
 		if errors.Is(err, layergen.ErrEmptyDiff) {
-			writeJSON(w, http.StatusOK, map[string]string{"status": "empty", "message": "no differences to review"})
-			return
+			return jsonResponse(http.StatusOK, map[string]string{"status": "empty", "message": "no differences to review"})
 		}
 		if errors.Is(err, runner.ErrAlreadyStarting) {
-			writeError(w, http.StatusConflict, errors.New("a pipeline run is already starting"))
-			return
+			return errorResponse(http.StatusConflict, errors.New("a pipeline run is already starting"))
 		}
 		if err != nil || pipe == nil {
-			writeError(w, http.StatusInternalServerError, errors.New("could not start pipeline"))
-			return
+			return errorResponse(http.StatusInternalServerError, errors.New("could not start pipeline"))
 		}
-		writeJSON(w, http.StatusAccepted, map[string]string{"status": "started"})
-		return
+		return jsonResponse(http.StatusAccepted, map[string]string{"status": "started"})
 	}
 	if from == "" {
 		// Resume-from-first-unfinished re-runs a tail of passes, so it
@@ -176,14 +167,11 @@ func (s *Server) pipelineRetryFor(w http.ResponseWriter, r *http.Request, projec
 		if err := s.Runner.RetryFrom(r.Context(), projectID); err != nil {
 			var busy *runner.PassBusyError
 			if errors.As(err, &busy) {
-				writeError(w, http.StatusConflict, busy)
-				return
+				return errorResponse(http.StatusConflict, busy)
 			}
-			writeError(w, http.StatusServiceUnavailable, errors.New("server is shutting down"))
-			return
+			return errorResponse(http.StatusServiceUnavailable, errors.New("server is shutting down"))
 		}
-		writeJSON(w, http.StatusAccepted, map[string]string{"status": "retrying"})
-		return
+		return jsonResponse(http.StatusAccepted, map[string]string{"status": "retrying"})
 	}
 	// Lone-pass retry: exactly one pass re-runs against the run's
 	// immutable snapshot, even while a different pass is still running.
@@ -192,21 +180,20 @@ func (s *Server) pipelineRetryFor(w http.ResponseWriter, r *http.Request, projec
 		var busy *runner.TargetPassBusyError
 		switch {
 		case errors.As(err, &busy):
-			writeError(w, http.StatusConflict, busy)
+			return errorResponse(http.StatusConflict, busy)
 		case errors.Is(err, runner.ErrDraining):
-			writeError(w, http.StatusServiceUnavailable, errors.New("server is shutting down"))
+			return errorResponse(http.StatusServiceUnavailable, errors.New("server is shutting down"))
 		case errors.Is(err, layergen.ErrNotRehydratable), errors.Is(err, runner.ErrNoLiveRun), errors.Is(err, layergen.ErrPassDisabled):
-			writeError(w, http.StatusConflict, fmt.Errorf("pass %s cannot be retried: %w", from, err))
+			return errorResponse(http.StatusConflict, fmt.Errorf("pass %s cannot be retried: %w", from, err))
 		default:
-			writeError(w, http.StatusInternalServerError, err)
+			return errorResponse(http.StatusInternalServerError, err)
 		}
-		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]string{"status": "retrying", "pass": string(from), "mode": string(mode)})
+	return jsonResponse(http.StatusAccepted, map[string]string{"status": "retrying", "pass": string(from), "mode": string(mode)})
 }
 
-func (s *Server) projectPipeline(w http.ResponseWriter, r *http.Request) {
-	s.pipelineFor(w, r, r.PathValue("projectID"))
+func (s *Server) projectPipeline(r *web.Request) *web.Response {
+	return s.pipelineFor(r, r.PathValue("projectID"))
 }
 
 // projectPipelineLog serves GET /api/projects/{projectID}/change-stack/
@@ -216,41 +203,35 @@ func (s *Server) projectPipeline(w http.ResponseWriter, r *http.Request) {
 // ing second opinions, each under its own header line. Pass is required;
 // a pass that has not logged anything yet answers 404 so the UI can say
 // "waiting for output".
-func (s *Server) projectPipelineLog(w http.ResponseWriter, r *http.Request) {
+func (s *Server) projectPipelineLog(r *web.Request) *web.Response {
 	projectID := r.PathValue("projectID")
 	if _, ok := s.project(projectID); !ok {
-		writeError(w, http.StatusNotFound, errors.New("project not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("project not found"))
 	}
 	pass := r.URL.Query().Get("pass")
 	switch pass {
 	case "layers", "describe", "security", "review", "diagrams":
 	default:
-		writeError(w, http.StatusBadRequest, errors.New("pass must be layers, describe, security, review, or diagrams"))
-		return
+		return errorResponse(http.StatusBadRequest, errors.New("pass must be layers, describe, security, review, or diagrams"))
 	}
 	runs, err := s.store.db.ListRuns(projectID, 1)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
 	if len(runs) == 0 {
-		writeError(w, http.StatusNotFound, errors.New("no pipeline run for project"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("no pipeline run for project"))
 	}
 	run := runs[0]
 	logRec, err := s.store.db.GetPassLog(run.ID, pass)
 	if errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, http.StatusOK, map[string]any{
+		return jsonResponse(http.StatusOK, map[string]any{
 			"pass": pass, "runId": run.RunID, "state": run.State, "log": "", "truncated": false,
 		})
-		return
 	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	return jsonResponse(http.StatusOK, map[string]any{
 		"pass": pass, "runId": run.RunID, "state": run.State,
 		"log": logRec.Log, "truncated": logRec.Truncated, "updatedAt": logRec.UpdatedAt,
 	})
@@ -265,41 +246,35 @@ func (s *Server) projectPipelineLog(w http.ResponseWriter, r *http.Request) {
 // running pass already answers with its live invocation. Pass is required;
 // a pass with no captured invocation yet answers 200 with an empty list
 // so the UI can render the collapsed section from the first paint.
-func (s *Server) projectPipelineInputs(w http.ResponseWriter, r *http.Request) {
+func (s *Server) projectPipelineInputs(r *web.Request) *web.Response {
 	projectID := r.PathValue("projectID")
 	if _, ok := s.project(projectID); !ok {
-		writeError(w, http.StatusNotFound, errors.New("project not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("project not found"))
 	}
 	pass := r.URL.Query().Get("pass")
 	switch pass {
 	case "layers", "describe", "security", "review", "diagrams":
 	default:
-		writeError(w, http.StatusBadRequest, errors.New("pass must be layers, describe, security, review, or diagrams"))
-		return
+		return errorResponse(http.StatusBadRequest, errors.New("pass must be layers, describe, security, review, or diagrams"))
 	}
 	runs, err := s.store.db.ListRuns(projectID, 1)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
 	if len(runs) == 0 {
-		writeError(w, http.StatusNotFound, errors.New("no pipeline run for project"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("no pipeline run for project"))
 	}
 	run := runs[0]
 	invocations, err := s.store.db.GetPassInputs(run.ID, pass)
 	if errors.Is(err, store.ErrNotFound) {
-		writeJSON(w, http.StatusOK, map[string]any{
+		return jsonResponse(http.StatusOK, map[string]any{
 			"pass": pass, "runId": run.RunID, "state": run.State, "invocations": []any{},
 		})
-		return
 	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	return jsonResponse(http.StatusOK, map[string]any{
 		"pass": pass, "runId": run.RunID, "state": run.State, "invocations": invocations,
 	})
 }
@@ -311,11 +286,10 @@ func (s *Server) projectPipelineInputs(w http.ResponseWriter, r *http.Request) {
 // passes fail with the cancellation reason, and the run lands in the
 // store as errored — retryable like any other failure. Answers 409 when
 // nothing is running.
-func (s *Server) projectPipelineStop(w http.ResponseWriter, r *http.Request) {
+func (s *Server) projectPipelineStop(r *web.Request) *web.Response {
 	projectID := r.PathValue("projectID")
 	if _, ok := s.project(projectID); !ok {
-		writeError(w, http.StatusNotFound, errors.New("project not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("project not found"))
 	}
 	// {"pass": "<name>"} stops that one pass; an empty body stops the run.
 	var req struct {
@@ -323,8 +297,7 @@ func (s *Server) projectPipelineStop(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Body != nil {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
-			writeError(w, http.StatusBadRequest, fmt.Errorf("decode stop request: %w", err))
-			return
+			return errorResponse(http.StatusBadRequest, fmt.Errorf("decode stop request: %w", err))
 		}
 	}
 	if req.Pass != "" {
@@ -332,23 +305,19 @@ func (s *Server) projectPipelineStop(w http.ResponseWriter, r *http.Request) {
 		switch pass {
 		case layergen.PassLayers, layergen.PassDescribe, layergen.PassSecurity, layergen.PassReview, layergen.PassDiagrams, layergen.PassDeps:
 		default:
-			writeError(w, http.StatusBadRequest, errors.New("pass must be layers, describe, security, review, or diagrams"))
-			return
+			return errorResponse(http.StatusBadRequest, errors.New("pass must be layers, describe, security, review, or diagrams"))
 		}
 		if err := s.Runner.CancelPass(projectID, pass); err != nil {
-			writeError(w, http.StatusConflict, fmt.Errorf("pass %s is not running", pass))
-			return
+			return errorResponse(http.StatusConflict, fmt.Errorf("pass %s is not running", pass))
 		}
-		writeJSON(w, http.StatusAccepted, map[string]string{"status": "stopping", "pass": req.Pass})
-		return
+		return jsonResponse(http.StatusAccepted, map[string]string{"status": "stopping", "pass": req.Pass})
 	}
 	if s.Runner.CancelProject(projectID) == 0 {
-		writeError(w, http.StatusConflict, errors.New("no pipeline run in progress"))
-		return
+		return errorResponse(http.StatusConflict, errors.New("no pipeline run in progress"))
 	}
-	writeJSON(w, http.StatusAccepted, map[string]string{"status": "stopping"})
+	return jsonResponse(http.StatusAccepted, map[string]string{"status": "stopping"})
 }
 
-func (s *Server) projectPipelineRetry(w http.ResponseWriter, r *http.Request) {
-	s.pipelineRetryFor(w, r, r.PathValue("projectID"))
+func (s *Server) projectPipelineRetry(r *web.Request) *web.Response {
+	return s.pipelineRetryFor(r, r.PathValue("projectID"))
 }

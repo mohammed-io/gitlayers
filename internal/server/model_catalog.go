@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go.laravel.com/web"
 	"io"
 	"net/http"
 	"os"
@@ -134,19 +135,17 @@ var modelCatalogCache = newCatalogCache(catalogCacheTTL)
 // modelCatalog serves GET /api/settings/models/{provider}. ?refresh=1
 // bypasses the cache. Unknown providers are 404; probe failures are 200
 // with source "unavailable".
-func (s *Server) modelCatalog(w http.ResponseWriter, r *http.Request) {
+func (s *Server) modelCatalog(r *web.Request) *web.Response {
 	provider := r.PathValue("provider")
 	if _, ok := acpSpecs[provider]; !ok {
-		http.Error(w, "unknown provider", http.StatusNotFound)
-		return
+		return textResponse(http.StatusNotFound, "unknown provider")
 	}
 	refresh := r.URL.Query().Get("refresh") == "1"
 	resp := modelCatalogCache.get(provider, refresh, func() catalogResponse {
 		// Background context: a client disconnect must not cache a cancelled probe.
 		return fetchProviderCatalog(context.Background(), provider)
 	})
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(resp)
+	return jsonResponse(http.StatusOK, resp)
 }
 
 type cachedCatalog struct {

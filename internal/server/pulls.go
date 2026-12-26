@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go.laravel.com/web"
 	"io"
 	"net/http"
 	"net/url"
@@ -295,7 +296,7 @@ func newPullClientError(status int, code, message string) *PullProviderError {
 	return &PullProviderError{Status: status, Code: code, Message: message}
 }
 
-func writePullError(w http.ResponseWriter, err error) {
+func writePullError(err error) *web.Response {
 	var pe *PullProviderError
 	if errors.As(err, &pe) {
 		status := pe.Status
@@ -315,10 +316,9 @@ func writePullError(w http.ResponseWriter, err error) {
 		if code == "" {
 			code = "error"
 		}
-		writeJSON(w, status, map[string]string{"error": pe.Message, "code": code})
-		return
+		return jsonResponse(status, map[string]string{"error": pe.Message, "code": code})
 	}
-	writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error(), "code": "internal_error"})
+	return jsonResponse(http.StatusInternalServerError, map[string]string{"error": err.Error(), "code": "internal_error"})
 }
 
 type pullState struct {
@@ -516,21 +516,18 @@ func normalizeListOptions(opts PullListOptions, defaultState string) PullListOpt
 	return opts
 }
 
-func (s *Server) handlePullResolve(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handlePullResolve(r *web.Request) *web.Response {
 	var req pullResolveRequest
-	if err := decodePullJSON(r, &req); err != nil {
-		writePullError(w, err)
-		return
+	if err := decodePullJSON(r.Request, &req); err != nil {
+		return writePullError(err)
 	}
 	target, err := parsePullTarget(req.URL)
 	if err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
 	provider, err := s.pullProvider()
 	if err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
 	switch target.Kind {
 	case "pulls", "stacks":
@@ -539,37 +536,31 @@ func (s *Server) handlePullResolve(w http.ResponseWriter, r *http.Request) {
 			state = "open"
 		}
 		if state != "open" && state != "closed" && state != "all" {
-			writePullError(w, newPullClientError(http.StatusBadRequest, "invalid_state", "state must be open, closed, or all"))
-			return
+			return writePullError(newPullClientError(http.StatusBadRequest, "invalid_state", "state must be open, closed, or all"))
 		}
 		if req.Page < 0 || req.PerPage < 0 || req.PerPage > pullMaxPerPage {
-			writePullError(w, newPullClientError(http.StatusBadRequest, "invalid_pagination", "page must be >= 1 and perPage must be between 1 and 100"))
-			return
+			return writePullError(newPullClientError(http.StatusBadRequest, "invalid_pagination", "page must be >= 1 and perPage must be between 1 and 100"))
 		}
 		if _, err := pullScopeQualifier(req.Scope); err != nil {
-			writePullError(w, err)
-			return
+			return writePullError(err)
 		}
 		if target.Kind == "stacks" && strings.TrimSpace(req.Scope) != "" {
-			writePullError(w, newPullClientError(http.StatusBadRequest, "invalid_scope", "scope applies to pull request lists only"))
-			return
+			return writePullError(newPullClientError(http.StatusBadRequest, "invalid_scope", "scope applies to pull request lists only"))
 		}
 		opts := normalizeListOptions(PullListOptions{State: state, Page: req.Page, PerPage: req.PerPage}, "open")
 		result, err := resolvePullRepo(r.Context(), provider, target, opts, req.Scope)
 		if err != nil {
-			writePullError(w, err)
-			return
+			return writePullError(err)
 		}
-		writeJSON(w, http.StatusOK, result)
+		return jsonResponse(http.StatusOK, result)
 	case "pull":
 		result, err := resolvePullDetail(r.Context(), provider, target)
 		if err != nil {
-			writePullError(w, err)
-			return
+			return writePullError(err)
 		}
-		writeJSON(w, http.StatusOK, result)
+		return jsonResponse(http.StatusOK, result)
 	default:
-		writePullError(w, newPullClientError(http.StatusBadRequest, "invalid_url", "unsupported pull request URL"))
+		return writePullError(newPullClientError(http.StatusBadRequest, "invalid_url", "unsupported pull request URL"))
 	}
 }
 
@@ -948,39 +939,33 @@ func pullErrorMessage(err error) string {
 	return err.Error()
 }
 
-func (s *Server) handlePullOpen(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handlePullOpen(r *web.Request) *web.Response {
 	var req pullOpenRequest
-	if err := decodePullJSON(r, &req); err != nil {
-		writePullError(w, err)
-		return
+	if err := decodePullJSON(r.Request, &req); err != nil {
+		return writePullError(err)
 	}
 	target, err := parsePullTarget(req.URL)
 	if err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
 	if target.Kind != "pull" {
-		writePullError(w, newPullClientError(http.StatusBadRequest, "invalid_url", "open requires a pull request URL (github.com/{owner}/{repo}/pull/{number})"))
-		return
+		return writePullError(newPullClientError(http.StatusBadRequest, "invalid_url", "open requires a pull request URL (github.com/{owner}/{repo}/pull/{number})"))
 	}
 	provider, err := s.pullProvider()
 	if err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
 	ctx := r.Context()
 	detail, err := provider.GetPullRequest(ctx, target.Owner, target.Repo, target.Number)
 	if err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
 	if detail.URL == "" {
 		detail.URL = target.URL
 	}
 	commits, err := provider.ListPullCommits(ctx, target.Owner, target.Repo, target.Number)
 	if err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
 	if commits == nil {
 		commits = []PullCommit{}
@@ -1021,26 +1006,21 @@ func (s *Server) handlePullOpen(w http.ResponseWriter, r *http.Request) {
 		Support:    support,
 	})
 	if err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
 	if jobID != "" {
-		writeJSON(w, http.StatusAccepted, map[string]string{"jobId": jobID})
-		return
+		return jsonResponse(http.StatusAccepted, map[string]string{"jobId": jobID})
 	}
 	if strings.TrimSpace(rawDiff) == "" {
-		writePullError(w, newPullClientError(http.StatusUnprocessableEntity, "empty_diff", "pull request has no reviewable diff"))
-		return
+		return writePullError(newPullClientError(http.StatusUnprocessableEntity, "empty_diff", "pull request has no reviewable diff"))
 	}
 	if len(rawDiff) > maxPullDiffBytes {
-		writePullError(w, newPullClientError(http.StatusRequestEntityTooLarge, "diff_too_large", "pull request diff is too large"))
-		return
+		return writePullError(newPullClientError(http.StatusRequestEntityTooLarge, "diff_too_large", "pull request diff is too large"))
 	}
 	remoteHash := sha256String(rawDiff)
 	root, err := s.pullWorkspaceRoot()
 	if err != nil {
-		writePullError(w, newPullClientError(http.StatusInternalServerError, "workspace_error", err.Error()))
-		return
+		return writePullError(newPullClientError(http.StatusInternalServerError, "workspace_error", err.Error()))
 	}
 	fetchedAt := time.Now().UTC()
 	workspace, branch, reusedCheckout, err := ensurePullWorkspace(pullWorkspaceRequest{
@@ -1055,21 +1035,18 @@ func (s *Server) handlePullOpen(w http.ResponseWriter, r *http.Request) {
 		FetchedAt:       fetchedAt,
 	})
 	if err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
 	row, err := s.registerProjectRow(ctx, workspace, store.ProjectPinned)
 	if err != nil {
-		writePullError(w, newPullClientError(http.StatusInternalServerError, "project_error", "register pull project: "+err.Error()))
-		return
+		return writePullError(newPullClientError(http.StatusInternalServerError, "project_error", "register pull project: "+err.Error()))
 	}
 	project := storeProject(row)
 	// The stored snapshot is the review input; it is never regenerated from git.
 	raw := rawDiff
 	session, reusedSession, err := s.ensurePullSession(ctx, project.ID, workspace, detail, raw, provider.Name())
 	if err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
 	// The snapshot is in place: generation may start now, in the background.
 	s.autoGenerateInBackground(project.ID, true)
@@ -1095,7 +1072,7 @@ func (s *Server) handlePullOpen(w http.ResponseWriter, r *http.Request) {
 		Warnings: warnings,
 		Notices:  notices,
 	}
-	writeJSON(w, http.StatusOK, result)
+	return jsonResponse(http.StatusOK, result)
 }
 
 func sha256String(s string) string {
@@ -1185,14 +1162,13 @@ func (s *Server) ensurePullSession(ctx context.Context, projectID, workspace str
 	return wireSession(row, workspace), false, nil
 }
 
-func (s *Server) handlePullProject(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handlePullProject(r *web.Request) *web.Response {
 	projectID := r.PathValue("projectID")
 	manifest, ok := s.pullProjectManifest(projectID)
 	if !ok {
-		writePullError(w, newPullClientError(http.StatusNotFound, "not_pull_project", "project is not a pull request project"))
-		return
+		return writePullError(newPullClientError(http.StatusNotFound, "not_pull_project", "project is not a pull request project"))
 	}
-	writeJSON(w, http.StatusOK, struct {
+	return jsonResponse(http.StatusOK, struct {
 		ProjectID string `json:"projectId"`
 		pullProjectManifest
 	}{

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go.laravel.com/web"
 	"net/http"
 	"time"
 
@@ -76,8 +77,8 @@ type sentComment struct {
 }
 
 // projectSendFeedbackToAgent adapts the route to the project-scoped helper.
-func (s *Server) projectSendFeedbackToAgent(w http.ResponseWriter, r *http.Request) {
-	s.sendFeedbackToFor(w, r, r.PathValue("projectID"))
+func (s *Server) projectSendFeedbackToAgent(r *web.Request) *web.Response {
+	return s.sendFeedbackToFor(r, r.PathValue("projectID"))
 }
 
 // sendFeedbackToFor gates human comments to the review agent: every named
@@ -86,20 +87,18 @@ func (s *Server) projectSendFeedbackToAgent(w http.ResponseWriter, r *http.Reque
 // to the event log. Unknown or foreign comment ids fail the whole request;
 // already-sent or resolved comments are skipped, so a retried send stays
 // idempotent.
-func (s *Server) sendFeedbackToFor(w http.ResponseWriter, r *http.Request, projectID string) {
+func (s *Server) sendFeedbackToFor(r *web.Request, projectID string) *web.Response {
 	sessionID := r.PathValue("id")
 	_, comments, ok := s.sessionRow(projectID, sessionID)
 	if !ok {
-		writeError(w, http.StatusNotFound, errors.New("session not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("session not found"))
 	}
 
 	var req struct {
 		CommentIDs []string `json:"commentIds"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
+		return errorResponse(http.StatusBadRequest, err)
 	}
 
 	byID := make(map[string]store.Comment, len(comments))
@@ -108,8 +107,7 @@ func (s *Server) sendFeedbackToFor(w http.ResponseWriter, r *http.Request, proje
 	}
 	alreadySent, err := sentIDsBySession(s.store.db, sessionID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
 
 	now := time.Now().UTC()
@@ -119,8 +117,7 @@ func (s *Server) sendFeedbackToFor(w http.ResponseWriter, r *http.Request, proje
 	for _, id := range req.CommentIDs {
 		comment, ok := byID[id]
 		if !ok {
-			writeError(w, http.StatusNotFound, fmt.Errorf("comment %s not found in session %s", id, sessionID))
-			return
+			return errorResponse(http.StatusNotFound, fmt.Errorf("comment %s not found in session %s", id, sessionID))
 		}
 		// Resolved comments need no agent, and re-sending is a no-op.
 		if comment.Resolved || alreadySent[id] {
@@ -130,8 +127,7 @@ func (s *Server) sendFeedbackToFor(w http.ResponseWriter, r *http.Request, proje
 		if _, err := s.store.db.Exec(
 			`UPDATE comments SET sent_at = ? WHERE id = ?`, now.Unix(), id,
 		); err != nil {
-			writeError(w, http.StatusInternalServerError, err)
-			return
+			return errorResponse(http.StatusInternalServerError, err)
 		}
 		sent = append(sent, sentComment{
 			ID:        comment.ID,
@@ -147,12 +143,11 @@ func (s *Server) sendFeedbackToFor(w http.ResponseWriter, r *http.Request, proje
 
 	if len(sent) > 0 {
 		if err := s.publishFeedbackSent(projectID, sessionID, sentIDs, sent, now); err != nil {
-			writeError(w, http.StatusInternalServerError, err)
-			return
+			return errorResponse(http.StatusInternalServerError, err)
 		}
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	return jsonResponse(http.StatusOK, map[string]any{
 		"status":       "sent",
 		"sessionId":    sessionID,
 		"sent":         sentIDs,
@@ -209,29 +204,27 @@ type PendingFeedback struct {
 }
 
 // projectPendingFeedback adapts the route to the project-scoped helper.
-func (s *Server) projectPendingFeedback(w http.ResponseWriter, r *http.Request) {
-	s.pendingFeedbackFor(w, r, r.PathValue("projectID"))
+func (s *Server) projectPendingFeedback(r *web.Request) *web.Response {
+	return s.pendingFeedbackFor(r, r.PathValue("projectID"))
 }
 
 // pendingFeedbackFor serves the session's gated feedback queue. The gate
 // lives in the WHERE clause: only sent_at IS NOT NULL AND resolved = 0
 // rows leave the server, so an agent polling this endpoint can never see
 // (or resolve) comments the reviewer kept to themselves.
-func (s *Server) pendingFeedbackFor(w http.ResponseWriter, r *http.Request, projectID string) {
+func (s *Server) pendingFeedbackFor(r *web.Request, projectID string) *web.Response {
 	sessionID := r.PathValue("id")
 	row, _, ok := s.sessionRow(projectID, sessionID)
 	if !ok {
-		writeError(w, http.StatusNotFound, errors.New("session not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("session not found"))
 	}
 
 	comments, err := pendingComments(s.store.db, sessionID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
 
-	staleness := s.StalenessFor(r, projectID, row)
+	staleness := s.StalenessFor(r.Request, projectID, row)
 	status := CommentStatusStale
 	if staleness == StalenessFresh {
 		status = CommentStatusFresh
@@ -240,7 +233,7 @@ func (s *Server) pendingFeedbackFor(w http.ResponseWriter, r *http.Request, proj
 		comments[i].Status = status
 	}
 
-	writeJSON(w, http.StatusOK, PendingFeedback{
+	return jsonResponse(http.StatusOK, PendingFeedback{
 		SessionID: sessionID,
 		Staleness: staleness,
 		Summary:   row.Summary,
@@ -364,25 +357,23 @@ type AppliedFeedback struct {
 }
 
 // projectFeedbackApplied adapts the route to the project-scoped helper.
-func (s *Server) projectFeedbackApplied(w http.ResponseWriter, r *http.Request) {
-	s.markFeedbackAppliedFor(w, r, r.PathValue("projectID"))
+func (s *Server) projectFeedbackApplied(r *web.Request) *web.Response {
+	return s.markFeedbackAppliedFor(r, r.PathValue("projectID"))
 }
 
 // markFeedbackAppliedFor records the agent's apply note for one comment as
 // a feedback_applied event — the "applied by agent: <note>" line in the
 // UI's comment feed. Resolution itself stays with the existing resolve
 // endpoint; this only records the note, so the MCP tool calls both.
-func (s *Server) markFeedbackAppliedFor(w http.ResponseWriter, r *http.Request, projectID string) {
+func (s *Server) markFeedbackAppliedFor(r *web.Request, projectID string) *web.Response {
 	sessionID := r.PathValue("id")
 	feedbackID := r.PathValue("feedbackID")
 	if _, _, ok := s.sessionRow(projectID, sessionID); !ok {
-		writeError(w, http.StatusNotFound, errors.New("session not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("session not found"))
 	}
 	comment, err := s.store.db.GetComment(feedbackID)
 	if err != nil || comment.SessionID != sessionID || comment.ProjectID != projectID {
-		writeError(w, http.StatusNotFound, errors.New("feedback not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("feedback not found"))
 	}
 
 	var req struct {
@@ -390,55 +381,49 @@ func (s *Server) markFeedbackAppliedFor(w http.ResponseWriter, r *http.Request, 
 		TestEvidence string `json:"testEvidence"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
+		return errorResponse(http.StatusBadRequest, err)
 	}
 
 	now := time.Now().UTC()
 	if err := s.store.db.SetCommentApplied(feedbackID, req.Note, req.TestEvidence, now); err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
 	payload, err := json.Marshal(feedbackAppliedPayload{
 		CommentID: feedbackID, Note: req.Note, TestEvidence: req.TestEvidence,
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
 	seq, err := s.store.db.PublishEvent(EventFeedbackApplied, projectID, sessionID, payload)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
 	s.store.notify(ReviewEvent{
 		Seq: seq, Type: EventFeedbackApplied,
 		ProjectID: projectID, SessionID: sessionID, CreatedAt: now,
 	})
-	writeJSON(w, http.StatusOK, map[string]any{
+	return jsonResponse(http.StatusOK, map[string]any{
 		"status": "recorded", "commentId": feedbackID, "seq": seq,
 		"verification": "pending",
 	})
 }
 
 // projectListAppliedFeedback adapts the route to the project-scoped helper.
-func (s *Server) projectListAppliedFeedback(w http.ResponseWriter, r *http.Request) {
-	s.listAppliedFeedbackFor(w, r, r.PathValue("projectID"))
+func (s *Server) projectListAppliedFeedback(r *web.Request) *web.Response {
+	return s.listAppliedFeedbackFor(r, r.PathValue("projectID"))
 }
 
 // listAppliedFeedbackFor lists the session's feedback_applied events in
 // sequence order — the UI's per-comment "applied by agent" notes.
-func (s *Server) listAppliedFeedbackFor(w http.ResponseWriter, r *http.Request, projectID string) {
+func (s *Server) listAppliedFeedbackFor(r *web.Request, projectID string) *web.Response {
 	sessionID := r.PathValue("id")
 	if _, _, ok := s.sessionRow(projectID, sessionID); !ok {
-		writeError(w, http.StatusNotFound, errors.New("session not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("session not found"))
 	}
 
 	rows, err := s.store.db.ListEventsBySession(sessionID, 0)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
 	out := []AppliedFeedback{}
 	current := map[string]store.Comment{}
@@ -476,7 +461,7 @@ func (s *Server) listAppliedFeedbackFor(w http.ResponseWriter, r *http.Request, 
 		}
 		out = append(out, entry)
 	}
-	writeJSON(w, http.StatusOK, out)
+	return jsonResponse(http.StatusOK, out)
 }
 
 // feedbackVerifiedPayload is stored in a feedback_verified event.
@@ -488,28 +473,25 @@ type feedbackVerifiedPayload struct {
 }
 
 // projectVerifyFeedback adapts the route to the project-scoped helper.
-func (s *Server) projectVerifyFeedback(w http.ResponseWriter, r *http.Request) {
-	s.verifyFeedbackFor(w, r, r.PathValue("projectID"))
+func (s *Server) projectVerifyFeedback(r *web.Request) *web.Response {
+	return s.verifyFeedbackFor(r, r.PathValue("projectID"))
 }
 
 // verifyFeedbackFor records the human reviewer's verdict on an applied
 // feedback comment: verified keeps it resolved, reopened returns it to the
 // agent's pending queue. Human-only — no MCP tool calls this.
-func (s *Server) verifyFeedbackFor(w http.ResponseWriter, r *http.Request, projectID string) {
+func (s *Server) verifyFeedbackFor(r *web.Request, projectID string) *web.Response {
 	sessionID := r.PathValue("id")
 	feedbackID := r.PathValue("feedbackID")
 	if _, ok := s.project(projectID); !ok {
-		writeError(w, http.StatusNotFound, errors.New("project not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("project not found"))
 	}
 	if _, _, ok := s.sessionRow(projectID, sessionID); !ok {
-		writeError(w, http.StatusNotFound, errors.New("session not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("session not found"))
 	}
 	comment, err := s.store.db.GetComment(feedbackID)
 	if err != nil || comment.SessionID != sessionID || comment.ProjectID != projectID {
-		writeError(w, http.StatusNotFound, errors.New("feedback not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("feedback not found"))
 	}
 
 	var req struct {
@@ -517,27 +499,22 @@ func (s *Server) verifyFeedbackFor(w http.ResponseWriter, r *http.Request, proje
 		Note   string `json:"note"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
+		return errorResponse(http.StatusBadRequest, err)
 	}
 	if req.Status != "verified" && req.Status != "reopened" {
-		writeError(w, http.StatusBadRequest, errors.New("status must be verified or reopened"))
-		return
+		return errorResponse(http.StatusBadRequest, errors.New("status must be verified or reopened"))
 	}
 	if comment.AppliedAt == nil {
-		writeError(w, http.StatusConflict, errors.New("feedback has not been applied yet"))
-		return
+		return errorResponse(http.StatusConflict, errors.New("feedback has not been applied yet"))
 	}
 
 	now := time.Now().UTC()
 	if err := s.store.db.VerifyComment(feedbackID, req.Status, req.Note, now); err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
 	updated, err := s.store.db.GetComment(feedbackID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
 	payload := feedbackVerifiedPayload{CommentID: feedbackID, Status: req.Status, Note: req.Note}
 	if req.Status == "verified" {
@@ -546,13 +523,11 @@ func (s *Server) verifyFeedbackFor(w http.ResponseWriter, r *http.Request, proje
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
 	seq, err := s.store.db.PublishEvent(EventFeedbackVerified, projectID, sessionID, encoded)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
 	s.store.notify(ReviewEvent{
 		Seq: seq, Type: EventFeedbackVerified,
@@ -564,7 +539,7 @@ func (s *Server) verifyFeedbackFor(w http.ResponseWriter, r *http.Request, proje
 	if ok {
 		progress = s.buildHunkCatalog(r.Context(), projectID, row, comments).Progress
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	return jsonResponse(http.StatusOK, map[string]any{
 		"status":           req.Status,
 		"commentId":        feedbackID,
 		"resolved":         updated.Resolved,

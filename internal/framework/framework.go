@@ -8,7 +8,9 @@
 package framework
 
 import (
+	"encoding/json"
 	"net/http"
+	"strings"
 
 	laravel "go.laravel.com"
 	"go.laravel.com/config"
@@ -62,15 +64,30 @@ func New(routes Routes) (http.Handler, error) {
 // plainStatusBodies keeps the framework's unmatched-route answers in the
 // plain-text form net/http's ServeMux writes, so a wrong path or method
 // looks the same as it did before the router moved to Laravel.
-func plainStatusBodies(_ *web.Request, res *web.Response, _ error) *web.Response {
-	switch res.Status {
-	case http.StatusNotFound:
+func plainStatusBodies(r *web.Request, res *web.Response, _ error) *web.Response {
+	switch {
+	case res.Status == http.StatusNotFound && !strings.HasPrefix(r.URL.Path, "/api/"):
 		return plainText(res, "404 page not found\n")
-	case http.StatusMethodNotAllowed:
+	case res.Status == http.StatusNotFound:
+		return jsonError(res, http.StatusNotFound, "not found")
+	case res.Status == http.StatusMethodNotAllowed:
 		return plainText(res, "Method Not Allowed\n")
+	case res.Status == http.StatusInternalServerError && strings.HasPrefix(r.URL.Path, "/api/"):
+		// A panicking API handler answers with the JSON error the UI renders.
+		return jsonError(res, http.StatusInternalServerError, "internal server error")
 	default:
 		return res
 	}
+}
+
+// jsonError replaces res with the `{"error": message}` body every API error
+// carries, encoded as the server's own handlers encode it.
+func jsonError(res *web.Response, status int, message string) *web.Response {
+	body, _ := json.Marshal(map[string]string{"error": message})
+	res.Status = status
+	res.Header = http.Header{"Content-Type": {"application/json"}}
+	res.Body = append(body, '\n')
+	return res
 }
 
 // plainText replaces res's body with body as text/plain, keeping the Allow

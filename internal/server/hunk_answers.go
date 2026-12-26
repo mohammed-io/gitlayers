@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go.laravel.com/web"
 	"net/http"
 	"os"
 	"strings"
@@ -327,8 +328,9 @@ func (s *Server) decorateHunkQuestion(q *HunkQuestion) {
 // answer (`done`) or the stored failure (`failed`).
 func (s *Server) projectHunkQuestionStream(w http.ResponseWriter, r *http.Request) {
 	projectID := r.PathValue("projectID")
-	row, _, ok := s.reviewContext(w, r, projectID)
-	if !ok {
+	row, _, failed := s.reviewContext(web.NewRequest(r), projectID)
+	if failed != nil {
+		writeResponse(w, failed)
 		return
 	}
 	questionID := r.PathValue("questionID")

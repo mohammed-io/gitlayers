@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"go.laravel.com/routing"
+	"go.laravel.com/web"
 )
 
 // newTestApp builds the application with one echoing route and one
@@ -112,5 +113,23 @@ func TestRequestBodiesAreNotCutShort(t *testing.T) {
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/upload", strings.NewReader(strings.Repeat("a", size))))
 	if rec.Code != http.StatusOK || rec.Body.String() != strconv.Itoa(size) {
 		t.Fatalf("POST 5 MiB = %d %q, want 200 %d", rec.Code, rec.Body.String(), size)
+	}
+}
+
+// A panicking API handler answers with the JSON 500 the UI renders; a
+// panicking page route is not turned into JSON.
+func TestPanicsOnAPIRoutesAnswerJSON(t *testing.T) {
+	handler, err := New(func(route *routing.Router) {
+		route.Get("/api/boom", func(*web.Request) *web.Response { panic("boom") })
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	rec := serve(handler, http.MethodGet, "/api/boom")
+	if rec.Code != http.StatusInternalServerError || rec.Body.String() != `{"error":"internal server error"}`+"\n" {
+		t.Fatalf("panic on /api = %d %q, want the JSON 500", rec.Code, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+		t.Fatalf("panic Content-Type = %q, want application/json", ct)
 	}
 }
