@@ -1,7 +1,7 @@
 package store
 
 import (
-	"database/sql"
+	"context"
 	"errors"
 	"fmt"
 )
@@ -26,7 +26,7 @@ func (d *DB) UpsertPassACPSession(s PassACPSession) error {
 	if s.ProjectID == "" || s.DiffHash == "" || s.Pass == "" || s.ACPSessionID == "" {
 		return errors.New("store: upsert pass acp session: project, diff hash, pass and session id required")
 	}
-	_, err := d.Exec(`
+	_, err := execRows(d.bind(context.Background()), `
 		INSERT INTO pass_acp_sessions
 			(project_id, diff_hash, pass, bin, model, reasoning, cwd, acp_session_id, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, unixepoch())
@@ -47,20 +47,18 @@ func (d *DB) UpsertPassACPSession(s PassACPSession) error {
 // GetPassACPSession returns the saved session for (project, diff, pass).
 // ok is false when none was recorded.
 func (d *DB) GetPassACPSession(projectID, diffHash, pass string) (PassACPSession, bool, error) {
-	var s PassACPSession
-	err := d.QueryRow(`
+	row, err := selectRow[PassACPSession](d.bind(context.Background()), `
 		SELECT project_id, diff_hash, pass, bin, model, reasoning, cwd, acp_session_id
 		FROM pass_acp_sessions
 		WHERE project_id = ? AND diff_hash = ? AND pass = ?`,
-		projectID, diffHash, pass).Scan(
-		&s.ProjectID, &s.DiffHash, &s.Pass, &s.Bin, &s.Model, &s.Reasoning, &s.Cwd, &s.ACPSessionID)
-	if errors.Is(err, sql.ErrNoRows) {
+		projectID, diffHash, pass)
+	if errors.Is(err, ErrNotFound) {
 		return PassACPSession{}, false, nil
 	}
 	if err != nil {
 		return PassACPSession{}, false, fmt.Errorf("store: get pass acp session: %w", err)
 	}
-	return s, true, nil
+	return row, true, nil
 }
 
 // HunkQuestionOutcome is how the server-side answer for one explanation
@@ -79,7 +77,7 @@ func (d *DB) SetHunkQuestionOutcome(requestID string, o HunkQuestionOutcome) err
 	if o.Forked {
 		forked = 1
 	}
-	_, err := d.Exec(`
+	_, err := execRows(d.bind(context.Background()), `
 		INSERT INTO hunk_question_answers (request_id, forked, error, updated_at)
 		VALUES (?, ?, ?, unixepoch())
 		ON CONFLICT (request_id) DO UPDATE SET
@@ -96,16 +94,19 @@ func (d *DB) SetHunkQuestionOutcome(requestID string, o HunkQuestionOutcome) err
 // GetHunkQuestionOutcome returns the stored outcome; ok is false when the
 // request has never been answered by the server.
 func (d *DB) GetHunkQuestionOutcome(requestID string) (HunkQuestionOutcome, bool, error) {
-	var forked int
-	var o HunkQuestionOutcome
-	err := d.QueryRow(`SELECT forked, error FROM hunk_question_answers WHERE request_id = ?`, requestID).
-		Scan(&forked, &o.Error)
-	if errors.Is(err, sql.ErrNoRows) {
+	row, err := selectRow[hunkOutcomeRow](d.bind(context.Background()),
+		`SELECT forked, error FROM hunk_question_answers WHERE request_id = ?`, requestID)
+	if errors.Is(err, ErrNotFound) {
 		return HunkQuestionOutcome{}, false, nil
 	}
 	if err != nil {
 		return HunkQuestionOutcome{}, false, fmt.Errorf("store: get hunk question outcome: %w", err)
 	}
-	o.Forked = forked == 1
-	return o, true, nil
+	return HunkQuestionOutcome{Forked: row.Forked == 1, Error: row.Error}, true, nil
+}
+
+// hunkOutcomeRow scans a hunk_question_answers row.
+type hunkOutcomeRow struct {
+	Forked int    `db:"forked"`
+	Error  string `db:"error"`
 }
