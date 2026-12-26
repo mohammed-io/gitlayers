@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mohammed-io/letsreview/internal/framework"
@@ -56,8 +57,11 @@ type Server struct {
 	mux router
 	// handler is the Laravel application that serves mux's routes.
 	handler http.Handler
-	store   *Store
-	static  fs.FS
+	// guard is the Host/Origin check for the address being served; nil until
+	// serving starts (see guardedHandler).
+	guard  atomic.Pointer[requestGuard]
+	store  *Store
+	static fs.FS
 	// ownsDB is true when this Server opened its own *store.DB (New): the
 	// database then closes with the server. Stores handed in via
 	// NewWithStore stay owned by their caller.
@@ -906,7 +910,23 @@ func (s *Server) guardedHandler(ln net.Listener) http.Handler {
 		Log.Warn("serving without host pinning", "addr", ln.Addr().String())
 		return s.Handler()
 	}
-	return withRequestGuards(host, port, s.Handler())
+	s.guard.Store(newRequestGuard(host, port))
+	return s.Handler()
+}
+
+// guardMiddleware is the Host/Origin guard as Laravel middleware. The bind
+// target is known only once the listener exists, so the guard reads it from
+// the server per request; until a listener is served (tests calling Handler
+// directly) the middleware passes requests through.
+func (s *Server) guardMiddleware() web.Middleware {
+	return web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
+		if g := s.guard.Load(); g != nil {
+			if res := g.check(r); res != nil {
+				return res
+			}
+		}
+		return next(r)
+	})
 }
 
 // routes builds the Laravel application with every HTTP route registered
@@ -917,7 +937,7 @@ func (s *Server) routes() {
 	handler, err := framework.New(Log, func(route *routing.Router) {
 		s.mux = routeTable{route: route}
 		s.registerRoutes()
-	})
+	}, s.guardMiddleware())
 	if err != nil {
 		panic(fmt.Sprintf("server: build HTTP routes: %v", err))
 	}

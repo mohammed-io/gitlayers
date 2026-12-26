@@ -152,3 +152,22 @@ func TestFrameworkLogsThroughTheGivenLogger(t *testing.T) {
 		t.Fatalf("recovered panic missing from the given logger: %q", logs.String())
 	}
 }
+
+// Middleware given to New runs before routing, so it also answers requests
+// for paths no route matches.
+func TestMiddlewareRunsBeforeRoutingOnEveryPath(t *testing.T) {
+	deny := web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
+		return web.Abort(http.StatusForbidden)
+	})
+	handler, err := New(slog.Default(), func(route *routing.Router) {
+		route.Get("/api/items/{id}", func(*web.Request) *web.Response { return web.Text("ok") })
+	}, deny)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	for _, target := range []string{"/api/items/1", "/nope"} {
+		if rec := serve(handler, http.MethodGet, target); rec.Code != http.StatusForbidden {
+			t.Fatalf("GET %s = %d, want the middleware's 403", target, rec.Code)
+		}
+	}
+}

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"go.laravel.com/web"
+
 	"github.com/mohammed-io/letsreview/internal/store"
 )
 
@@ -197,18 +199,36 @@ func (g *requestGuard) originOK(r *http.Request) bool {
 	return true
 }
 
-// withRequestGuards wraps next with the Host check on every request and the
-// Origin/Referer check on state-changing ones, rejecting mismatches with
-// 403 before the router runs.
+// check applies the guard to one request. It returns the 403 to send, or nil
+// when the request may proceed.
+func (g *requestGuard) check(r *web.Request) *web.Response {
+	if !g.hostOK(r.Host) {
+		return errorResponse(http.StatusForbidden, fmt.Errorf("request host %q is not this server's address", r.Host))
+	}
+	if stateChanging(r.Method) && !g.originOK(r.Request) {
+		return errorResponse(http.StatusForbidden, fmt.Errorf("cross-origin %s rejected: Origin/Referer must be %s", r.Method, net.JoinHostPort(g.bindHost, g.bindPort)))
+	}
+	return nil
+}
+
+// middleware is the guard as Laravel middleware: it runs before routing on
+// every request.
+func (g *requestGuard) middleware() web.Middleware {
+	return web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
+		if res := g.check(r); res != nil {
+			return res
+		}
+		return next(r)
+	})
+}
+
+// withRequestGuards wraps next with the guard, for handlers served outside the
+// Laravel application.
 func withRequestGuards(bindHost, bindPort string, next http.Handler) http.Handler {
 	g := newRequestGuard(bindHost, bindPort)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !g.hostOK(r.Host) {
-			writeError(w, http.StatusForbidden, fmt.Errorf("request host %q is not this server's address", r.Host))
-			return
-		}
-		if stateChanging(r.Method) && !g.originOK(r) {
-			writeError(w, http.StatusForbidden, fmt.Errorf("cross-origin %s rejected: Origin/Referer must be %s", r.Method, net.JoinHostPort(g.bindHost, g.bindPort)))
+		if res := g.check(web.NewRequest(r)); res != nil {
+			writeResponse(w, res)
 			return
 		}
 		next.ServeHTTP(w, r)

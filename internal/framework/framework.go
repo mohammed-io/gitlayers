@@ -33,7 +33,9 @@ var unlimited = web.Limits{Body: web.NoLimit, Uploads: web.NoLimit, Fields: web.
 //
 // The environment is supplied in code, not read from a .env file, so a
 // project's own .env never configures the review server.
-func New(logger *slog.Logger, routes Routes) (http.Handler, error) {
+// New builds the application. middleware runs on every request before
+// routing, in order, so a check placed here also covers unmatched paths.
+func New(logger *slog.Logger, routes Routes, middleware ...web.Middleware) (http.Handler, error) {
 	app, err := laravel.New(laravel.Options{
 		// The application logs through the process logger, so framework
 		// entries share its handler (stderr, level, JSON) and carry the
@@ -55,6 +57,7 @@ func New(logger *slog.Logger, routes Routes) (http.Handler, error) {
 			// behavior to every request. The server supplies its own
 			// checks, so the stack is emptied.
 			m.Global = web.Stack{}
+			m.Global.Append(middleware...)
 		},
 		Errors: web.Errors{
 			Respond: plainStatusBodies,
