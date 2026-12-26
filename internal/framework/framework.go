@@ -19,6 +19,11 @@ import (
 // Routes registers the application's routes on route.
 type Routes func(route *routing.Router)
 
+// unlimited lifts Laravel's request size and count limits (2 MiB bodies by
+// default). The handlers bound their own bodies where they need to, as they
+// did under net/http, so a limit here would only cut large requests short.
+var unlimited = web.Limits{Body: web.NoLimit, Uploads: web.NoLimit, Fields: web.NoLimit, Files: web.NoLimit}
+
 // New builds the application's http.Handler with routes registered through
 // Laravel's router. Route patterns use net/http's ServeMux syntax, so
 // method-prefixed and {wildcard...} patterns mean what they did before.
@@ -35,7 +40,7 @@ func New(routes Routes) (http.Handler, error) {
 		}),
 		Routes: laravel.Routes{
 			Bare: func(route *routing.Router, _ *config.Config) {
-				routes(route)
+				routes(route.Limits(unlimited))
 			},
 		},
 		Middleware: func(m *laravel.Middleware, _ *config.Config) {

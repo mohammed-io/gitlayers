@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -87,5 +88,29 @@ func TestRouteConflictFailsToBuild(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("two identical routes built without error")
+	}
+}
+
+// Bodies larger than Laravel's 2 MiB default reach the handler whole: the
+// handlers decide their own limits, as they did under net/http.
+func TestRequestBodiesAreNotCutShort(t *testing.T) {
+	handler, err := New(func(route *routing.Router) {
+		route.Handle("POST /api/upload", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			io.WriteString(w, strconv.Itoa(len(body)))
+		}))
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	const size = 5 << 20
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/upload", strings.NewReader(strings.Repeat("a", size))))
+	if rec.Code != http.StatusOK || rec.Body.String() != strconv.Itoa(size) {
+		t.Fatalf("POST 5 MiB = %d %q, want 200 %d", rec.Code, rec.Body.String(), size)
 	}
 }
