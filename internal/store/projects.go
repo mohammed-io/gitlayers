@@ -1,8 +1,8 @@
 package store
 
 import (
+	"context"
 	"crypto/md5"
-	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -76,20 +76,14 @@ func (d *DB) UpsertProject(path, branch, state string) (string, bool, error) {
 		return "", false, fmt.Errorf("store: resolve project path %q: %w", path, err)
 	}
 	id := projectIdentity(abs, branch)
+	ctx := d.bind(context.Background())
 
-	var existed bool
-	var one int
-	err = d.QueryRow(`SELECT 1 FROM projects WHERE id = ?`, id).Scan(&one)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		existed = false
-	case err != nil:
+	found, err := selectRows[int](ctx, `SELECT 1 FROM projects WHERE id = ?`, id)
+	if err != nil {
 		return "", false, fmt.Errorf("store: lookup project %s: %w", id, err)
-	default:
-		existed = true
 	}
 
-	if _, err := d.Exec(`
+	if _, err := execRows(ctx, `
 		INSERT INTO projects (id, path, branch, state)
 		VALUES (?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET
@@ -98,40 +92,61 @@ func (d *DB) UpsertProject(path, branch, state string) (string, bool, error) {
 	`, id, abs, branch, state); err != nil {
 		return "", false, fmt.Errorf("store: upsert project %s: %w", abs, err)
 	}
-	return id, existed, nil
+	return id, len(found) > 0, nil
 }
+
+// projectRow is a projects row as stored: timestamps are Unix seconds.
+type projectRow struct {
+	ID        string `db:"id"`
+	Path      string `db:"path"`
+	Branch    string `db:"branch"`
+	State     string `db:"state"`
+	CreatedAt int64  `db:"created_at"`
+	LastPing  int64  `db:"last_ping"`
+}
+
+func (r projectRow) project() Project {
+	return Project{
+		ID:        r.ID,
+		Path:      r.Path,
+		Branch:    r.Branch,
+		State:     r.State,
+		CreatedAt: time.Unix(r.CreatedAt, 0).UTC(),
+		LastPing:  time.Unix(r.LastPing, 0).UTC(),
+	}
+}
+
+const projectColumns = `id, path, branch, state, created_at, last_ping`
 
 // GetProject returns the project with id, or ErrNotFound.
 func (d *DB) GetProject(id string) (Project, error) {
-	return scanProject(d.QueryRow(`
-		SELECT id, path, branch, state, created_at, last_ping
+	row, err := selectRow[projectRow](d.bind(context.Background()), `
+		SELECT `+projectColumns+`
 		FROM projects WHERE id = ?
-	`, id))
+	`, id)
+	if err != nil {
+		return Project{}, fmt.Errorf("store: %w", err)
+	}
+	return row.project(), nil
 }
 
 // ListProjects returns all projects in registration order (oldest first,
 // row id as tiebreak). Display ordering (pinned first, etc.) is a concern
 // of the server adapter.
 func (d *DB) ListProjects() ([]Project, error) {
-	rows, err := d.Query(`
-		SELECT id, path, branch, state, created_at, last_ping
+	rows, err := selectRows[projectRow](d.bind(context.Background()), `
+		SELECT `+projectColumns+`
 		FROM projects
 		ORDER BY created_at, id
 	`)
 	if err != nil {
 		return nil, fmt.Errorf("store: list projects: %w", err)
 	}
-	defer rows.Close()
-
-	var out []Project
-	for rows.Next() {
-		p, err := scanProjectRow(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, p)
+	out := make([]Project, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, r.project())
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // TouchProject sets last_ping to ts (explicit for deterministic callers and
@@ -151,40 +166,14 @@ func (d *DB) SetProjectState(id, state string) error {
 // updateOne runs a single-row UPDATE and maps an affected-rows count of zero
 // to ErrNotFound.
 func updateOne(d *DB, what, query string, args ...any) error {
-	res, err := d.Exec(query, args...)
+	n, err := execRows(d.bind(context.Background()), query, args...)
 	if err != nil {
 		return fmt.Errorf("store: %s: %w", what, err)
 	}
-	if n, err := res.RowsAffected(); err == nil && n == 0 {
+	if n == 0 {
 		return fmt.Errorf("store: %s: %w", what, ErrNotFound)
 	}
 	return nil
-}
-
-func scanProject(row *sql.Row) (Project, error) {
-	var p Project
-	var created, ping int64
-	err := row.Scan(&p.ID, &p.Path, &p.Branch, &p.State, &created, &ping)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return Project{}, fmt.Errorf("store: %w", ErrNotFound)
-	case err != nil:
-		return Project{}, fmt.Errorf("store: scan project: %w", err)
-	}
-	p.CreatedAt = time.Unix(created, 0).UTC()
-	p.LastPing = time.Unix(ping, 0).UTC()
-	return p, nil
-}
-
-func scanProjectRow(row *sql.Rows) (Project, error) {
-	var p Project
-	var created, ping int64
-	if err := row.Scan(&p.ID, &p.Path, &p.Branch, &p.State, &created, &ping); err != nil {
-		return Project{}, fmt.Errorf("store: scan project: %w", err)
-	}
-	p.CreatedAt = time.Unix(created, 0).UTC()
-	p.LastPing = time.Unix(ping, 0).UTC()
-	return p, nil
 }
 
 // projectIdentity hashes the identity tuple. NUL cannot appear in a
