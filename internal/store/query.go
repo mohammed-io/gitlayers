@@ -46,3 +46,12 @@ func selectRow[T any](ctx context.Context, query string, args ...any) (T, error)
 	}
 	return row, err
 }
+
+// execInsertID runs an INSERT and returns the new row's id.
+func execInsertID(ctx context.Context, query string, args ...any) (int64, error) {
+	res, err := db.Exec(ctx, query, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}

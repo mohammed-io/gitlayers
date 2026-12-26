@@ -1,7 +1,7 @@
 package store
 
 import (
-	"database/sql"
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -80,64 +80,50 @@ func (d *DB) SaveDiagrams(runRowID int64, layerID int, diagrams []DiagramDetail)
 		return err
 	}
 
-	tx, err := d.Begin()
-	if err != nil {
-		return fmt.Errorf("store: begin diagram save: %w", err)
-	}
-	defer tx.Rollback() // no-op after Commit
-
-	var one int64
-	err = tx.QueryRow(`SELECT 1 FROM pipeline_runs WHERE id = ?`, runRowID).Scan(&one)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return fmt.Errorf("store: run row %d: %w", runRowID, ErrNotFound)
-	case err != nil:
-		return fmt.Errorf("store: read run row %d: %w", runRowID, err)
-	}
-
-	if _, err := tx.Exec(`DELETE FROM diagrams WHERE pipeline_run_id = ? AND layer_id = ?`,
-		runRowID, layerID); err != nil {
-		return fmt.Errorf("store: clear diagrams of run %d layer %d: %w", runRowID, layerID, err)
-	}
-
-	for i, dia := range diagrams {
-		res, err := tx.Exec(`
-			INSERT INTO diagrams (pipeline_run_id, layer_id, title, sort_order)
-			VALUES (?, ?, ?, ?)
-		`, runRowID, layerID, dia.Title, i)
-		if err != nil {
-			return fmt.Errorf("store: insert diagram %q: %w", dia.Title, err)
+	return d.inTx(func(ctx context.Context) error {
+		if _, err := selectRow[int64](ctx, `SELECT 1 FROM pipeline_runs WHERE id = ?`, runRowID); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				return fmt.Errorf("store: run row %d: %w", runRowID, ErrNotFound)
+			}
+			return fmt.Errorf("store: read run row %d: %w", runRowID, err)
 		}
-		diagramID, err := res.LastInsertId()
-		if err != nil {
-			return fmt.Errorf("store: insert diagram %q: row id: %w", dia.Title, err)
+
+		if _, err := execRows(ctx, `DELETE FROM diagrams WHERE pipeline_run_id = ? AND layer_id = ?`,
+			runRowID, layerID); err != nil {
+			return fmt.Errorf("store: clear diagrams of run %d layer %d: %w", runRowID, layerID, err)
 		}
-		for j, name := range dia.Participants {
-			if _, err := tx.Exec(`
-				INSERT INTO diagram_participants (diagram_id, name, sort_order)
-				VALUES (?, ?, ?)
-			`, diagramID, name, j); err != nil {
-				return fmt.Errorf("store: insert participant %q: %w", name, err)
+
+		for i, dia := range diagrams {
+			diagramID, err := execInsertID(ctx, `
+				INSERT INTO diagrams (pipeline_run_id, layer_id, title, sort_order)
+				VALUES (?, ?, ?, ?)
+			`, runRowID, layerID, dia.Title, i)
+			if err != nil {
+				return fmt.Errorf("store: insert diagram %q: %w", dia.Title, err)
+			}
+			for j, name := range dia.Participants {
+				if _, err := execRows(ctx, `
+					INSERT INTO diagram_participants (diagram_id, name, sort_order)
+					VALUES (?, ?, ?)
+				`, diagramID, name, j); err != nil {
+					return fmt.Errorf("store: insert participant %q: %w", name, err)
+				}
+			}
+			for j, msg := range dia.Messages {
+				self := 0
+				if msg.Self {
+					self = 1
+				}
+				if _, err := execRows(ctx, `
+					INSERT INTO diagram_messages (diagram_id, from_idx, to_idx, label, self, sort_order)
+					VALUES (?, ?, ?, ?, ?, ?)
+				`, diagramID, msg.From, msg.To, msg.Label, self, j); err != nil {
+					return fmt.Errorf("store: insert message %q: %w", msg.Label, err)
+				}
 			}
 		}
-		for j, msg := range dia.Messages {
-			self := 0
-			if msg.Self {
-				self = 1
-			}
-			if _, err := tx.Exec(`
-				INSERT INTO diagram_messages (diagram_id, from_idx, to_idx, label, self, sort_order)
-				VALUES (?, ?, ?, ?, ?, ?)
-			`, diagramID, msg.From, msg.To, msg.Label, self, j); err != nil {
-				return fmt.Errorf("store: insert message %q: %w", msg.Label, err)
-			}
-		}
-	}
-
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("store: commit diagram save for run %d layer %d: %w", runRowID, layerID, err)
-	}
-	return nil
+		return nil
+	})
 }
 
 // LoadLayerDiagrams returns one layer's stored diagrams with participants
@@ -146,7 +132,8 @@ func (d *DB) SaveDiagrams(runRowID int64, layerID int, diagrams []DiagramDetail)
 // by content, not row identity, and layers legitimately have zero diagrams,
 // so JSON consumers get [] rather than a miss.
 func (d *DB) LoadLayerDiagrams(runRowID int64, layerID int) ([]DiagramDetail, error) {
-	rows, err := d.Query(`
+	ctx := d.bind(context.Background())
+	found, err := selectRows[diagramRow](ctx, `
 		SELECT id, title
 		FROM diagrams
 		WHERE pipeline_run_id = ? AND layer_id = ?
@@ -155,33 +142,14 @@ func (d *DB) LoadLayerDiagrams(runRowID int64, layerID int) ([]DiagramDetail, er
 	if err != nil {
 		return nil, fmt.Errorf("store: load diagrams of run %d layer %d: %w", runRowID, layerID, err)
 	}
-	type diagramRow struct {
-		id  int64
-		dia DiagramDetail
-	}
-	var found []diagramRow
-	for rows.Next() {
-		var dr diagramRow
-		if err := rows.Scan(&dr.id, &dr.dia.Title); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("store: scan diagram of run %d layer %d: %w", runRowID, layerID, err)
-		}
-		found = append(found, dr)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, fmt.Errorf("store: load diagrams of run %d layer %d: %w", runRowID, layerID, err)
-	}
-	rows.Close() // before the per-diagram queries: :memory: pools one connection
-
 	out := make([]DiagramDetail, 0, len(found))
 	for _, dr := range found {
-		dia := dr.dia
-		dia.Participants, err = loadDiagramParticipants(d, dr.id)
+		dia := DiagramDetail{Title: dr.Title}
+		dia.Participants, err = loadDiagramParticipants(ctx, dr.ID)
 		if err != nil {
 			return nil, err
 		}
-		dia.Messages, err = loadDiagramMessages(d, dr.id)
+		dia.Messages, err = loadDiagramMessages(ctx, dr.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -190,8 +158,22 @@ func (d *DB) LoadLayerDiagrams(runRowID int64, layerID int) ([]DiagramDetail, er
 	return out, nil
 }
 
-func loadDiagramParticipants(d *DB, diagramID int64) ([]string, error) {
-	rows, err := d.Query(`
+// diagramRow scans a diagrams row.
+type diagramRow struct {
+	ID    int64  `db:"id"`
+	Title string `db:"title"`
+}
+
+// diagramMessageRow scans a diagram_messages row.
+type diagramMessageRow struct {
+	From  int    `db:"from_idx"`
+	To    int    `db:"to_idx"`
+	Label string `db:"label"`
+	Self  int64  `db:"self"`
+}
+
+func loadDiagramParticipants(ctx context.Context, diagramID int64) ([]string, error) {
+	names, err := selectRows[string](ctx, `
 		SELECT name
 		FROM diagram_participants
 		WHERE diagram_id = ?
@@ -200,21 +182,14 @@ func loadDiagramParticipants(d *DB, diagramID int64) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: load participants of diagram %d: %w", diagramID, err)
 	}
-	defer rows.Close()
-
-	names := []string{}
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, fmt.Errorf("store: scan participant of diagram %d: %w", diagramID, err)
-		}
-		names = append(names, name)
+	if names == nil {
+		names = []string{}
 	}
-	return names, rows.Err()
+	return names, nil
 }
 
-func loadDiagramMessages(d *DB, diagramID int64) ([]DiagramMessage, error) {
-	rows, err := d.Query(`
+func loadDiagramMessages(ctx context.Context, diagramID int64) ([]DiagramMessage, error) {
+	rows, err := selectRows[diagramMessageRow](ctx, `
 		SELECT from_idx, to_idx, label, self
 		FROM diagram_messages
 		WHERE diagram_id = ?
@@ -223,19 +198,11 @@ func loadDiagramMessages(d *DB, diagramID int64) ([]DiagramMessage, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: load messages of diagram %d: %w", diagramID, err)
 	}
-	defer rows.Close()
-
-	messages := []DiagramMessage{}
-	for rows.Next() {
-		var msg DiagramMessage
-		var self int64
-		if err := rows.Scan(&msg.From, &msg.To, &msg.Label, &self); err != nil {
-			return nil, fmt.Errorf("store: scan message of diagram %d: %w", diagramID, err)
-		}
-		msg.Self = self != 0
-		messages = append(messages, msg)
+	messages := make([]DiagramMessage, 0, len(rows))
+	for _, r := range rows {
+		messages = append(messages, DiagramMessage{From: r.From, To: r.To, Label: r.Label, Self: r.Self != 0})
 	}
-	return messages, rows.Err()
+	return messages, nil
 }
 
 // DeleteDiagramsForRun removes every diagram (with its participants and
