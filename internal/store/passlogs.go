@@ -30,7 +30,9 @@ func (d *DB) AppendPassLog(runRowID int64, pass, chunk string) error {
 		return fmt.Errorf("%s: %w", op, err)
 	}
 
-	combined := current + "\n" + chunk
+	// Chunks are arbitrary slices of a stream: adding anything between them
+	// would split words. Callers end each invocation with its own newline.
+	combined := current + chunk
 	combined, trimmed := tailBytes(combined, MaxRawOutputBytes)
 	truncated := 0
 	if trimmed {

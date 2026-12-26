@@ -9,16 +9,13 @@ import { keys, queryClient, useProjectID } from "./query";
  * a lightweight revision query polls every 2s and invalidates the stack
  * (plus per-layer/file caches) only when the revision actually changes —
  * so a full-page refresh loads once instead of flashing through a forced
- * reload. If the API is unreachable (static preview), the query falls back
- * to the bundled demo stack in public/demo.json.
+ * reload.
  */
 
 export type StackEntry =
   | { status: "loading" }
-  | { status: "ready"; stack: Stack; source: "server" | "demo" }
+  | { status: "ready"; stack: Stack }
   | { status: "error" };
-
-export type ApiMode = "pending" | "server" | "demo";
 
 // ---------- project resolution ----------
 
@@ -38,34 +35,7 @@ export function getProjectID(): Promise<string | null> {
   return Promise.resolve(projectIDFromHash());
 }
 
-let serverProbe: Promise<boolean> | null = null;
-
-/**
- * Whether a letsreview server answers at all. Only used to decide between
- * the projects list (server, no project in the URL) and the bundled demo
- * preview (no server).
- */
-export function probeServer(): Promise<boolean> {
-  if (!serverProbe) {
-    serverProbe = (async () => {
-      try {
-        const res = await fetch("/api/health");
-        return res.ok;
-      } catch {
-        return false;
-      }
-    })();
-  }
-  return serverProbe;
-}
-
 // ---------- fetching ----------
-
-async function fetchDemo(): Promise<Stack> {
-  const res = await fetch(`${import.meta.env.BASE_URL}demo.json`);
-  if (!res.ok) throw new Error(`demo.json: ${res.status}`);
-  return (await res.json()) as Stack;
-}
 
 async function fetchStack(projectID: string): Promise<Stack> {
   const res = await fetch(`/api/projects/${projectID}/change-stack/overview`);
@@ -113,6 +83,9 @@ function useRevisionSync(projectID: string | null, watching: boolean) {
           queryKey: ["layer", projectID!],
         });
         void queryClient.invalidateQueries({
+          queryKey: ["hunks", projectID!],
+        });
+        void queryClient.invalidateQueries({
           queryKey: keys.files(projectID!),
         });
         void queryClient.invalidateQueries({
@@ -129,48 +102,18 @@ function useRevisionSync(projectID: string | null, watching: boolean) {
 export function useStack(): StackEntry {
   const projectID = useProjectID();
   const query = useQuery({
-    // No project in the URL: the demo key serves static preview; with a
-    // server running, App redirects to the projects list instead.
-    queryKey: projectID ? keys.stack(projectID) : (["stack", "demo"] as const),
+    queryKey: keys.stack(projectID ?? ""),
+    // App sends project-less URLs to the projects list.
+    enabled: !!projectID,
     // The overview is big; the revision poll owns freshness. Keep it
     // cached while mounted so tab switches don't refetch the world.
     staleTime: Infinity,
-    queryFn: async (): Promise<{
-      stack: Stack;
-      source: "server" | "demo";
-    }> => {
-      if (projectID) {
-        try {
-          return { stack: await fetchStack(projectID), source: "server" };
-        } catch {
-          // Server unreachable — static/demo preview.
-          return { stack: await fetchDemo(), source: "demo" };
-        }
-      }
-      if (await probeServer()) throw new Error("no project selected");
-      return { stack: await fetchDemo(), source: "demo" };
-    },
+    queryFn: () => fetchStack(projectID!),
   });
-  // Watch for working-tree changes only once a live server stack is shown;
-  // demo preview has no revision endpoint to poll.
-  useRevisionSync(
-    projectID,
-    query.data?.source === "server" && !query.isError,
-  );
-  if (query.isPending) return { status: "loading" };
+  useRevisionSync(projectID, !!query.data && !query.isError);
   if (query.isError) return { status: "error" };
-  return {
-    status: "ready",
-    stack: query.data.stack,
-    source: query.data.source,
-  };
-}
-
-/** "server" once the API answered, "demo" in static preview. */
-export function useApiMode(): ApiMode {
-  const entry = useStack();
-  if (entry.status === "ready") return entry.source;
-  return entry.status === "loading" ? "pending" : "demo";
+  if (!query.data) return { status: "loading" };
+  return { status: "ready", stack: query.data };
 }
 
 /** Force a stack reload (e.g. after submitting a review). */

@@ -97,6 +97,10 @@ type RunnerConfig struct {
 	// generic name (test/display configs only).
 	pass PassName
 
+	// onSession observes the ACP session an invocation created, so a later
+	// hunk question can fork it. Set by execFor from Options.OnPassSession.
+	onSession func(ACPSession)
+
 	// sink receives raw stdout while the subprocess runs (live pass
 	// logs). Set via SetOutputSink; value semantics keep it out of
 	// comparisons and copies never share it across invocations.

@@ -53,6 +53,7 @@ type Result struct {
 	SecurityPath string
 	ReviewPath   string
 	FindingsPath string
+	DepsPath     string
 	OutDir       string
 	RunID        string
 }
@@ -83,6 +84,14 @@ type Options struct {
 	// (else REASONING env). Validated per harness (agy: --effort,
 	// codex: -c model_reasoning_effort); empty means harness default.
 	Reasoning string
+	// Per-pass reasoning overrides; empty falls back to Reasoning, then
+	// REASONING env. Each harness receives the effort in its own way
+	// (agy --effort, codex model_reasoning_effort, opencode #variant).
+	LayersReasoning   string
+	DescribeReasoning string
+	SecurityReasoning string
+	ReviewReasoning   string
+	DiagramsReasoning string
 	// LayersBin / LayersModel override the fast grouping pass
 	// (else LAYERS_BIN / LAYERS_MODEL env).
 	LayersBin   string
@@ -122,6 +131,10 @@ type Options struct {
 	// latest state. The server uses it to refresh its stack cache as soon
 	// as one pass lands; it must not block.
 	OnPass func(PassState)
+	// OnPassStart observes a pass entering its running attempt, with the
+	// new attempt's state. It fires once per attempt, before any harness
+	// invocation, and must not block.
+	OnPassStart func(PassState)
 	// OnPassLog observes the raw agent stdout of every harness invocation
 	// within a pass — primary runs, retries (attempt N), and corroborating
 	// second opinions alike. Chunks arrive per invocation and are meant to
@@ -133,9 +146,26 @@ type Options struct {
 	// files — fired at invocation START (QALAMIO-65), so inputs are
 	// queryable while the pass still runs. It must not block.
 	OnPassInputs func(pass PassName, inv PassInvocation)
+	// OnPassSession observes the ACP session each ACP-backed invocation
+	// created (its id, adapter, model, and cwd). Fired after session setup,
+	// before the prompt. It must not block.
+	OnPassSession func(pass PassName, s ACPSession)
 	// Exec overrides the subprocess adapter per pass. Tests use it to
 	// inject fake runners; when nil the RunnerConfig subprocess runs.
 	Exec map[PassName]AgentRunner
+	// DisabledPasses switches passes off (configuration: [harness.<step>]
+	// enabled = false). A disabled pass never runs — not in a fresh run,
+	// a resume, a retry or an automatic retry — and is left out of the
+	// snapshot. Layers can never be disabled and ignores this map.
+	DisabledPasses map[PassName]bool
+	// Batches saves each batch outcome of the run as it finishes, so a
+	// restart or partial failure reuses what succeeded. Nil saves nothing.
+	Batches BatchSink
+}
+
+// passDisabled reports whether the options switch pass name off.
+func (o Options) passDisabled(name PassName) bool {
+	return name != PassLayers && o.DisabledPasses[name]
 }
 
 func (o Options) progress(msg string) {
@@ -205,6 +235,16 @@ func (o Options) diffRequest() gitdiff.Request {
 	return gitdiff.Request{RepoPath: o.RepoPath, Mode: gitdiff.ModeWorking}
 }
 
+// firstNonEmpty returns the first non-empty value, or "".
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 // runners resolves the agent adapter per pass. Harness and model switch per
 // pass via flags (per-pass, else shared) or env (per-pass, else shared);
 // every pass defaults to agy/gemini. outputDir is the agent-writable
@@ -214,11 +254,8 @@ func (o Options) runners(diffPath, outputDir string) map[PassName]RunnerConfig {
 	if timeout <= 0 {
 		timeout = DefaultTime
 	}
-	mk := func(bin, model, passBinEnv, passModelEnv, fallbackBin, fallbackModel string) RunnerConfig {
-		reasoning := o.Reasoning
-		if reasoning == "" {
-			reasoning = os.Getenv("REASONING")
-		}
+	mk := func(bin, model, passReasoning, passBinEnv, passModelEnv, fallbackBin, fallbackModel string) RunnerConfig {
+		reasoning := firstNonEmpty(passReasoning, o.Reasoning, os.Getenv("REASONING"))
 		return RunnerConfig{
 			Bin:       PickBin(bin, o.Bin, passBinEnv, "LAYER_BIN", fallbackBin),
 			Model:     PickModel(model, o.Model, passModelEnv, "LAYER_MODEL", fallbackModel),
@@ -236,11 +273,11 @@ func (o Options) runners(diffPath, outputDir string) map[PassName]RunnerConfig {
 		}
 	}
 	return map[PassName]RunnerConfig{
-		PassLayers:   mk(o.LayersBin, o.LayersModel, "LAYERS_BIN", "LAYERS_MODEL", DefaultLayersBin, DefaultLayersModel),
-		PassDescribe: mk(o.DescribeBin, o.DescribeModel, "DESCRIBE_BIN", "DESCRIBE_MODEL", DefaultBin, DefaultModel),
-		PassSecurity: mk(o.SecurityBin, o.SecurityModel, "SECURITY_BIN", "SECURITY_MODEL", DefaultBin, DefaultModel),
-		PassReview:   mk(o.ReviewBin, o.ReviewModel, "REVIEW_BIN", "REVIEW_MODEL", DefaultBin, DefaultModel),
-		PassDiagrams: mk(o.DiagramsBin, o.DiagramsModel, "DIAGRAMS_BIN", "DIAGRAMS_MODEL", DefaultBin, DefaultModel),
+		PassLayers:   mk(o.LayersBin, o.LayersModel, o.LayersReasoning, "LAYERS_BIN", "LAYERS_MODEL", DefaultLayersBin, DefaultLayersModel),
+		PassDescribe: mk(o.DescribeBin, o.DescribeModel, o.DescribeReasoning, "DESCRIBE_BIN", "DESCRIBE_MODEL", DefaultBin, DefaultModel),
+		PassSecurity: mk(o.SecurityBin, o.SecurityModel, o.SecurityReasoning, "SECURITY_BIN", "SECURITY_MODEL", DefaultBin, DefaultModel),
+		PassReview:   mk(o.ReviewBin, o.ReviewModel, o.ReviewReasoning, "REVIEW_BIN", "REVIEW_MODEL", DefaultBin, DefaultModel),
+		PassDiagrams: mk(o.DiagramsBin, o.DiagramsModel, o.DiagramsReasoning, "DIAGRAMS_BIN", "DIAGRAMS_MODEL", DefaultBin, DefaultModel),
 	}
 }
 
@@ -392,33 +429,49 @@ func (p *Pipeline) Run(ctx context.Context) (Outcome, error) {
 	// wait for grouping to land. A layer failure stops the run before any
 	// analysis burns calls against an ungrouped diff.
 	p.opts.progress(launchMsg(p.pass(PassLayers)))
-	if err := p.pass(PassLayers).Run(ctx, env); err != nil {
+	if err := p.runPass(ctx, PassLayers, env); err != nil {
 		return p.outcome(), err
 	}
 	// Describe, security, review and diagrams run concurrently with each
 	// other once layers exist.
 	p.opts.progress("running describe, security, review and diagrams passes (AI agents)")
 	var wg sync.WaitGroup
-	errs := make([]error, 4)
-	wg.Add(4)
+	errs := make([]error, 5)
+	wg.Add(5)
 	go func() {
 		defer wg.Done()
-		errs[0] = p.pass(PassDescribe).Run(ctx, env)
+		// The dependency check calls no model; it is deterministic, so a
+		// failure of its own is a real pass failure.
+		if p.PassEnabled(PassDeps) {
+			errs[4] = p.runPass(ctx, PassDeps, env)
+		}
 	}()
 	go func() {
 		defer wg.Done()
-		errs[1] = p.pass(PassSecurity).Run(ctx, env)
+		if p.PassEnabled(PassDescribe) {
+			errs[0] = p.runPass(ctx, PassDescribe, env)
+		}
 	}()
 	go func() {
 		defer wg.Done()
-		errs[2] = p.pass(PassReview).Run(ctx, env)
+		if p.PassEnabled(PassSecurity) {
+			errs[1] = p.runPass(ctx, PassSecurity, env)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if p.PassEnabled(PassReview) {
+			errs[2] = p.runPass(ctx, PassReview, env)
+		}
 	}()
 	go func() {
 		defer wg.Done()
 		// Diagrams enhance — their failure never fails the run; the
 		// pass row keeps the error and its retry affordance. Run
 		// soft-fails internally and always reports nil.
-		_ = p.pass(PassDiagrams).Run(ctx, env)
+		if p.PassEnabled(PassDiagrams) {
+			_ = p.runPass(ctx, PassDiagrams, env)
+		}
 	}()
 	wg.Wait()
 	// Findings publish even when a sibling pass failed: the merge runs
@@ -461,9 +514,13 @@ func (p *Pipeline) Retry(ctx context.Context, from PassName) (Outcome, error) {
 			p.mu.Unlock()
 			return p.outcomeLocked(), fmt.Errorf("unknown pass %q", from)
 		}
+		if p.passes[start].Status == PassDisabled {
+			p.mu.Unlock()
+			return p.outcomeLocked(), fmt.Errorf("retry %s: %w", from, ErrPassDisabled)
+		}
 	} else {
 		for i, s := range p.passes {
-			if s.Status != PassDone {
+			if s.Status != PassDone && s.Status != PassDisabled {
 				start = i
 				break
 			}
@@ -533,6 +590,9 @@ func (p *Pipeline) Retry(ctx context.Context, from PassName) (Outcome, error) {
 	// with no error and no retry action.
 	p.mu.Lock()
 	for i := start; i < len(p.passes); i++ {
+		if p.passes[i].Status == PassDisabled {
+			continue
+		}
 		p.passes[i].Status = PassPending
 		p.passes[i].Error = ""
 	}
@@ -548,7 +608,7 @@ func (p *Pipeline) Retry(ctx context.Context, from PassName) (Outcome, error) {
 	// re-adopt them instead of re-asking the model.
 	if start == 0 {
 		p.opts.progress(launchMsg(p.pass(PassLayers)))
-		if err := p.pass(PassLayers).Run(ctx, env); err != nil {
+		if err := p.runPass(ctx, PassLayers, env); err != nil {
 			return p.outcome(), err
 		}
 	} else {
@@ -565,28 +625,35 @@ func (p *Pipeline) Retry(ctx context.Context, from PassName) (Outcome, error) {
 	}
 	p.opts.progress("running describe, security and review passes (AI agents)")
 	var wg sync.WaitGroup
-	errs := make([]error, 3)
-	wg.Add(3)
+	errs := make([]error, 4)
+	wg.Add(4)
 	go func() {
 		defer wg.Done()
-		if start > 1 {
+		if start > 5 || !p.PassEnabled(PassDeps) {
 			return
 		}
-		errs[0] = p.pass(PassDescribe).Run(ctx, env)
+		errs[3] = p.runPass(ctx, PassDeps, env)
 	}()
 	go func() {
 		defer wg.Done()
-		if start > 2 {
+		if start > 1 || !p.PassEnabled(PassDescribe) {
 			return
 		}
-		errs[1] = p.pass(PassSecurity).Run(ctx, env)
+		errs[0] = p.runPass(ctx, PassDescribe, env)
 	}()
 	go func() {
 		defer wg.Done()
-		if start > 3 {
+		if start > 2 || !p.PassEnabled(PassSecurity) {
 			return
 		}
-		errs[2] = p.pass(PassReview).Run(ctx, env)
+		errs[1] = p.runPass(ctx, PassSecurity, env)
+	}()
+	go func() {
+		defer wg.Done()
+		if start > 3 || !p.PassEnabled(PassReview) {
+			return
+		}
+		errs[2] = p.runPass(ctx, PassReview, env)
 	}()
 	wg.Wait()
 	// Findings publish even when a sibling pass failed: the merge runs
@@ -608,6 +675,10 @@ func (p *Pipeline) Retry(ctx context.Context, from PassName) (Outcome, error) {
 // the target is exclusive.
 var ErrPassRunning = errors.New("pass is already running")
 
+// ErrPassDisabled reports a retry of a pass the configuration disabled. A
+// disabled pass never runs, so the retry is refused without spending anything.
+var ErrPassDisabled = errors.New("pass is disabled")
+
 // RetryPass re-runs exactly one pass against the run's immutable snapshot,
 // even while sibling passes are still running. Only the target pass is
 // reset; siblings keep their states, attempts, and errors. The retry gets
@@ -628,6 +699,10 @@ func (p *Pipeline) RetryPass(ctx context.Context, name PassName) (Outcome, error
 	if idx < 0 {
 		p.mu.Unlock()
 		return p.outcomeLocked(), fmt.Errorf("unknown pass %q", name)
+	}
+	if p.passes[idx].Status == PassDisabled {
+		p.mu.Unlock()
+		return p.outcomeLocked(), fmt.Errorf("retry %s: %w", name, ErrPassDisabled)
 	}
 	if p.passes[idx].Status == PassRunning {
 		p.mu.Unlock()
@@ -712,7 +787,7 @@ func (p *Pipeline) RetryPass(ctx context.Context, name PassName) (Outcome, error
 	}
 	env := passEnv{p: p, st: st, runners: runners}
 	p.opts.progress(launchMsg(pass))
-	runErr := pass.Run(ctx, env)
+	runErr := p.runPass(ctx, name, env)
 	if runErr != nil {
 		return p.outcome(), runErr
 	}
@@ -751,10 +826,16 @@ func fileIndexJSON(files []ManifestFile) []byte {
 	var b bytes.Buffer
 	b.WriteString("[\n")
 	for i, mf := range files {
-		diff, _ := json.Marshal(mf.Diff)
+		// A lockfile keeps its identity and counts for grouping, never its
+		// content: no model pass sees lockfile text.
+		content, hunks := mf.Diff, mf.Hunks
+		if isLockFile(mf.Path) {
+			content, hunks = "", nil
+		}
+		diff, _ := json.Marshal(content)
 		fmt.Fprintf(&b, `  {"id":%q,"path":%q,"status":%q,"added":%d,"deleted":%d,"diff":%s,"hunks":[`,
 			mf.ID, mf.Path, mf.Status, mf.Added, mf.Deleted, diff)
-		for hi, mh := range mf.Hunks {
+		for hi, mh := range hunks {
 			if hi > 0 {
 				b.WriteString(",")
 			}
@@ -900,6 +981,11 @@ func (p *Pipeline) runCorroboration(ctx context.Context, pass PassName, cfg Seco
 // doMerge combines the validated pass outputs into the merged
 // findings-output.json the server consumes.
 func (p *Pipeline) doMerge() error {
+	if p.opts.OutDir == "" {
+		// A pipeline with no output directory has nowhere to publish; Run
+		// refuses to start without one, so this only skips direct pass calls.
+		return nil
+	}
 	p.mergeMu.Lock()
 	defer p.mergeMu.Unlock()
 	res := p.getResult()
@@ -927,6 +1013,16 @@ func (p *Pipeline) doMerge() error {
 			return err
 		}
 	}
+	depsFindings, err := readDepsFindings(res.DepsPath)
+	if err != nil {
+		return err
+	}
+	if len(depsFindings) > 0 {
+		if review == nil {
+			review = &changestack.ReviewOutput{}
+		}
+		review.Findings = append(review.Findings, depsFindings...)
+	}
 	merged, err := marshalMerged(security, review, p.getLayerDiagrams())
 	if err != nil {
 		return err
@@ -953,6 +1049,9 @@ func (p *Pipeline) execFor(name PassName, cfg RunnerConfig) AgentRunner {
 		// Addressable so the StreamedRunner sink reaches the adapter. The
 		// pass name scopes the staged prompt file for attach delivery.
 		cfg.pass = name
+		if hook := p.opts.OnPassSession; hook != nil {
+			cfg.onSession = func(s ACPSession) { hook(name, s) }
+		}
 		inner = &cfg
 	}
 	if p.opts.OnPassLog == nil && p.opts.OnPassInputs == nil {
@@ -971,6 +1070,10 @@ type loggedRunner struct {
 	name  PassName
 	inner AgentRunner
 	p     *Pipeline
+	// block marks a call that runs beside other calls of the same pass
+	// (forkRunner): its output is logged as one block when it finishes,
+	// never streamed, so concurrent calls cannot interleave chunks.
+	block bool
 }
 
 func (l loggedRunner) Run(ctx context.Context, prompt string) (string, error) {
@@ -981,22 +1084,33 @@ func (l loggedRunner) Run(ctx context.Context, prompt string) (string, error) {
 	if hook == nil {
 		return l.inner.Run(ctx, prompt)
 	}
+	if l.block {
+		out, err := l.inner.Run(ctx, prompt)
+		hook(l.name, invocationBlock(l.inner, out, err))
+		return out, err
+	}
 	// Header first, exactly where it sat when invocations logged in one
 	// batch — the concatenated log is byte-identical, just earlier.
 	hook(l.name, invocationHeader(l.inner))
 	var streamed atomic.Bool
+	flush := func() {}
 	if sr, ok := l.inner.(StreamedRunner); ok {
 		ps := newPassLogStreamer(func(chunk string) {
 			streamed.Store(true)
 			hook(l.name, chunk)
 		})
 		sr.SetOutputSink(ps)
+		flush = ps.flush
 		defer func() {
 			ps.flush()
 			sr.SetOutputSink(nil)
 		}()
 	}
 	out, err := l.inner.Run(ctx, prompt)
+	// Streamed text goes in before the closing lines below.
+	flush()
+	// The next invocation's header starts on its own line.
+	defer hook(l.name, "\n")
 	if err != nil {
 		hook(l.name, fmt.Sprintf("\n[harness error] %v\n", err))
 	} else if !streamed.Load() {
@@ -1004,6 +1118,17 @@ func (l loggedRunner) Run(ctx context.Context, prompt string) (string, error) {
 		hook(l.name, out)
 	}
 	return out, err
+}
+
+// invocationBlock renders one whole invocation for the pass log in the same
+// shape the streamed path produces: header, then the output (or the harness
+// error), then the separating newline.
+func invocationBlock(inner AgentRunner, out string, err error) string {
+	body := out
+	if err != nil {
+		body = fmt.Sprintf("\n[harness error] %v\n", err)
+	}
+	return invocationHeader(inner) + body + "\n"
 }
 
 // unwrap exposes the decorated runner so harness detection (see
@@ -1083,8 +1208,11 @@ type stagedRun struct {
 	DiffPath  string
 	// DiffText is bounded for Describe; RawDiffText remains exact for
 	// per-layer JSONL Security, Review, and Diagrams inputs.
-	DiffText      string
-	RawDiffText   string
+	DiffText    string
+	RawDiffText string
+	// LockSections is the diff's lockfile sections only: the deps step's
+	// input. No model pass reads it.
+	LockSections  string
 	DocumentPaths []string
 	DocumentsJSON []byte
 }
@@ -1118,7 +1246,11 @@ func (p *Pipeline) stageInputsFromRaw(raw string, snapshots ...RunSnapshot) (sta
 	// can reach megabytes, which the fast reviewer cannot ingest. The
 	// manifest below is always built from the full diff and stays
 	// authoritative; elisions are marked in place.
-	bounded := boundDiff([]byte(raw), maxDiffBytes, maxDiffFileBytes)
+	// Lockfile sections never reach the model passes: the staged diff and
+	// the batch records are built from the diff without them. The manifest,
+	// evidence index and layering file list still come from the full diff.
+	modelRaw := withoutLockSections(raw)
+	bounded := boundDiff([]byte(modelRaw), maxDiffBytes, maxDiffFileBytes)
 	diffPath, err := sb.StageInput("review.diff", bounded)
 	if err != nil {
 		return fail(err)
@@ -1161,7 +1293,7 @@ func (p *Pipeline) stageInputsFromRaw(raw string, snapshots ...RunSnapshot) (sta
 		sb.Close()
 		return stagedRun{}, nil, DiffManifest{}, fmt.Errorf("stage documentation: %w", err)
 	}
-	st := stagedRun{Dir: sb.Dir, InputsDir: sb.InputsDir, OutputDir: sb.OutputDir, DiffPath: diffPath, DiffText: string(bounded), RawDiffText: raw, DocumentPaths: documents}
+	st := stagedRun{Dir: sb.Dir, InputsDir: sb.InputsDir, OutputDir: sb.OutputDir, DiffPath: diffPath, DiffText: string(bounded), RawDiffText: modelRaw, LockSections: lockSectionsOnly(raw), DocumentPaths: documents}
 	st.DocumentsJSON, err = encodeDocumentation(st)
 	if err == nil {
 		_, err = sb.StageInput("project-documents.json", st.DocumentsJSON)
@@ -1269,6 +1401,7 @@ func loadStagedLayerContext(st stagedRun) (LayerContextDoc, error) {
 // startPass marks one pass running (new attempt) and persists the state.
 func (p *Pipeline) startPass(name PassName) {
 	p.mu.Lock()
+	var snap PassState
 	for i := range p.passes {
 		if p.passes[i].Name == name {
 			p.passes[i].Status = PassRunning
@@ -1277,11 +1410,16 @@ func (p *Pipeline) startPass(name PassName) {
 			p.passes[i].FinishedAt = time.Time{}
 			p.passes[i].DurationMs = 0
 			p.passes[i].Error = ""
+			snap = p.passes[i]
 			break
 		}
 	}
+	onStart := p.opts.OnPassStart
 	p.mu.Unlock()
 	p.persist()
+	if onStart != nil {
+		onStart(snap)
+	}
 }
 
 // finishPass marks a pass done with its elapsed time.
@@ -1375,6 +1513,9 @@ func (p *Pipeline) setResult(r Result) {
 	if r.FindingsPath != "" {
 		p.result.FindingsPath = r.FindingsPath
 	}
+	if r.DepsPath != "" {
+		p.result.DepsPath = r.DepsPath
+	}
 	p.mu.Unlock()
 	p.persist()
 }
@@ -1401,8 +1542,7 @@ func (p *Pipeline) outcome() Outcome {
 }
 
 func (p *Pipeline) outcomeLocked() Outcome {
-	out := make([]PassState, len(p.passes))
-	copy(out, p.passes)
+	out := visiblePasses(p.passes)
 	res := p.result
 	res.OutDir = p.opts.OutDir
 	res.RunID = p.snapshot.RunID

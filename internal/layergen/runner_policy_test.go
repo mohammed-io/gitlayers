@@ -149,8 +149,8 @@ func TestHarnessCapsFailClosed(t *testing.T) {
 	if !codex.ReadOnlySandbox || !codex.SupportsReasoning("low") {
 		t.Fatalf("codex capabilities wrong: %+v", codex)
 	}
-	if codex.SupportsReasoning("turbo") {
-		t.Fatalf("codex must reject unknown reasoning: %+v", codex)
+	if codex.SupportsReasoning("not a level") {
+		t.Fatalf("codex must reject a malformed effort: %+v", codex)
 	}
 }
 

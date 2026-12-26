@@ -1,4 +1,4 @@
-import { useEffect, useReducer } from "react";
+import { useEffect, useReducer, useRef } from "react";
 import { keys, queryClient, useProjectID } from "./query";
 import { useQuery } from "@tanstack/react-query";
 import type { PipelinePass, PipelineSnapshot } from "../types";
@@ -265,9 +265,35 @@ export function usePipeline(): PipelineEntry {
     enabled: !!projectID,
     // The SSE stream owns freshness while it is open; polling stays the
     // fallback for idle/terminal states and stream errors.
-    refetchInterval: streaming ? false : 2000,
+    // Poll while running even with the stream open, so no pass is missed.
+    refetchInterval: (q) => (streaming && q.state.data?.overall !== "running" ? false : 1500),
     queryFn: () => fetchPipeline(projectID!),
   });
+
+  // Running passes show elapsed seconds, which only move if we re-render.
+  const [, tick] = useReducer((x: number) => x + 1, 0);
+  const running = query.data?.overall === "running";
+  useEffect(() => {
+    if (!running) return;
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [running]);
+
+  // A landed pass means new layers, summaries or findings: read them again.
+  const landed = query.data?.passes
+    .filter((p) => p.status === "done")
+    .map((p) => `${p.name}@${p.finishedAt}`)
+    .join(",");
+  const seen = useRef<{ project: string; landed: string } | null>(null);
+  useEffect(() => {
+    if (!projectID || landed === undefined) return;
+    const before = seen.current;
+    seen.current = { project: projectID, landed };
+    if (!before || before.project !== projectID || before.landed === landed) return;
+    void queryClient.invalidateQueries({
+      predicate: (q) => q.queryKey[0] !== "pipeline" && (q.queryKey.includes(projectID) || String(q.queryKey[0]).includes("hunk")),
+    });
+  }, [projectID, landed]);
 
   // Stream lifecycle follows the polled snapshot: open while a run is
   // active, close when it turns terminal/idle (a done event closes it
@@ -299,13 +325,14 @@ export function usePipeline(): PipelineEntry {
 export async function retryPipeline(
   projectID: string,
   pass?: string,
+  mode?: "continue" | "retry",
 ): Promise<void> {
   const res = await fetch(
     `/api/projects/${projectID}/change-stack/pipeline/retry`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pass: pass ?? "" }),
+      body: JSON.stringify({ pass: pass ?? "", mode }),
     },
   );
   if (!res.ok) {
@@ -342,15 +369,15 @@ export async function retryPipeline(
 }
 
 /**
- * Gracefully stop the project's live pipeline run (or lone-pass retry):
+ * Gracefully stop one pass, or without `pass` the whole live run:
  * the server cancels the run contexts, the harness process groups get
  * SIGTERM (SIGKILL after a 3s grace), and the affected passes fail with
  * the cancellation reason. 409 when nothing is running.
  */
-export async function stopPipeline(projectID: string): Promise<void> {
+export async function stopPipeline(projectID: string, pass?: string): Promise<void> {
   const res = await fetch(
     `/api/projects/${projectID}/change-stack/pipeline/stop`,
-    { method: "POST" },
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pass }) },
   );
   if (!res.ok) {
     let detail = `stop: ${res.status}`;

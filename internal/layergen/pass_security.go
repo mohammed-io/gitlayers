@@ -32,7 +32,7 @@ func (SecurityPass) Run(ctx context.Context, env passEnv) error {
 	p.opts.progress("security pass (AI agent)")
 	p.startPass(PassSecurity)
 	cands, covered, batchErr := p.collectLayerCandidates(ctx, runner, st, PassSecurity, securityPrompt)
-	p.emitCoverage(PassSecurity, covered, len(p.reviewCtx.Files)-covered)
+	p.emitCoverage(PassSecurity, covered, reviewableFileCount(p.reviewCtx.Files)-covered)
 	reg := p.reg
 	kept := cands
 	diag := func(msg string) { p.opts.progress(msg) }

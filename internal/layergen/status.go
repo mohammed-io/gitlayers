@@ -1,6 +1,7 @@
 package layergen
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"time"
@@ -21,6 +22,8 @@ const (
 	PassSecurity PassName = "security"
 	PassReview   PassName = "review"
 	PassDiagrams PassName = "diagrams"
+	// PassDeps is the deterministic dependency check over changed lockfiles.
+	PassDeps PassName = "deps"
 	// Second-opinion corroboration runners (not part of the visible
 	// pass state machine; they never veto or inflate primary findings).
 	PassSecuritySecond PassName = "security-second"
@@ -43,6 +46,11 @@ const (
 	PassFailed PassStatus = "failed"
 	// PassIdle is the overall state when no pass has ever been attempted.
 	PassIdle PassStatus = "idle"
+	// PassDisabled marks a pass the configuration switched off. It is kept
+	// in the pipeline's pass list so pass positions stay fixed, but it never
+	// runs, is left out of snapshots and does not count toward overall
+	// completion.
+	PassDisabled PassStatus = "disabled"
 )
 
 // Title returns the pass's human-readable display name. The pass registry
@@ -69,6 +77,25 @@ type PassState struct {
 	FinishedAt time.Time  `json:"finishedAt,omitempty"`
 	DurationMs int64      `json:"durationMs"`
 	Error      string     `json:"error,omitempty"`
+	// Lifecycle (pipeline_pass_states, see store.PassState*): State is the
+	// explicit state machine (not_started, starting, completed, failed).
+	// Status above is unchanged. The timestamps are the entry time of each
+	// state; LastProgressHeartbeatAt is refreshed while the pass is
+	// starting. Empty/nil when the pass has no persisted lifecycle.
+	State                   string     `json:"state,omitempty"`
+	NotStartedAt            *time.Time `json:"notStartedAt,omitempty"`
+	StartingAt              *time.Time `json:"startingAt,omitempty"`
+	CompletedAt             *time.Time `json:"completedAt,omitempty"`
+	FailedAt                *time.Time `json:"failedAt,omitempty"`
+	LastProgressHeartbeatAt *time.Time `json:"lastProgressHeartbeatAt,omitempty"`
+	// Stalled is true while the pass is starting and its progress heartbeat
+	// is older than the stall threshold: no live owner is advancing it.
+	// Derived from the persisted lifecycle when the snapshot is built.
+	Stalled bool `json:"stalled"`
+	// BatchesDone and BatchesTotal count the pass's model batches: settled
+	// (reused or finished) against planned. Zero for steps that run no batch.
+	BatchesDone  int `json:"batchesDone"`
+	BatchesTotal int `json:"batchesTotal"`
 }
 
 // Duration reports how long the pass ran (or has been running).
@@ -148,12 +175,18 @@ type Pipeline struct {
 	inputsMu      sync.Mutex
 	stagedInputs  map[PassName][]PassInputFile
 	invocationSeq map[PassName]int
+	// passCancels holds the cancel function of every pass currently in
+	// flight (see runPass), so one pass can be stopped without the run.
+	passCancels map[PassName]context.CancelFunc
+	// partial holds the candidates a review or security collection has
+	// published batch by batch so far (see publishBatchFindings).
+	partial map[PassName][]Candidate
 }
 
 // NewPipeline builds the state machine for one run. All passes start pending.
 func NewPipeline(opts Options) *Pipeline {
 	runners := opts.runners("", "")
-	p := &Pipeline{opts: opts, impls: fivePasses(),
+	p := &Pipeline{opts: opts, impls: pipelinePasses(),
 		stagedInputs:  map[PassName][]PassInputFile{},
 		invocationSeq: map[PassName]int{},
 	}
@@ -161,10 +194,14 @@ func NewPipeline(opts Options) *Pipeline {
 	for _, pass := range p.impls {
 		name := pass.Name()
 		r := runners[name]
+		status := PassPending
+		if opts.passDisabled(name) {
+			status = PassDisabled
+		}
 		p.passes = append(p.passes, PassState{
 			Name:    name,
 			Title:   pass.Title(),
-			Status:  PassPending,
+			Status:  status,
 			Harness: harnessDisplayName(r.Bin),
 			Model:   r.Model,
 		})
@@ -175,13 +212,37 @@ func NewPipeline(opts Options) *Pipeline {
 	return p
 }
 
+// visiblePasses drops disabled passes: they are neither shown in snapshots
+// nor counted toward the overall state.
+func visiblePasses(passes []PassState) []PassState {
+	out := make([]PassState, 0, len(passes))
+	for _, s := range passes {
+		if s.Status != PassDisabled {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// PassEnabled reports whether the pipeline runs pass name. Disabled passes
+// (and passes this pipeline does not have) never run.
+func (p *Pipeline) PassEnabled(name PassName) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, s := range p.passes {
+		if s.Name == name {
+			return s.Status != PassDisabled
+		}
+	}
+	return false
+}
+
 // Snapshot returns a deep copy of the current per-pass states plus the
 // derived overall state. Safe for concurrent use by HTTP handlers.
 func (p *Pipeline) Snapshot() PipelineStatus {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	out := make([]PassState, len(p.passes))
-	copy(out, p.passes)
+	out := visiblePasses(p.passes)
 	return PipelineStatus{
 		Overall:   overallOf(out),
 		Passes:    out,
@@ -208,7 +269,8 @@ func (p *Pipeline) Running() bool {
 // is done, failed when something failed and nothing still runs, running
 // while work remains after a completed prefix, idle when nothing was ever
 // attempted, else pending.
-func overallOf(passes []PassState) PassStatus {
+func overallOf(all []PassState) PassStatus {
+	passes := visiblePasses(all)
 	failed, running, done, attempted := false, false, 0, false
 	for _, s := range passes {
 		if s.Attempt > 0 {

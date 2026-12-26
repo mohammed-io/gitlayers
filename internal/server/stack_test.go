@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/mohammed-io/letsreview/internal/changestack"
+	"github.com/mohammed-io/letsreview/internal/store"
 )
 
 func getStack[T any](t *testing.T, handler http.Handler, path string) T {
@@ -131,6 +133,47 @@ func TestChangeStackWithLayersJSON(t *testing.T) {
 	}
 }
 
+// A layers file given at startup describes the startup repo only: a project
+// joined later must not render its layers, and the startup project still
+// does.
+func TestStartupLayersFileDoesNotLeakIntoJoinedProject(t *testing.T) {
+	startupRepo := makeRepo(t)
+	layersPath := filepath.Join(t.TempDir(), "layers-output.json")
+	body := `{
+		"layers": [{"id": 1, "title": "Startup-only layer", "description": "d",
+			"files": [{"path": "main.go", "status": "modified", "added": 1, "deleted": 1, "summary": "s"}]}],
+		"overview": {"totals": {"files": 1, "added": 1, "removed": 1}, "summary": {"whatChanged": "w", "whyItMatters": "m", "risk": "Low risk"}}
+	}`
+	if err := os.WriteFile(layersPath, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	app := newTestServer(t, startupRepo, WithLayersJSON(layersPath))
+
+	joinedRepo := makeRepo(t)
+	joined, err := app.registerProjectRow(context.Background(), joinedRepo, store.ProjectActive)
+	if err != nil {
+		t.Fatalf("register joined project: %v", err)
+	}
+
+	titles := func(projectID string) []string {
+		overview := getStack[map[string]any](t, app.Handler(), "/api/projects/"+projectID+"/change-stack/overview")
+		var out []string
+		for _, l := range overview["layers"].([]any) {
+			out = append(out, l.(map[string]any)["title"].(string))
+		}
+		return out
+	}
+
+	if got := titles(onlyProjectIDForRepo(t, app, startupRepo)); len(got) != 1 || got[0] != "Startup-only layer" {
+		t.Fatalf("startup project should serve the startup layers file, got %v", got)
+	}
+	for _, title := range titles(joined.ID) {
+		if title == "Startup-only layer" {
+			t.Fatalf("joined project leaked the startup layers file: %v", title)
+		}
+	}
+}
+
 func TestChangeStackLayersJSONCoverageLayer(t *testing.T) {
 	repo := makeRepo(t)
 	if err := os.WriteFile(filepath.Join(repo, "extra.txt"), []byte("new content\n"), 0o644); err != nil {
@@ -224,6 +267,11 @@ func TestChangeStackWithBaseRef(t *testing.T) {
 	file, _ := files[0].(map[string]any)
 	if file["path"] != "branch.txt" {
 		t.Fatalf("expected branch.txt in review, got %#v", file["path"])
+	}
+	session := postJSON[Session](t, app.Handler(), scope(t, app)+"/sessions", map[string]string{"mode": "stack"})
+	hunks := getJSON[struct{ Hunks []Hunk }](t, app.Handler(), scope(t, app)+"/sessions/"+session.ID+"/hunks")
+	if len(hunks.Hunks) != 1 || hunks.Hunks[0].FilePath != "branch.txt" {
+		t.Fatalf("review decisions must target the same branch change as the layer: %+v", hunks)
 	}
 }
 

@@ -220,9 +220,10 @@ func gitRepoWithLargeChange(t *testing.T) string {
 func TestRetryPersistsRawDiffForLargeDiffs(t *testing.T) {
 	repo := gitRepoWithLargeChange(t)
 	outDir := t.TempDir()
-	// Per-batch delivery: failing every security batch makes the first
-	// run error here, which is all these snapshot/retry scenarios need.
-	runner := &scriptedRunner{failSecurityN: 12}
+	// Per-call delivery: this fixture packs into four security calls (384
+	// KiB budget). Failing all four makes the first run error here, which is
+	// all these snapshot/retry scenarios need.
+	runner := &scriptedRunner{failSecurityN: 4}
 	opts := Options{
 		RepoPath: repo,
 		OutDir:   outDir,

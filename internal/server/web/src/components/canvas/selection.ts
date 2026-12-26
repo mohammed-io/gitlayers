@@ -31,15 +31,24 @@ export interface Selection {
 
 // -- registered card row models (mounted cards only) --
 
-const cards = new Map<string, CanvasRow[]>();
+const cards = new Map<string, Set<{ rows: CanvasRow[] }>>();
 let fileOrder: string[] = [];
 
 /** A mounted card publishes its row model; the unregister fn runs on unmount. */
 export function registerCanvasRows(filePath: string, rows: CanvasRow[]): () => void {
-  cards.set(filePath, rows);
+  let registrations = cards.get(filePath);
+  if (!registrations) cards.set(filePath, (registrations = new Set()));
+  const registration = { rows };
+  registrations.add(registration);
   return () => {
-    if (cards.get(filePath) === rows) cards.delete(filePath);
+    registrations!.delete(registration);
+    if (registrations!.size === 0) cards.delete(filePath);
   };
+}
+
+function rowsFor(file: string): CanvasRow[] | undefined {
+  const registrations = cards.get(file);
+  return registrations ? [...registrations][registrations.size - 1].rows : undefined;
 }
 
 /** Display order (top to bottom) of the file cards in the diff view. */
@@ -57,7 +66,7 @@ function orderedFiles(): string[] {
 /** Row index for a cursor position within its card, or -1 when the model has
  * been refreshed (poll) or the card unmounted. */
 export function rowIndexOf(file: string, pos: CursorPos): number {
-  const rows = cards.get(file);
+  const rows = rowsFor(file);
   if (!rows) return -1;
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
@@ -69,7 +78,7 @@ export function rowIndexOf(file: string, pos: CursorPos): number {
 
 /** Row model entry for a cursor position, or null when gone. */
 export function rowAt(pos: CursorPos): CanvasRow | null {
-  const rows = cards.get(pos.file);
+  const rows = rowsFor(pos.file);
   const i = rows ? rowIndexOf(pos.file, pos) : -1;
   return rows && i >= 0 ? rows[i] : null;
 }
@@ -99,18 +108,18 @@ export function step(pos: CursorPos | null, dir: 1 | -1): CursorPos | null {
   if (files.length === 0) return null;
   if (!pos || rowIndexOf(pos.file, pos) < 0) {
     const f = dir === 1 ? files[0] : files[files.length - 1];
-    const rows = cards.get(f)!;
+    const rows = rowsFor(f)!;
     const i = firstNavigable(rows, dir);
     return i < 0 ? null : toPos(f, rows[i]);
   }
   let fi = files.indexOf(pos.file);
   if (fi < 0) fi = 0;
-  const rows = cards.get(files[fi])!;
+  const rows = rowsFor(files[fi])!;
   for (let i = rowIndexOf(pos.file, pos) + dir; i >= 0 && i < rows.length; i += dir) {
     if (rows[i].kind !== "collapsed") return toPos(files[fi], rows[i]);
   }
   for (let f = fi + dir; f >= 0 && f < files.length; f += dir) {
-    const fr = cards.get(files[f])!;
+    const fr = rowsFor(files[f])!;
     const j = firstNavigable(fr, dir);
     if (j >= 0) return toPos(files[f], fr[j]);
   }

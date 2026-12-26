@@ -45,26 +45,28 @@ type passEnv struct {
 	runners map[PassName]RunnerConfig
 }
 
-// fivePasses returns the five pass objects in pipeline order: layering
-// first and alone, then describe, security, review, and diagrams in the
-// concurrent tier.
-func fivePasses() []Pass {
+// pipelinePasses returns the pass objects in pipeline order: layering first
+// and alone, then describe, security, review, diagrams and the deterministic
+// dependency check, all in the concurrent tier.
+func pipelinePasses() []Pass {
 	return []Pass{
 		LayeringPass{},
 		DescribePass{},
 		SecurityPass{},
 		ReviewPass{},
 		DiagramsPass{},
+		DepsPass{},
 	}
 }
 
-// passByName indexes the five passes by serialization identity. It is the
+// passByName indexes the passes by serialization identity. It is the
 // registry PassName.Title reads, so display names live only on the pass
 // objects. Second-opinion runner names are absent and fall back to their
 // raw name.
 var passByName = func() map[PassName]Pass {
-	m := make(map[PassName]Pass, 5)
-	for _, pass := range fivePasses() {
+	passes := pipelinePasses()
+	m := make(map[PassName]Pass, len(passes))
+	for _, pass := range passes {
 		m[pass.Name()] = pass
 	}
 	return m

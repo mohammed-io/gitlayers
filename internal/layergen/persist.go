@@ -56,7 +56,7 @@ func HashDiff(raw string) string {
 func (s *PersistedState) Status() PipelineStatus {
 	return PipelineStatus{
 		Overall:   s.Overall,
-		Passes:    s.Passes,
+		Passes:    visiblePasses(s.Passes),
 		UpdatedAt: s.UpdatedAt,
 		DiffHash:  s.DiffHash,
 		RunID:     s.RunID,
@@ -148,6 +148,9 @@ func (p *Pipeline) persist() {
 	}
 	if p.result.FindingsPath != "" {
 		persist("findings", p.result.FindingsPath)
+	}
+	if p.result.DepsPath != "" {
+		persist("deps", p.result.DepsPath)
 	}
 	state.DiffHash = p.diffHash
 	state.RunID = p.snapshot.RunID

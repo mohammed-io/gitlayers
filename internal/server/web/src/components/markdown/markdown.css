@@ -1,0 +1,45 @@
+/* Syntax colors for fenced code in PR descriptions. Same palette as the diff
+ * canvas (components/canvas/spans.ts) so code reads the same everywhere. Scoped
+ * to .gh-md so highlight.js classes never leak into the rest of the app. */
+
+.gh-md .hljs-comment,
+.gh-md .hljs-quote {
+  color: #8b949e;
+  font-style: italic;
+}
+.gh-md .hljs-keyword,
+.gh-md .hljs-selector-tag,
+.gh-md .hljs-deletion {
+  color: #ff7b72;
+}
+.gh-md .hljs-string,
+.gh-md .hljs-regexp,
+.gh-md .hljs-addition {
+  color: #a5d6ff;
+}
+.gh-md .hljs-number,
+.gh-md .hljs-literal,
+.gh-md .hljs-symbol {
+  color: #79c0ff;
+}
+.gh-md .hljs-type,
+.gh-md .hljs-built_in,
+.gh-md .hljs-class .hljs-title {
+  color: #ffa657;
+}
+.gh-md .hljs-title,
+.gh-md .hljs-title.function_ {
+  color: #d2a8ff;
+}
+.gh-md .hljs-attr,
+.gh-md .hljs-variable,
+.gh-md .hljs-template-variable,
+.gh-md .hljs-meta {
+  color: #e6edf3;
+}
+.gh-md .hljs-emphasis {
+  font-style: italic;
+}
+.gh-md .hljs-strong {
+  font-weight: 600;
+}

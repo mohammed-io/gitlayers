@@ -2,6 +2,12 @@ import type { ReactNode } from "react";
 import { registerOutsideClick } from "../lib/outside";
 import { useRef } from "react";
 import { bus } from "../lib/bus";
+import {
+  isMacPlatform,
+  keyLabel,
+  shortcutById,
+  type ShortcutId,
+} from "../lib/shortcuts";
 
 // ---------- dots / chips / badges ----------
 export function Dot({ color, label }: { color: string; label?: string }) {
@@ -41,11 +47,41 @@ export function Chip({
   );
 }
 
-export function Kbd({ children }: { children: ReactNode }) {
+export function Kbd({
+  children,
+  className = "",
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
   return (
-    <kbd className="rounded border border-ink-500 bg-ink-750 px-1.5 py-0.5 font-mono text-2xs text-txt-lo">
+    <kbd
+      className={`rounded border border-ink-500 bg-ink-750 px-1.5 py-0.5 font-mono text-2xs text-txt-lo ${className}`}
+    >
       {children}
     </kbd>
+  );
+}
+
+/**
+ * Trailing shortcut hint for a button. Reads its keys from the shortcut
+ * registry and carries the shared `lr-kbd` class, which shell.css hides on
+ * phones. Decorative: the button's own label or aria-label names the action.
+ */
+export function ShortcutKbd({
+  id,
+  className = "",
+}: {
+  id: ShortcutId;
+  className?: string;
+}) {
+  const mac = isMacPlatform();
+  return (
+    <span aria-hidden="true" className={`lr-kbd ${className}`}>
+      {shortcutById(id).keys.map((key) => (
+        <Kbd key={key}>{keyLabel(key, mac)}</Kbd>
+      ))}
+    </span>
   );
 }
 
@@ -115,7 +151,9 @@ export function Popover({
   children,
   align = "left",
   width = 280,
+  up = false,
 }: {
+  up?: boolean;
   button: (open: boolean, toggle: () => void) => ReactNode;
   children: (close: () => void) => ReactNode;
   align?: "left" | "right";
@@ -152,7 +190,7 @@ export function Popover({
         ref={openRef}
         data-open="false"
         style={{ width }}
-        className={`invisible absolute top-full z-[70] mt-1.5 origin-top rounded-xl border border-ink-500 bg-ink-800 p-1 opacity-0 shadow-pop transition-all data-[open=true]:visible data-[open=true]:animate-popIn data-[open=true]:opacity-100 ${
+        className={`invisible absolute ${up ? "bottom-full mb-1.5 origin-bottom" : "top-full mt-1.5 origin-top"} z-[70] rounded-xl border border-ink-500 bg-ink-800 p-1 opacity-0 shadow-pop transition-all data-[open=true]:visible data-[open=true]:animate-popIn data-[open=true]:opacity-100 ${
           align === "right" ? "right-0" : "left-0"
         }`}
       >

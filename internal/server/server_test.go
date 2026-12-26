@@ -60,14 +60,6 @@ func TestWebUIIncludesReviewCockpit(t *testing.T) {
 	if !spa && !placeholder {
 		t.Fatalf("expected SPA shell or placeholder shell in web UI")
 	}
-
-	// The offline demo stack ships in the binary for UI preview.
-	demo := httptest.NewRequest(http.MethodGet, "/demo.json", nil)
-	drec := httptest.NewRecorder()
-	app.Handler().ServeHTTP(drec, demo)
-	if drec.Code != http.StatusOK {
-		t.Fatalf("expected demo stack to be served, got %d", drec.Code)
-	}
 }
 
 func TestSessionFeedbackAndAgentPayload(t *testing.T) {

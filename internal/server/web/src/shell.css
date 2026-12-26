@@ -1,0 +1,212 @@
+/* Scoped shell styles: header alignment, sidebar rows, mobile drawer and the
+   keyboard/pointer affordances the sidebar tree needs beyond utilities. */
+
+.lr-shell {
+  min-width: 0;
+}
+
+.lr-header {
+  --lr-sidebar-w: 260px;
+}
+
+.lr-header-brand {
+  min-width: 0;
+}
+
+.lr-sidebar {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.lr-sidebar-backdrop {
+  animation: lr-fade-in 140ms ease-out;
+}
+
+.lr-sidebar--drawer {
+  width: min(300px, 88vw);
+  max-width: 100vw;
+  animation: lr-slide-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  padding-left: env(safe-area-inset-left, 0px);
+}
+
+@keyframes lr-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes lr-slide-in {
+  from {
+    transform: translateX(-16px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lr-sidebar-backdrop,
+  .lr-sidebar--drawer {
+    animation: none;
+  }
+}
+
+/* Desktop shortcut hints. Phones have no hardware keyboard, so the one shared
+   class hides every hint below the md breakpoint. */
+.lr-kbd {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 767px) {
+  .lr-kbd {
+    display: none;
+  }
+}
+
+.lr-sidebar-tab:focus-visible,
+.lr-sidebar-row:focus-visible,
+.lr-tree-row:focus-visible,
+.lr-sidebar-tool:focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: -2px;
+}
+
+.lr-sidebar-input {
+  height: 36px;
+  font-size: 13px;
+}
+
+.lr-sidebar-filter-action {
+  width: 28px;
+  height: 28px;
+}
+
+.lr-sidebar-row--active::before,
+.lr-tree-row--active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 999px;
+  background: #68afff;
+}
+
+.lr-layer-connector {
+  position: absolute;
+  left: 17px;
+  top: 26px;
+  bottom: -10px;
+  width: 1px;
+  background: #353940;
+  pointer-events: none;
+}
+
+.lr-tree-row {
+  min-height: 26px;
+}
+
+.lr-tree-children {
+  padding: 0;
+}
+
+.lr-sidebar-tool {
+  min-height: 40px;
+}
+
+.lr-sidebar-tool--divided {
+  position: relative;
+  margin-bottom: 2px;
+}
+
+.lr-sidebar-tool--divided::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: -2px;
+  height: 1px;
+  background: #26262b;
+}
+
+.lr-sidebar-settings > div > div[data-open] {
+  top: auto;
+  bottom: 100%;
+  margin-top: 0;
+  margin-bottom: 6px;
+  transform-origin: bottom;
+}
+
+@media (min-width: 1024px) {
+  .lr-header-brand {
+    width: var(--lr-sidebar-w);
+  }
+
+  .lr-header-brand--collapsed .lr-brand-wordmark {
+    display: none;
+  }
+}
+
+@media (max-width: 1023px) {
+  .lr-icon-button {
+    width: 44px;
+    height: 44px;
+  }
+
+  .lr-sidebar-input {
+    height: 44px;
+    font-size: 16px;
+  }
+
+  .lr-sidebar-filter-action {
+    width: 40px;
+    height: 40px;
+  }
+
+  .lr-sidebar-row {
+    min-height: 56px;
+  }
+
+  .lr-tree-row {
+    min-height: 44px;
+  }
+
+  .lr-sidebar-tool {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 380px) {
+  .lr-brand-wordmark {
+    font-size: 17px;
+  }
+
+  .lr-header-brand {
+    gap: 0.25rem;
+    padding-left: 0.5rem;
+    padding-right: 0.25rem;
+  }
+}
+@media (hover: hover) {
+  [data-commentable="true"]:hover::before {
+    content: "+";
+    position: absolute;
+    inset: 1px auto auto 2px;
+    width: 20px;
+    height: 20px;
+    text-align: center;
+    font: 600 16px/20px system-ui;
+    color: #17171a;
+    background: #cbb6ff;
+    border-radius: 5px;
+    pointer-events: none;
+  }
+}

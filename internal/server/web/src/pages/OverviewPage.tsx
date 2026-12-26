@@ -1,6 +1,7 @@
 import { useStack } from "../lib/api";
 import StatCards from "./overview/StatCards";
 import SummaryCard from "./overview/SummaryCard";
+import PullRequestPanel from "./overview/PullRequestPanel";
 
 export default function OverviewPage() {
   const entry = useStack();
@@ -17,7 +18,7 @@ export default function OverviewPage() {
   if (entry.status === "loading") {
     return (
       <div className="h-full overflow-y-auto" role="status" aria-live="polite" aria-label="Loading review overview">
-        <div className="mx-auto w-full max-w-[1180px] px-10 py-8">
+        <div className="mx-auto w-full max-w-[1180px] px-4 py-3 sm:px-6">
           <div className="h-3 w-44 animate-pulse rounded bg-muted motion-reduce:animate-none" />
           <div className="mt-5 h-9 w-[min(580px,85%)] animate-pulse rounded bg-muted motion-reduce:animate-none" />
           <p className="mt-4 text-sm text-txt-lo">Opening the review and checking current changes…</p>
@@ -32,19 +33,19 @@ export default function OverviewPage() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto w-full max-w-[1180px] px-10 py-8">
-        <div className="flex items-center gap-1.5 text-xs text-txt-lo">
-          <span>Opened by</span>
-          <span className="inline-block h-4 w-4 rounded-full bg-gradient-to-br from-blue-400 to-purple-500" />
-          <span className="font-semibold text-txt-mid">{pr?.openedBy ?? "…"}</span>
-          <span>· updated {pr?.updated ?? "…"}</span>
+      <div className="mx-auto w-full max-w-[1180px] px-4 py-3 sm:px-6">
+        <div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h1 className="min-w-0 break-words text-lg font-semibold tracking-tight text-txt-hi">
+            {pr?.stackTitle ?? "Loading review…"}
+          </h1>
+          <span className="text-xs text-txt-lo">
+            {pr?.openedBy ?? "…"} · updated {pr?.updated ?? "…"}
+          </span>
         </div>
 
-        <h1 className="mt-1 text-[34px] font-bold tracking-tight text-txt-hi">
-          {pr?.stackTitle ?? "Loading review…"}
-        </h1>
-
         <StatCards />
+
+        <PullRequestPanel />
 
         <SummaryCard />
       </div>

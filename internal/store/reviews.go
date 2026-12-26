@@ -109,6 +109,13 @@ type Comment struct {
 	CreatedAt     time.Time  `json:"createdAt"`
 	Resolved      bool       `json:"resolved"`
 	ResolvedAt    *time.Time `json:"resolvedAt,omitempty"`
+	// Agent apply record + human verification (review canvas).
+	AppliedAt        *time.Time `json:"appliedAt,omitempty"`
+	AppliedNote      string     `json:"appliedNote,omitempty"`
+	TestEvidence     string     `json:"testEvidence,omitempty"`
+	Verification     string     `json:"verification,omitempty"`
+	VerificationNote string     `json:"verificationNote,omitempty"`
+	VerifiedAt       *time.Time `json:"verifiedAt,omitempty"`
 }
 
 // Explanation mirrors schema §2 explanations and the server's Explanation
@@ -121,6 +128,8 @@ type Explanation struct {
 	StartLine int       `json:"startLine"`
 	EndLine   int       `json:"endLine"`
 	Body      string    `json:"body"`
+	HunkID    string    `json:"hunkId,omitempty"`
+	RequestID string    `json:"requestId,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 }
 
@@ -133,6 +142,8 @@ type ExplanationRequest struct {
 	FilePath  string    `json:"filePath"`
 	StartLine int       `json:"startLine"`
 	EndLine   int       `json:"endLine"`
+	HunkID    string    `json:"hunkId,omitempty"`
+	Question  string    `json:"question,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 	Resolved  bool      `json:"resolved"`
 }
@@ -203,6 +214,12 @@ const sessionColumns = `id, project_id, branch_id, title, mode, base_ref,` +
 // supplies the id; an empty one is an error. Unknown projects or branches
 // violate foreign keys and error.
 func (d *DB) CreateSession(s Session) (Session, error) {
+	return d.CreateSessionWithHunks(s, nil)
+}
+
+// CreateSessionWithHunks carries decisions only from the immediately preceding
+// snapshot of the same comparison. Old feedback stays on its original session.
+func (d *DB) CreateSessionWithHunks(s Session, hunkIDs []string) (Session, error) {
 	if s.ID == "" {
 		return Session{}, errors.New("store: create session: id required")
 	}
@@ -224,7 +241,12 @@ func (d *DB) CreateSession(s Session) (Session, error) {
 	if err != nil {
 		return Session{}, fmt.Errorf("store: create session %s: meta: %w", s.ID, err)
 	}
-	if _, err := d.Exec(`
+	tx, err := d.Begin()
+	if err != nil {
+		return Session{}, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`
 		INSERT INTO sessions (`+sessionColumns+`)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, s.ID, s.ProjectID, s.BranchID, s.Title, s.Mode, s.BaseRef,
@@ -232,7 +254,25 @@ func (d *DB) CreateSession(s Session) (Session, error) {
 	); err != nil {
 		return Session{}, fmt.Errorf("store: create session %s: %w", s.ID, err)
 	}
-	return s, nil
+	if len(hunkIDs) > 0 {
+		ids, err := json.Marshal(hunkIDs)
+		if err != nil {
+			return Session{}, err
+		}
+		_, err = tx.Exec(`
+			INSERT INTO hunk_decisions(session_id,hunk_id,decision,created_at,updated_at)
+			SELECT ?,hunk_id,decision,created_at,updated_at FROM hunk_decisions
+			WHERE session_id = (
+				SELECT id FROM sessions WHERE project_id=? AND branch_id=? AND mode=?
+				AND base_ref=? AND head_ref=? AND id<>?
+				ORDER BY created_at DESC, rowid DESC LIMIT 1
+			) AND hunk_id IN (SELECT value FROM json_each(?))`,
+			s.ID, s.ProjectID, s.BranchID, s.Mode, s.BaseRef, s.HeadRef, s.ID, string(ids))
+		if err != nil {
+			return Session{}, fmt.Errorf("carry review decisions: %w", err)
+		}
+	}
+	return s, tx.Commit()
 }
 
 // GetSession returns the session with id, or ErrNotFound.
@@ -320,7 +360,8 @@ func scanSession(scan func(...any) error) (Session, error) {
 
 const commentColumns = `id, session_id, branch_id, branch_name, pipeline_run_id,` +
 	` project_id, file_name, from_line, to_line, body, source, created_at,` +
-	` resolved, resolved_at`
+	` resolved, resolved_at, applied_at, applied_note, test_evidence,` +
+	` verification, verification_note, verified_at`
 
 // AddComment inserts one comment row and returns it with store-side defaults
 // applied (source human, created_at now). The caller supplies the id and any
@@ -343,7 +384,7 @@ func insertComment(e execer, c Comment) (Comment, error) {
 		c.Source = CommentSourceHuman
 	}
 	c.CreatedAt = stampTS(c.CreatedAt)
-	var branchID, runID, resolvedAt any
+	var branchID, runID, resolvedAt, appliedAt, verifiedAt any
 	if c.BranchID != 0 {
 		branchID = c.BranchID
 	}
@@ -353,12 +394,19 @@ func insertComment(e execer, c Comment) (Comment, error) {
 	if c.ResolvedAt != nil {
 		resolvedAt = c.ResolvedAt.UTC().Truncate(time.Second).Unix()
 	}
+	if c.AppliedAt != nil {
+		appliedAt = c.AppliedAt.UTC().Truncate(time.Second).Unix()
+	}
+	if c.VerifiedAt != nil {
+		verifiedAt = c.VerifiedAt.UTC().Truncate(time.Second).Unix()
+	}
 	if _, err := e.Exec(`
 		INSERT INTO comments (`+commentColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, c.ID, nullableText(c.SessionID), branchID, c.BranchName, runID, c.ProjectID,
 		c.FilePath, c.StartLine, c.EndLine, c.Body, c.Source, c.CreatedAt.Unix(),
-		c.Resolved, resolvedAt,
+		c.Resolved, resolvedAt, appliedAt, c.AppliedNote, c.TestEvidence,
+		c.Verification, c.VerificationNote, verifiedAt,
 	); err != nil {
 		return Comment{}, err
 	}
@@ -450,10 +498,11 @@ func scanComment(scan func(...any) error) (Comment, error) {
 	var created int64
 	var resolved int64
 	var sessionID sql.NullString
-	var branchID, runID, resolvedAt sql.NullInt64
+	var branchID, runID, resolvedAt, appliedAt, verifiedAt sql.NullInt64
 	err := scan(&c.ID, &sessionID, &branchID, &c.BranchName, &runID, &c.ProjectID,
 		&c.FilePath, &c.StartLine, &c.EndLine, &c.Body, &c.Source, &created,
-		&resolved, &resolvedAt)
+		&resolved, &resolvedAt, &appliedAt, &c.AppliedNote, &c.TestEvidence,
+		&c.Verification, &c.VerificationNote, &verifiedAt)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return Comment{}, err // caller wraps as ErrNotFound
@@ -468,6 +517,14 @@ func scanComment(scan func(...any) error) (Comment, error) {
 	if resolvedAt.Valid {
 		t := time.Unix(resolvedAt.Int64, 0).UTC()
 		c.ResolvedAt = &t
+	}
+	if appliedAt.Valid {
+		t := time.Unix(appliedAt.Int64, 0).UTC()
+		c.AppliedAt = &t
+	}
+	if verifiedAt.Valid {
+		t := time.Unix(verifiedAt.Int64, 0).UTC()
+		c.VerifiedAt = &t
 	}
 	return c, nil
 }
@@ -566,9 +623,11 @@ func (d *DB) AddExplanation(e Explanation) (Explanation, error) {
 	}
 	e.CreatedAt = stampTS(e.CreatedAt)
 	if _, err := d.Exec(`
-		INSERT INTO explanations (id, session_id, file_name, from_line, to_line, body, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`, e.ID, e.SessionID, e.FilePath, e.StartLine, e.EndLine, e.Body, e.CreatedAt.Unix(),
+		INSERT INTO explanations
+			(id, session_id, file_name, from_line, to_line, body, hunk_id, request_id, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, e.ID, e.SessionID, e.FilePath, e.StartLine, e.EndLine, e.Body,
+		e.HunkID, e.RequestID, e.CreatedAt.Unix(),
 	); err != nil {
 		return Explanation{}, fmt.Errorf("store: add explanation %s: %w", e.ID, err)
 	}
@@ -579,7 +638,7 @@ func (d *DB) AddExplanation(e Explanation) (Explanation, error) {
 // (created_at ASC, insertion order as the same-second tiebreak).
 func (d *DB) ListExplanations(sessionID string) ([]Explanation, error) {
 	rows, err := d.Query(`
-		SELECT id, session_id, file_name, from_line, to_line, body, created_at
+		SELECT id, session_id, file_name, from_line, to_line, body, hunk_id, request_id, created_at
 		FROM explanations
 		WHERE session_id = ?
 		ORDER BY created_at, rowid
@@ -594,7 +653,7 @@ func (d *DB) ListExplanations(sessionID string) ([]Explanation, error) {
 		var e Explanation
 		var created int64
 		if err := rows.Scan(&e.ID, &e.SessionID, &e.FilePath, &e.StartLine,
-			&e.EndLine, &e.Body, &created,
+			&e.EndLine, &e.Body, &e.HunkID, &e.RequestID, &created,
 		); err != nil {
 			return nil, fmt.Errorf("store: scan explanation: %w", err)
 		}
@@ -618,9 +677,10 @@ func (d *DB) AddExplanationRequest(r ExplanationRequest) (ExplanationRequest, er
 	r.CreatedAt = stampTS(r.CreatedAt)
 	if _, err := d.Exec(`
 		INSERT INTO explanation_requests
-			(id, session_id, file_name, from_line, to_line, resolved, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`, r.ID, r.SessionID, r.FilePath, r.StartLine, r.EndLine, r.Resolved, r.CreatedAt.Unix(),
+			(id, session_id, file_name, from_line, to_line, resolved, hunk_id, question, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, r.ID, r.SessionID, r.FilePath, r.StartLine, r.EndLine, r.Resolved,
+		r.HunkID, r.Question, r.CreatedAt.Unix(),
 	); err != nil {
 		return ExplanationRequest{}, fmt.Errorf("store: add explanation request %s: %w", r.ID, err)
 	}
@@ -632,7 +692,7 @@ func (d *DB) AddExplanationRequest(r ExplanationRequest) (ExplanationRequest, er
 // tiebreak).
 func (d *DB) ListExplanationRequests(sessionID string) ([]ExplanationRequest, error) {
 	rows, err := d.Query(`
-		SELECT id, session_id, file_name, from_line, to_line, resolved, created_at
+		SELECT id, session_id, file_name, from_line, to_line, resolved, hunk_id, question, created_at
 		FROM explanation_requests
 		WHERE session_id = ?
 		ORDER BY created_at, rowid
@@ -647,7 +707,7 @@ func (d *DB) ListExplanationRequests(sessionID string) ([]ExplanationRequest, er
 		var r ExplanationRequest
 		var created, resolved int64
 		if err := rows.Scan(&r.ID, &r.SessionID, &r.FilePath, &r.StartLine,
-			&r.EndLine, &resolved, &created,
+			&r.EndLine, &resolved, &r.HunkID, &r.Question, &created,
 		); err != nil {
 			return nil, fmt.Errorf("store: scan explanation request: %w", err)
 		}

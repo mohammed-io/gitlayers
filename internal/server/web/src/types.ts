@@ -1,3 +1,4 @@
+import { splitSettings } from "./lib/settings-route.ts";
 // ---------- domain types ----------
 // These mirror the Go view model in internal/changestack exactly; the server
 // builds the stack from the live working-tree diff (optionally merged with the
@@ -48,6 +49,9 @@ export interface LayerFile {
   status: FileStatus;
   added: number;
   deleted: number;
+  /** Changed lines covered by the test_file marker (subset of added/deleted). */
+  testAdded?: number;
+  testDeleted?: number;
   binary?: boolean;
   whitespaceOnly?: boolean;
   summary?: string;
@@ -93,6 +97,8 @@ export interface Layer {
   trivial?: number;
   additions: number; // lines added across the layer's files
   deletions: number; // lines removed across the layer's files
+  testAdditions?: number; // added lines covered by the test_file marker
+  testDeletions?: number; // removed lines covered by the test_file marker
   files: LayerFile[];
   diagrams: Diagram[];
 }
@@ -107,6 +113,7 @@ export interface SecurityConcern {
   layerId: number;
   extra?: string;
   evidence: string[];
+  question?: string; // set only when a person has to decide
 }
 
 export interface BlastStat {
@@ -186,6 +193,7 @@ export interface ReviewFinding {
   status: string;
   labels: string[];
   layerId: number;
+  question?: string;
 }
 
 export interface PreMergeChecks {
@@ -228,7 +236,10 @@ export interface Stack {
 export type PipelinePassStatus = "idle" | "pending" | "running" | "done" | "failed";
 
 export interface PipelinePass {
-  name: "layers" | "describe" | "security" | "review" | "diagrams";
+  name: "layers" | "describe" | "security" | "review" | "diagrams" | "deps";
+  /** Saved model batches of this pass, when it works in batches. */
+  batchesDone?: number;
+  batchesTotal?: number;
   title: string;
   status: Exclude<PipelinePassStatus, "idle">;
   harness: string;
@@ -289,8 +300,7 @@ export type Route =
   | { name: "layer"; layerId: number; view?: "files" | "diagrams"; fileIndex?: number; projectID?: string }
   | { name: "files"; file?: string; /** Diff line to scroll to on arrival. */ line?: number; projectID?: string }
   | { name: "comments"; projectID?: string }
-  | { name: "history"; projectID?: string }
-  | { name: "settings"; projectID?: string };
+  | { name: "history"; projectID?: string };
 
 /**
  * A route that always renders a project-scoped hash — what navigation uses.
@@ -329,8 +339,6 @@ export function routeToHash(r: Route): string {
       return `${base}${sep}comments`;
     case "history":
       return `${base}${sep}history`;
-    case "settings":
-      return "#/settings";
   }
 }
 
@@ -339,9 +347,8 @@ export function projectsHash(): string {
 }
 
 export function parseHash(hash: string): Route {
-  const h = hash.replace(/^#\/?/, "");
-  if (h === "projects") return { name: "projects" };  // With a project segment: project/<id>/rest
-  if (h === "settings") return { name: "settings" };
+  const h = splitSettings(hash).base.replace(/^#\/?/, "");
+  if (h === "projects" || h.startsWith("projects?") || h.startsWith("gh/")) return { name: "projects" };
   const projectMatch = h.match(/^project\/([^/]+)\/?(.*)$/);
   const projectID = projectMatch ? projectMatch[1] : undefined;
   const rest = projectMatch ? projectMatch[2] : h;
@@ -353,7 +360,6 @@ export function parseHash(hash: string): Route {
     const pass = ["layers", "describe", "security", "review", "diagrams"].includes(seg) ? seg : undefined;
     return { name: "pipeline", pass, projectID };
   }
-  if (rest === "settings") return { name: "settings", projectID };
   if (rest === "comments") return { name: "comments", projectID };
   if (rest === "history") return { name: "history", projectID };
   if (rest === "files" || rest.startsWith("files?")) {

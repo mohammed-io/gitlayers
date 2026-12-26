@@ -52,6 +52,12 @@ type acpConn struct {
 	sink   io.Writer
 	stderr *limitedBuffer
 
+	// windowMu guards the harness and model the context window reported in
+	// usage_update notifications is remembered under (see contextwindow.go).
+	windowMu sync.Mutex
+	harness  string
+	model    string
+
 	writeMu sync.Mutex
 	nextID  int
 
@@ -74,19 +80,19 @@ func acpCommand(c RunnerConfig) (string, []string, error) {
 	case strings.Contains(base, "agy"):
 		return bin, []string{"acp", "--sandbox"}, nil
 	case strings.Contains(base, "claude"):
-		if strings.Contains(base, "claude-code-acp") {
+		if strings.Contains(base, "claude-agent-acp") {
 			return bin, nil, nil
 		}
-		if path, err := exec.LookPath("claude-code-acp"); err == nil {
+		if path, err := exec.LookPath("claude-agent-acp"); err == nil {
 			return path, nil, nil
 		}
 		if dir := filepath.Dir(bin); dir != "." && dir != "" {
-			candidate := filepath.Join(dir, "claude-code-acp")
+			candidate := filepath.Join(dir, "claude-agent-acp")
 			if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
 				return candidate, nil, nil
 			}
 		}
-		return "", nil, fmt.Errorf("harness claude requires the claude-code-acp ACP adapter on PATH — install it with `npm install -g @agentclientprotocol/claude-code-acp` and authenticate Claude Code, then retry")
+		return "", nil, fmt.Errorf("harness claude requires the claude-agent-acp ACP adapter on PATH — install it with `npm install -g @agentclientprotocol/claude-agent-acp` and authenticate Claude Code, then retry")
 	case strings.Contains(base, "codex"):
 		if strings.Contains(base, "codex-acp") {
 			return bin, nil, nil
@@ -106,6 +112,92 @@ func acpCommand(c RunnerConfig) (string, []string, error) {
 	default:
 		return "", nil, fmt.Errorf("harness %q has no ACP adapter", bin)
 	}
+}
+
+// ACPSession identifies an ACP session a pipeline pass ran in. Adapters key
+// persisted sessions by cwd, so a fork must run under the same Cwd.
+type ACPSession struct {
+	SessionID string
+	Bin       string
+	Model     string
+	Reasoning string
+	Cwd       string
+}
+
+// launchACP starts the adapter in cwd with its stdout wired to a read-only
+// JSON-RPC connection. The caller owns the returned connection and must stop
+// it.
+func launchACP(ctx context.Context, bin string, args []string, cwd string, sink io.Writer) (*acpConn, error) {
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Dir = cwd
+	sys := &syscall.SysProcAttr{}
+	setProcessGroup(sys)
+	cmd.SysProcAttr = sys
+	cmd.Cancel = func() error {
+		if cmd.Process != nil {
+			return terminateProcessGroup(cmd.Process.Pid)
+		}
+		return nil
+	}
+	cmd.WaitDelay = 3 * time.Second
+
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, fmt.Errorf("%s: open stdin: %w", bin, err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, fmt.Errorf("%s: open stdout: %w", bin, err)
+	}
+	stderr := &limitedBuffer{limit: maxStderrBytes}
+	cmd.Stderr = stderr
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("%s: %w", bin, err)
+	}
+	conn := &acpConn{
+		cmd:     cmd,
+		stdin:   stdin,
+		dec:     json.NewDecoder(bufio.NewReaderSize(stdout, 64<<10)),
+		root:    cwd,
+		sink:    sink,
+		stderr:  stderr,
+		pending: map[int]chan acpCallResult{},
+		waitCh:  make(chan error, 1),
+	}
+	go func() { conn.waitCh <- cmd.Wait() }()
+	go conn.readLoop()
+	return conn, nil
+}
+
+// acpAgentCapabilities is the subset of the initialize result the client uses.
+type acpAgentCapabilities struct {
+	ProtocolVersion   int `json:"protocolVersion"`
+	AgentCapabilities struct {
+		SessionCapabilities struct {
+			Fork   json.RawMessage `json:"fork"`
+			Resume json.RawMessage `json:"resume"`
+		} `json:"sessionCapabilities"`
+	} `json:"agentCapabilities"`
+}
+
+// initialize negotiates protocol version 1 with read-only filesystem access
+// scoped by the client and returns the agent's advertised capabilities.
+func (a *acpConn) initialize(ctx context.Context, harness string) (acpAgentCapabilities, error) {
+	var res acpAgentCapabilities
+	raw, err := a.call(ctx, "initialize", map[string]any{
+		"protocolVersion": 1,
+		"clientCapabilities": map[string]any{
+			"fs": map[string]any{"readTextFile": true, "writeTextFile": false},
+		},
+		"clientInfo": map[string]any{"name": "letsreview", "version": "1.0.0"},
+	})
+	if err != nil {
+		return res, fmt.Errorf("%s ACP initialize: %w%s", harness, err, a.errTail())
+	}
+	if err := json.Unmarshal(raw, &res); err == nil && res.ProtocolVersion != 0 && res.ProtocolVersion != 1 {
+		return res, fmt.Errorf("%s ACP protocol version %d unsupported", harness, res.ProtocolVersion)
+	}
+	return res, nil
 }
 
 // runACP launches the harness's ACP server, runs one prompt turn, and
@@ -138,66 +230,17 @@ func (c RunnerConfig) runACP(ctx context.Context, prompt string) (string, error)
 	ctx, cancel := context.WithTimeout(ctx, c.Timeout+10*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Dir = absRoot
-	sys := &syscall.SysProcAttr{}
-	setProcessGroup(sys)
-	cmd.SysProcAttr = sys
-	cmd.Cancel = func() error {
-		if cmd.Process != nil {
-			return terminateProcessGroup(cmd.Process.Pid)
-		}
-		return nil
+	conn, err := launchACP(ctx, bin, args, absRoot, c.sink)
+	if err == nil {
+		conn.setWindowIdentity(harnessName(c.Bin), c.Model)
 	}
-	cmd.WaitDelay = 3 * time.Second
-
-	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return "", fmt.Errorf("%s: open stdin: %w", bin, err)
+		return "", err
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return "", fmt.Errorf("%s: open stdout: %w", bin, err)
-	}
-	stderr := &limitedBuffer{limit: maxStderrBytes}
-	cmd.Stderr = stderr
-	if err := cmd.Start(); err != nil {
-		return "", fmt.Errorf("%s: %w", bin, err)
-	}
-	conn := &acpConn{
-		cmd:     cmd,
-		stdin:   stdin,
-		dec:     json.NewDecoder(bufio.NewReaderSize(stdout, 64<<10)),
-		root:    absRoot,
-		sink:    c.sink,
-		stderr:  stderr,
-		pending: map[int]chan acpCallResult{},
-		waitCh:  make(chan error, 1),
-	}
-	go func() { conn.waitCh <- cmd.Wait() }()
-	go conn.readLoop()
+	defer conn.stop()
 
-	stop := func() {
-		conn.stop()
-	}
-	defer stop()
-
-	// Initialize with read-only filesystem access scoped by the client.
-	initRaw, err := conn.call(ctx, "initialize", map[string]any{
-		"protocolVersion": 1,
-		"clientCapabilities": map[string]any{
-			"fs": map[string]any{"readTextFile": true, "writeTextFile": false},
-		},
-		"clientInfo": map[string]any{"name": "letsreview", "version": "1.0.0"},
-	})
-	if err != nil {
-		return "", fmt.Errorf("%s ACP initialize: %w%s", caps.Name, err, conn.errTail())
-	}
-	var initRes struct {
-		ProtocolVersion int `json:"protocolVersion"`
-	}
-	if err := json.Unmarshal(initRaw, &initRes); err == nil && initRes.ProtocolVersion != 0 && initRes.ProtocolVersion != 1 {
-		return "", fmt.Errorf("%s ACP protocol version %d unsupported", caps.Name, initRes.ProtocolVersion)
+	if _, err := conn.initialize(ctx, caps.Name); err != nil {
+		return "", err
 	}
 
 	newRaw, err := conn.call(ctx, "session/new", map[string]any{
@@ -216,6 +259,12 @@ func (c RunnerConfig) runACP(ctx context.Context, prompt string) (string, error)
 	}
 	if err := conn.configureSession(ctx, caps.Name, c.Model, c.Reasoning, session); err != nil {
 		return "", fmt.Errorf("%s ACP configure: %w", caps.Name, err)
+	}
+	if c.onSession != nil {
+		c.onSession(ACPSession{
+			SessionID: session.SessionID, Bin: c.Bin, Model: c.Model,
+			Reasoning: c.Reasoning, Cwd: absRoot,
+		})
 	}
 
 	promptRaw, err := conn.call(ctx, "session/prompt", map[string]any{
@@ -436,6 +485,27 @@ func (a *acpConn) call(ctx context.Context, method string, params any) (json.Raw
 	}
 }
 
+// setWindowIdentity names the harness and model this connection runs, the
+// key a reported context window is remembered under. Call it right after
+// launch, before the first session call.
+func (a *acpConn) setWindowIdentity(harness, model string) {
+	a.windowMu.Lock()
+	defer a.windowMu.Unlock()
+	a.harness, a.model = harness, model
+}
+
+// recordWindow remembers a usage_update size (the model's context window in
+// tokens) for this connection's harness and model.
+func (a *acpConn) recordWindow(size int64) {
+	a.windowMu.Lock()
+	harness, model := a.harness, a.model
+	a.windowMu.Unlock()
+	if harness == "" || size <= 0 {
+		return
+	}
+	recordContextWindow(harness, model, int(size))
+}
+
 func (a *acpConn) handleNotification(m acpMessage) {
 	if m.Method != "session/update" {
 		return
@@ -447,6 +517,7 @@ func (a *acpConn) handleNotification(m acpMessage) {
 			ToolCallID    string          `json:"toolCallId"`
 			Title         string          `json:"title"`
 			Status        string          `json:"status"`
+			Size          int64           `json:"size"`
 		} `json:"update"`
 	}
 	if json.Unmarshal(m.Params, &p) != nil {
@@ -454,6 +525,8 @@ func (a *acpConn) handleNotification(m acpMessage) {
 	}
 	u := p.Update
 	switch u.SessionUpdate {
+	case "usage_update":
+		a.recordWindow(u.Size)
 	case "agent_message_chunk":
 		var c struct {
 			Type string `json:"type"`

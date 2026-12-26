@@ -256,7 +256,7 @@ func backfillMissingFiles(m DiffManifest, g *GroupingOutput) []string {
 		} else {
 			g.Layers = append(g.Layers, GroupingLayer{
 				Title:       "Additional changes",
-				Description: "Changed files the grouping left unassigned; placed here by the host.",
+				Description: "Miscellaneous edits that do not belong to a named business capability.",
 			})
 			idx = len(g.Layers) - 1
 		}
@@ -676,7 +676,7 @@ func HydrateLayersJSON(m DiffManifest, g GroupingOutput) (*changestack.LayersJSO
 	out.Overview.Totals.Added = m.Totals.Added
 	out.Overview.Totals.Removed = m.Totals.Removed
 	out.Overview.Summary.WhatChanged = g.Summary
-	out.Overview.Summary.WhyItMatters = "Preliminary triage; the security pass reports impact and severity."
+	out.Overview.Summary.WhyItMatters = "Impact is not assessed yet; evidence-backed review findings will call out what needs human attention."
 	for _, mf := range m.Files {
 		if !mf.Hints.IsGenerated && !mf.Hints.IsLockfile {
 			continue

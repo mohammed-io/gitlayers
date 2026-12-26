@@ -306,3 +306,19 @@ export const IconEyeOff = (p: P) => (
     <path d="m2 2 20 20" />
   </svg>
 );
+
+export function IconPencil({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" aria-hidden="true">
+      <path d="M11.2 2.3l2.5 2.5L5.5 13H3v-2.5zM9.7 3.8l2.5 2.5" />
+    </svg>
+  );
+}
+
+export function IconFlask({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true">
+      <path d="M6 2h4M7 2v4L3.5 12.5A1 1 0 004.4 14h7.2a1 1 0 00.9-1.5L9 6V2M5 10h6" />
+    </svg>
+  );
+}

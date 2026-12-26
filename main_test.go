@@ -153,11 +153,11 @@ func TestRegisterProjectAndHeartbeatUseExistingServerAPI(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/api/projects":
-			var req map[string]string
+			var req map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				t.Fatalf("decode register request: %v", err)
 			}
-			registeredPath = req["repoPath"]
+			registeredPath, _ = req["repoPath"].(string)
 			_ = json.NewEncoder(w).Encode(projectResponse{ID: "abc123", RepoPath: registeredPath, Repo: "repo"})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/projects/abc123/heartbeat":
 			heartbeatPath = r.URL.Path
@@ -169,7 +169,7 @@ func TestRegisterProjectAndHeartbeatUseExistingServerAPI(t *testing.T) {
 	defer srv.Close()
 
 	addr := strings.TrimPrefix(srv.URL, "http://")
-	project, err := registerProject(context.Background(), addr, "/tmp/repo")
+	project, err := registerProject(context.Background(), addr, "/tmp/repo", true)
 	if err != nil {
 		t.Fatalf("register project: %v", err)
 	}
@@ -749,10 +749,14 @@ model = "cfg-security-model"
 	}
 
 	states := layergen.NewPipeline(gen).Snapshot().Passes
-	if len(states) != 5 {
-		t.Fatalf("expected 5 pass states, got %d", len(states))
+	if len(states) != 6 {
+		t.Fatalf("expected 6 pass states, got %d", len(states))
 	}
 	for _, ps := range states {
+		if ps.Name == layergen.PassDeps {
+			// The dependency check runs no harness, so it shows none.
+			continue
+		}
 		wantHarness, wantModel := "agy", "cfg-shared-model"
 		if ps.Name == layergen.PassSecurity {
 			wantHarness, wantModel = "codex", "cfg-security-model"

@@ -73,8 +73,9 @@ type Deps struct {
 	// failed setup.
 	Project func(projectID string) (repoPath string, ok bool)
 	// BaseRef is the default diff base for starts without an explicit
-	// one.
-	BaseRef string
+	// one, resolved per repo so a server-wide base never leaks into
+	// other projects. Nil means "no default".
+	BaseRef func(repoPath string) string
 	// DefaultOutDir resolves the legacy artifact directory for a repo
 	// path when a start names none.
 	DefaultOutDir func(repoPath string) string
@@ -99,6 +100,10 @@ type Deps struct {
 	// OnSkipped reports an empty-diff skip (a terminal ready row without
 	// an AI pass) to any stream already connected for the project.
 	OnSkipped func(projectID string)
+	// Template resolves the harness options a stored run is rebuilt with
+	// after a restart (per-pass harness/model/effort). Nil disables
+	// rehydration: a retry with no live pipeline is then refused.
+	Template func() (layergen.Options, error)
 }
 
 // Manager owns the projects' pipeline run lifecycle. Create one per server
@@ -114,6 +119,18 @@ type Manager struct {
 	rowIDs   map[string]int64
 	cancels  map[string]map[*cancelEntry]struct{}
 	draining bool
+	// beats holds the admitted attempt of every starting pass (keyed by run
+	// row and pass); cancelled marks projects whose live run the user
+	// stopped, so its failed passes record the cancelled reason.
+	beats     map[beatKey]*passBeat
+	cancelled map[string]bool
+	// stopped marks the passes the user stopped on their own (CancelPass),
+	// keyed by run row and pass, until the pass starts a new attempt.
+	stopped map[beatKey]bool
+	// done closes at shutdown (CancelAll): heartbeat goroutines and the
+	// watchdog stop with it.
+	done     chan struct{}
+	doneOnce sync.Once
 	// wg tracks the goroutines that still write pipeline state, so the
 	// host's shutdown can wait for their terminal row writes (bounded by
 	// Wait).
@@ -136,11 +153,15 @@ func NewManager(deps Deps) *Manager {
 		deps.Log = slog.Default()
 	}
 	return &Manager{
-		deps:    deps,
-		log:     deps.Log,
-		pipes:   map[string]*layergen.Pipeline{},
-		rowIDs:  map[string]int64{},
-		cancels: map[string]map[*cancelEntry]struct{}{},
+		deps:      deps,
+		log:       deps.Log,
+		pipes:     map[string]*layergen.Pipeline{},
+		rowIDs:    map[string]int64{},
+		cancels:   map[string]map[*cancelEntry]struct{}{},
+		beats:     map[beatKey]*passBeat{},
+		cancelled: map[string]bool{},
+		stopped:   map[beatKey]bool{},
+		done:      make(chan struct{}),
 	}
 }
 
@@ -151,6 +172,11 @@ func NewManager(deps Deps) *Manager {
 type StartSpec struct {
 	ProjectID string
 	Harness   layergen.Options
+	// Auto marks a start nobody asked for (a review was opened or joined).
+	// It runs only when the branch has no run at all, never records a ready
+	// row for an empty scope, and reports Skipped (nil error) otherwise. A
+	// stale run (the diff changed since) is never regenerated automatically.
+	Auto bool
 }
 
 // StartResult reports what Start did. Skipped marks the empty-diff case:
@@ -205,6 +231,7 @@ func (m *Manager) Start(ctx context.Context, spec StartSpec) (StartResult, error
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	entry := &cancelEntry{fn: cancel}
 	m.addCancelLocked(projectID, entry)
+	delete(m.cancelled, projectID)
 	m.mu.Unlock()
 	fail := func(err error) (StartResult, error) {
 		m.releaseCancel(projectID, entry)
@@ -218,8 +245,8 @@ func (m *Manager) Start(ctx context.Context, spec StartSpec) (StartResult, error
 	if opts.RepoPath == "" {
 		opts.RepoPath = repoPath
 	}
-	if opts.BaseRef == "" {
-		opts.BaseRef = m.deps.BaseRef
+	if opts.BaseRef == "" && m.deps.BaseRef != nil {
+		opts.BaseRef = m.deps.BaseRef(repoPath)
 	}
 	if opts.OutDir == "" {
 		opts.OutDir = m.deps.DefaultOutDir(repoPath)
@@ -230,9 +257,30 @@ func (m *Manager) Start(ctx context.Context, spec StartSpec) (StartResult, error
 	}
 	branch := m.upsertBranchRow(ctx, projectID, repoPath)
 	if empty {
-		m.recordSkippedRun(projectID, branch, opts)
+		// An automatic start has nothing to say about an empty scope: it
+		// records no ready row, so reopening the review costs nothing.
+		if !spec.Auto {
+			m.recordSkippedRun(projectID, branch, opts)
+		}
 		m.releaseCancel(projectID, entry)
 		return StartResult{Skipped: true}, layergen.ErrEmptyDiff
+	}
+
+	if spec.Auto {
+		// An automatic start is only for a branch that has never run. Any
+		// earlier run stands — completed, in flight, failed, cancelled, or
+		// stale because the diff changed — and only an explicit request
+		// generates again. The check fails closed: when the history cannot
+		// be read, nothing is spent.
+		has, err := m.deps.Store.HasRunsForBranch(branch.ID)
+		if err != nil {
+			m.releaseCancel(projectID, entry)
+			return StartResult{}, err
+		}
+		if has {
+			m.releaseCancel(projectID, entry)
+			return StartResult{Skipped: true}, nil
+		}
 	}
 
 	now := time.Now().UTC()
@@ -255,6 +303,11 @@ func (m *Manager) Start(ctx context.Context, spec StartSpec) (StartResult, error
 		m.log.Error("record pipeline run", "project", projectID, "err", err)
 		rowID = 0
 	}
+	if rowID != 0 {
+		if err := m.deps.Store.EnsurePassStates(rowID, passNames(opts), now); err != nil {
+			m.log.Error("record pass states", "run", rowID, "err", err)
+		}
+	}
 
 	prevOnPass := opts.OnPass
 	var pipe *layergen.Pipeline
@@ -262,6 +315,15 @@ func (m *Manager) Start(ctx context.Context, spec StartSpec) (StartResult, error
 		m.HandlePass(projectID, rowID, pipe, opts.OutDir, ps, prevOnPass)
 	}
 	if rowID != 0 {
+		// Pass lifecycle: entering a running attempt admits the pass
+		// (starting + heartbeat); the terminal callbacks settle it.
+		prevOnPassStart := opts.OnPassStart
+		opts.OnPassStart = func(ps layergen.PassState) {
+			m.onPassStart(rowID, ps)
+			if prevOnPassStart != nil {
+				prevOnPassStart(ps)
+			}
+		}
 		// CI-style pass logs: every harness invocation's stdout appends
 		// to the run row, and the full log fans out to subscribers.
 		// Persistence failures never break the running pass. Retries
@@ -279,22 +341,36 @@ func (m *Manager) Start(ctx context.Context, spec StartSpec) (StartResult, error
 			m.onPassInputs(rowID, pass, inv)
 		}
 	}
+	// Batches of this run are saved on its row as they finish, so a stop or
+	// a restart keeps the ones that succeeded.
+	opts.Batches = m.batchSinkFor(rowID)
 	pipe = layergen.NewPipeline(opts)
 	m.mu.Lock()
 	m.pipes[projectID] = pipe
 	m.rowIDs[projectID] = rowID
 	m.mu.Unlock()
+	// The first pass of a fresh run is reserved as starting before Start
+	// returns, so a Generate request answers with layers already starting.
+	// Its beat is settled when the run ends, so it never outlives the run.
+	var reserved *passBeat
+	if rowID != 0 {
+		if b, err := m.admitPass(rowID, layergen.PassLayers); err == nil {
+			reserved = b
+		}
+	}
 	if !m.trackGoroutine() {
 		// The host started draining between the checks above; never let
 		// a run outlive shutdown. Finish the row so it cannot linger as
 		// a phantom running run.
 		m.releaseCancel(projectID, entry)
+		m.settleReserved(projectID, rowID, reserved, errors.New("server is shutting down"))
 		m.finishPipelineRun(projectID, rowID, errors.New("server is shutting down"))
 		return StartResult{Pipe: pipe}, ErrDraining
 	}
 	go func() {
 		defer m.wg.Done()
 		outcome, err := pipe.Run(runCtx)
+		m.settleReserved(projectID, rowID, reserved, err)
 		m.pipelineFinished(projectID, rowID, pipe, outcome.Result, err)
 		m.finishPipelineRun(projectID, rowID, err)
 		if m.current(projectID, pipe) {
@@ -303,6 +379,32 @@ func (m *Manager) Start(ctx context.Context, spec StartSpec) (StartResult, error
 		m.releaseCancel(projectID, entry)
 	}()
 	return StartResult{Pipe: pipe}, nil
+}
+
+// settleReserved ends the run's reserved first-pass beat once the run has
+// ended. Nothing settles it when layers never started (a setup failure or
+// shutdown), so this does: a finished run settles it as completed, anything
+// else as failed. A beat already settled by the pass's own callbacks is
+// left alone.
+func (m *Manager) settleReserved(projectID string, rowID int64, reserved *passBeat, err error) {
+	if reserved == nil {
+		return
+	}
+	if err == nil {
+		m.settleBeat(rowID, layergen.PassLayers, reserved, store.PassStateCompleted)
+		return
+	}
+	m.settleBeat(rowID, layergen.PassLayers, reserved, store.PassStateFailed,
+		store.WithPassFailure(m.failureReason(projectID), err.Error()))
+}
+
+// failureReason is the reason a failure records: cancelled when the user
+// stopped the project's live run, error otherwise.
+func (m *Manager) failureReason(projectID string) string {
+	if m.userCancelled(projectID) {
+		return store.FailureCancelled
+	}
+	return store.FailureError
 }
 
 // Live returns the project's current pipeline, or nil. A returned pipe may
@@ -381,6 +483,9 @@ func (m *Manager) CancelProject(projectID string) int {
 	m.mu.Lock()
 	set := m.cancels[projectID]
 	n := len(set)
+	if n > 0 {
+		m.cancelled[projectID] = true
+	}
 	for entry := range set {
 		entry.fn()
 	}
@@ -405,6 +510,7 @@ func (m *Manager) CancelAll() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.draining = true
+	m.doneOnce.Do(func() { close(m.done) })
 	for id, set := range m.cancels {
 		for entry := range set {
 			entry.fn()
@@ -428,6 +534,14 @@ func (m *Manager) Wait(timeout time.Duration) {
 	case <-time.After(timeout):
 		m.log.Warn("shutdown proceeding with pipeline goroutines still finishing")
 	}
+}
+
+// StopBackground stops the manager's background loops (the watchdog and
+// the heartbeats) without cancelling any run. A host that closes its store
+// without draining runs calls it first, so no loop writes to a closed
+// database.
+func (m *Manager) StopBackground() {
+	m.doneOnce.Do(func() { close(m.done) })
 }
 
 // CancelAllAndWait cancels every live context and waits (bounded) for the

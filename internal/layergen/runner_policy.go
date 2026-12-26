@@ -166,9 +166,6 @@ type HarnessCaps struct {
 	// (see the PromptDelivery type). RunnerConfig.run branches on it;
 	// bootstrap delivery helpers resolve it through runnerCaps.
 	PromptDelivery PromptDelivery
-	// ReasoningValues lists the reasoning efforts the harness accepts
-	// ("" means the harness default and is always allowed).
-	ReasoningValues []string
 	// argv builds the harness command line. prompt is the full prompt for
 	// inline/fileRef delivery, attachPath the staged prompt file for
 	// attach delivery; stdin delivery uses neither — run() pipes the
@@ -177,18 +174,13 @@ type HarnessCaps struct {
 	argv func(c RunnerConfig, prompt string, attachPath string) []string
 }
 
-// SupportsReasoning reports whether effort is valid for this harness.
+// SupportsReasoning checks only that effort is a well-formed level name.
+// Levels differ per model, so the adapter is what accepts or rejects one.
 func (h HarnessCaps) SupportsReasoning(effort string) bool {
-	if effort == "" {
-		return true
-	}
-	for _, v := range h.ReasoningValues {
-		if v == effort {
-			return true
-		}
-	}
-	return false
+	return effort == "" || effortToken.MatchString(effort)
 }
+
+var effortToken = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
 // harnessCaps resolves a configured binary to its capability set. Unknown
 // or unsupported harnesses return an actionable error — they never fall
@@ -202,7 +194,6 @@ func harnessCaps(bin string) (HarnessCaps, error) {
 			StructuredOutput: true,
 			ReadOnlySandbox:  true,
 			PromptDelivery:   PromptFileRef,
-			ReasoningValues:  []string{"low", "medium", "high"},
 			argv: func(c RunnerConfig, prompt string, attachPath string) []string {
 				args := []string{
 					"-p", prompt,
@@ -229,7 +220,6 @@ func harnessCaps(bin string) (HarnessCaps, error) {
 			PromptDelivery: PromptStdin,
 			// codex has no dedicated reasoning flag; effort rides the
 			// config override (-c model_reasoning_effort=...).
-			ReasoningValues: []string{"low", "medium", "high", "xhigh"},
 			argv: func(c RunnerConfig, prompt string, attachPath string) []string {
 				args := []string{
 					"exec",
@@ -247,14 +237,13 @@ func harnessCaps(bin string) (HarnessCaps, error) {
 			},
 		}, nil
 	case strings.Contains(base, "claude"):
-		// Claude Code has no native ACP subcommand; the claude-code-acp
+		// Claude Code has no native ACP subcommand; the claude-agent-acp
 		// adapter wraps Claude Code and uses its existing authentication.
 		return HarnessCaps{
 			Name:             sandbox.HarnessClaude,
 			StructuredOutput: true,
 			ReadOnlySandbox:  false,
 			PromptDelivery:   PromptStdin,
-			ReasoningValues:  []string{"low", "medium", "high", "xhigh"},
 			argv: func(c RunnerConfig, prompt string, attachPath string) []string {
 				return []string{"acp"}
 			},
@@ -277,7 +266,6 @@ func harnessCaps(bin string) (HarnessCaps, error) {
 			// --reasoning appends the variant unless the model id
 			// already carries one. Verified live: #low and #minimal
 			// accepted, garbage variants rejected with no-route.
-			ReasoningValues: []string{"minimal", "low", "medium", "high"},
 			argv: func(c RunnerConfig, prompt string, attachPath string) []string {
 				model := c.Model
 				if c.Reasoning != "" && !strings.Contains(model, "#") {
@@ -303,6 +291,10 @@ func harnessCaps(bin string) (HarnessCaps, error) {
 // the binary base name when the harness is unsupported (validation
 // elsewhere fails closed on those before any launch).
 func harnessDisplayName(bin string) string {
+	if bin == "" {
+		// Steps that run no harness (the deterministic deps check) have none.
+		return ""
+	}
 	if caps, err := harnessCaps(bin); err == nil {
 		return caps.Name
 	}

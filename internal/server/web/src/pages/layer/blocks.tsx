@@ -1,7 +1,22 @@
-import { useId, useState, type ReactNode } from "react";
+import { useAnswerStream } from "../../lib/answer-stream";
+import { IconSpinner } from "../../ui/icons";
+import { lazy, Suspense, useId, useState } from "react";
 import type { ReviewFinding } from "../../types";
 import { projectIDFromHash } from "../../lib/api";
 import { keys, queryClient } from "../../lib/query";
+import { useReview, verifyFeedback } from "../../lib/feedback";
+import { askHunkQuestion } from "../../lib/hunk-questions";
+import {
+  effectiveVerification,
+  formatWhen,
+  mergeEvidence,
+  questionState,
+  rangeLabel,
+  verificationLabel,
+  type FeedbackEvidence,
+  type FeedbackEvidenceFields,
+  type HunkQuestion,
+} from "../../lib/feedback-evidence";
 import { Chip } from "../../ui/kit";
 import { IconChevronDown } from "../../ui/icons";
 import { highlight } from "./Syntax";
@@ -14,7 +29,7 @@ import { findingKind, isSimplification, type FindingContext } from "./finding-co
 // lives in components/canvas — nothing here renders diff rows.
 
 /** Inline reviewer comments rendered under the anchored diff line. */
-export interface CommentDisplay {
+export interface CommentDisplay extends FeedbackEvidenceFields {
   id: string;
   filePath: string;
   startLine: number;
@@ -25,6 +40,173 @@ export interface CommentDisplay {
   sentAt?: string;
 }
 
+// ---------- agent work evidence + human verification ----------
+
+/**
+ * Feedback verification evidence (REVIEW-API.md): the agent's apply note and
+ * test evidence stay visually separate from the reviewer's verdict, and the
+ * human-only Verify/Reopen actions write through the session API.
+ */
+export function FeedbackEvidencePanel({
+  feedbackId,
+  evidence,
+  onVerify,
+  hint,
+}: {
+  feedbackId?: string;
+  evidence: FeedbackEvidence | FeedbackEvidenceFields;
+  /** Override the write call (defaults to the session API in lib/feedback). */
+  onVerify?: (
+    id: string,
+    status: "verified" | "reopened",
+    note?: string,
+  ) => Promise<boolean>;
+  /** Context for the note input's accessible name (file path or range). */
+  hint?: string;
+}) {
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState<"verified" | "reopened" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const noteId = useId();
+  const normalized = mergeEvidence(evidence, evidence);
+  const status = effectiveVerification(normalized);
+  const hasApplied = !!(
+    normalized.appliedAt ||
+    normalized.appliedNote ||
+    normalized.testEvidence ||
+    status
+  );
+  if (!hasApplied && !normalized.verificationNote) return null;
+
+  const act = async (decision: "verified" | "reopened") => {
+    if (!feedbackId || busy) return;
+    setBusy(decision);
+    setError(null);
+    try {
+      const verify = onVerify ?? verifyFeedback;
+      const ok = await verify(feedbackId, decision, note.trim() || undefined);
+      if (ok) {
+        setNote("");
+      } else {
+        setError(
+          decision === "verified"
+            ? "Couldn't verify this change. Retry when the server is reachable."
+            : "Couldn't reopen this comment. Retry when the server is reachable.",
+        );
+      }
+    } catch {
+      setError("Couldn't save your verification. Retry when the server is reachable.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <section
+      aria-label="Agent work and verification"
+      className="mt-2 rounded-md border border-ink-600 bg-[#131316] px-2.5 py-2"
+    >
+      {normalized.appliedNote ? (
+        <div>
+          <div className="text-2xs font-semibold uppercase tracking-wide text-txt-lo">
+            Agent applied
+          </div>
+          <p className="mt-0.5 whitespace-pre-wrap text-[13px] leading-relaxed text-txt-mid">
+            {normalized.appliedNote}
+          </p>
+        </div>
+      ) : null}
+      {normalized.testEvidence ? (
+        <div className="mt-1.5">
+          <div className="text-2xs font-semibold uppercase tracking-wide text-txt-lo">
+            Test evidence
+          </div>
+          <pre className="mt-0.5 whitespace-pre-wrap break-words font-mono text-[12px] leading-[20px] text-txt-mid">
+            {normalized.testEvidence}
+          </pre>
+        </div>
+      ) : null}
+      {status ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <Chip
+            tone={
+              status === "verified"
+                ? "green"
+                : "orange"
+            }
+          >
+            {verificationLabel(status)}
+          </Chip>
+          {status === "verified" && normalized.verifiedAt ? (
+            <time
+              dateTime={normalized.verifiedAt}
+              title={normalized.verifiedAt}
+              className="text-2xs text-txt-faint"
+            >
+              Verified {formatWhen(normalized.verifiedAt)}
+            </time>
+          ) : null}
+        </div>
+      ) : null}
+      {normalized.verificationNote ? (
+        <p className="mt-1.5 border-l-2 border-ink-500 pl-2 text-[13px] leading-relaxed text-txt-mid">
+          <span className="text-2xs font-medium text-txt-lo">Your note: </span>
+          {normalized.verificationNote}
+        </p>
+      ) : null}
+      {hasApplied && feedbackId && status ? (
+        <div className="mt-2 border-t border-ink-600 pt-2">
+          <label htmlFor={noteId} className="sr-only">
+            Verification note{hint ? ` for ${hint}` : ""}
+          </label>
+          <input
+            id={noteId}
+            type="text"
+            value={note}
+            disabled={busy !== null}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="Optional verification note"
+            className="focus-ring mb-2 w-full rounded-md border border-ink-500 bg-ink-900 px-2 py-1.5 text-base text-txt-hi placeholder:text-txt-mid disabled:opacity-60 sm:text-sm"
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            {status !== "verified" ? (
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() => void act("verified")}
+                className="focus-ring min-h-11 rounded-md border border-acc-green/50 bg-acc-green/10 px-3 text-xs font-medium text-acc-green transition-colors hover:bg-acc-green/20 disabled:opacity-50 sm:min-h-8"
+              >
+                {busy === "verified" ? "Verifying…" : "Verify"}
+              </button>
+            ) : null}
+            {status !== "reopened" ? (
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() => void act("reopened")}
+                className="focus-ring min-h-11 rounded-md border border-ink-500 px-3 text-xs font-medium text-txt-mid transition-colors hover:bg-ink-700 hover:text-txt-hi disabled:opacity-50 sm:min-h-8"
+              >
+                {busy === "reopened" ? "Reopening…" : "Reopen"}
+              </button>
+            ) : null}
+          </div>
+          {error ? (
+            <div role="alert" className="mt-1.5 text-2xs text-crit">
+              {error}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+/**
+ * Saved reviewer comment, styled to match the approved lavender composer:
+ * same card surface, lavender identity and range label, with Resolve /
+ * "Send to agent" as quiet footer actions and verification evidence below
+ * the body.
+ */
 export function CommentBlock({
   comment,
   onResolve,
@@ -34,60 +216,252 @@ export function CommentBlock({
   onResolve?: (id: string) => void;
   onSend?: (id: string) => void;
 }) {
+  const review = useReview();
+  // DiffViewer builds lightweight CommentDisplay rows; pick up the live
+  // session feedback (polled every 2s) so evidence/verification fields and
+  // resolved/sent state stay fresh inline without touching the renderer.
+  const live = review.feedback.find((f) => f.id === comment.id) as
+    | (FeedbackEvidenceFields & {
+        resolved?: boolean;
+        sentAt?: string;
+      })
+    | undefined;
+  const evidence = mergeEvidence(comment, live);
+  const resolved = live?.resolved ?? comment.resolved;
+  const sentAt = live?.sentAt ?? comment.sentAt;
+  const target = rangeLabel(comment.startLine, comment.endLine);
+
   return (
     <div
-      className={`border-y px-3 py-2 ${
-        comment.resolved ? "border-acc-green/20 bg-[#101c14]" : "border-ink-600 bg-[#191922]"
+      className={`mx-2 my-2 max-w-3xl overflow-hidden rounded-lg border bg-ink-800 sm:ml-20 ${
+        resolved ? "border-acc-green/35" : "border-ink-500"
       }`}
     >
-      <div className="flex items-center gap-1.5">
-        <span className="flex h-4 w-4 items-center justify-center rounded-full bg-gradient-to-br from-blue-400 to-purple-500 text-[8px] font-bold text-[#0d1117]">
+      <div className="flex flex-wrap items-center gap-2 px-3 pt-3">
+        <span
+          aria-hidden="true"
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#cbb6ff] text-xs font-bold text-ink-950"
+        >
           Y
         </span>
-        <b className="text-[11px] font-medium text-txt-hi">you</b>
-        <span className="text-[10px] text-txt-faint">
-          lines {comment.startLine === 0 ? "file" : comment.startLine}
-          {comment.endLine > comment.startLine ? `–${comment.endLine}` : ""}
+        <span className="text-sm font-medium text-txt-hi">You</span>
+        <span
+          title={comment.filePath}
+          className="min-w-0 truncate text-xs text-[#cbb6ff]"
+        >
+          {target}
         </span>
-        {comment.resolved ? (
-          <span className="ml-auto rounded border border-acc-green/40 px-1.5 text-[10px] font-medium text-acc-green">
-            Resolved ✓
-          </span>
-        ) : (
-          <span className="ml-auto flex items-center gap-1.5">
-            {onSend ? (
-              comment.sentAt ? (
-                <span className="rounded border border-acc-blue/40 px-1.5 py-px text-[10px] font-medium text-acc-blue">
-                  Sent to agent ✓
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => onSend(comment.id)}
-                  className="rounded border border-ink-500 px-1.5 py-px text-[10px] text-txt-mid transition-colors hover:bg-ink-700 hover:text-txt-hi"
-                >
-                  Send to agent
-                </button>
-              )
-            ) : null}
-            {onResolve ? (
-              <button
-                type="button"
-                onClick={() => onResolve(comment.id)}
-                className="rounded border border-ink-500 px-1.5 py-px text-[10px] text-txt-mid transition-colors hover:bg-ink-700 hover:text-txt-hi"
-              >
-                Resolve
-              </button>
-            ) : null}
-          </span>
-        )}
+        <span className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
+          {resolved ? (
+            <span className="inline-flex items-center gap-1 rounded border border-acc-green/40 bg-acc-green/10 px-1.5 py-px text-2xs font-medium text-acc-green">
+              Resolved ✓
+            </span>
+          ) : sentAt ? (
+            <span className="inline-flex items-center gap-1 rounded border border-acc-blue/40 bg-acc-blue/10 px-1.5 py-px text-2xs font-medium text-acc-blue">
+              Sent to agent ✓
+            </span>
+          ) : onSend ? (
+            <button
+              type="button"
+              onClick={() => onSend(comment.id)}
+              className="focus-ring min-h-11 rounded-md border border-ink-500 px-2.5 text-xs font-medium text-txt-mid transition-colors hover:bg-ink-700 hover:text-txt-hi sm:min-h-8"
+            >
+              Send to agent
+            </button>
+          ) : null}
+          {!resolved && onResolve ? (
+            <button
+              type="button"
+              onClick={() => onResolve(comment.id)}
+              className="focus-ring min-h-11 rounded-md px-2.5 text-xs font-medium text-txt-mid transition-colors hover:bg-ink-700 hover:text-txt-hi sm:min-h-8"
+            >
+              Resolve
+            </button>
+          ) : null}
+        </span>
       </div>
-      <RichText
-        text={comment.body}
-        ctx={{
-          filePath: comment.filePath,
-          startLine: comment.startLine,
-          endLine: comment.endLine > comment.startLine ? comment.endLine : comment.startLine,
+      <div className="px-3 pb-3 pt-2">
+        <RichText
+          text={comment.body}
+          ctx={{
+            filePath: comment.filePath,
+            startLine: comment.startLine,
+            endLine:
+              comment.endLine > comment.startLine
+                ? comment.endLine
+                : comment.startLine,
+          }}
+        />
+        <FeedbackEvidencePanel
+          feedbackId={comment.id}
+          evidence={evidence}
+          hint={`${comment.filePath} ${target.toLowerCase()}`}
+        />
+      </div>
+    </div>
+  );
+}
+
+// ---------- hunk questions and agent answers ----------
+
+/** Layout wrapper for question cards: inline under a diff vs embedded panel. */
+export type QuestionVariant = "inline" | "panel";
+
+const questionCardClass = (variant: QuestionVariant) =>
+  variant === "panel"
+    ? "rounded-lg border border-ink-600 bg-ink-800"
+    : "mx-2 my-2 max-w-3xl overflow-hidden rounded-lg border border-ink-500 bg-ink-800 sm:ml-20";
+
+/** One reviewer question on a hunk plus the agent's answer when it lands. */
+export function QuestionBlock({
+  question,
+  filePath,
+  variant = "inline",
+}: {
+  question: HunkQuestion;
+  /** Optional anchor context for rendering code fences in the answer. */
+  filePath?: string;
+  variant?: QuestionVariant;
+}) {
+  const answered = questionState(question) === "answered";
+  const stream = useAnswerStream(question.id, !!question.answering && !answered);
+  const text = answered ? question.answer?.body ?? "" : stream.text;
+  const failed = stream.error || question.error;
+  return (
+    <article aria-label="Hunk question" className={`${questionCardClass(variant)} flex flex-col gap-2 px-3 py-2.5`}>
+      <p className="whitespace-pre-wrap break-words text-sm font-medium leading-5 text-txt-hi">
+        <span aria-hidden="true" className="mr-2 inline-block size-1.5 -translate-y-0.5 rounded-full bg-[#cbb6ff]" />
+        <span className="sr-only">You asked: </span>
+        {question.body}
+      </p>
+      {text ? (
+        <div className="text-sm" aria-busy={!answered}>
+          <RichText text={text} suggestions={false} ctx={filePath ? { filePath } : undefined} />
+        </div>
+      ) : null}
+      {failed ? (
+        <p role="alert" className="text-xs leading-5 text-crit">{failed}</p>
+      ) : answered ? (
+        question.forked === false ? <p className="text-2xs text-txt-lo">Answered without the review's earlier context.</p> : null
+      ) : (
+        <p role="status" className="flex items-center gap-1.5 text-xs text-txt-lo">
+          <IconSpinner size={12} />
+          {text ? "Writing…" : question.answering ? "Reading the change…" : "Sent. No answer is being written yet…"}
+        </p>
+      )}
+    </article>
+  );
+}
+
+/** Reviewer question composer for a single hunk. */
+export function QuestionComposer({
+  onAsk,
+  label = "Ask about this hunk",
+  placeholder = "Why, what breaks, what to check…",
+  variant = "inline",
+}: {
+  onAsk: (question: string) => Promise<boolean>;
+  label?: string;
+  placeholder?: string;
+  variant?: QuestionVariant;
+}) {
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inputId = useId();
+  const submit = async () => {
+    const text = draft.trim();
+    if (!text || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const ok = await onAsk(text);
+      if (ok) {
+        setDraft("");
+      } else {
+        setError("Couldn't send this question. Check the review connection and retry.");
+      }
+    } catch {
+      setError("Couldn't send this question. Check the review connection and retry.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <div className={`${questionCardClass(variant)} flex items-end gap-1 py-1 pl-3 pr-1 focus-within:border-[#cbb6ff]`}>
+        <label htmlFor={inputId} className="sr-only">{label}</label>
+        <textarea
+          id={inputId}
+          value={draft}
+          disabled={busy}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              void submit();
+            }
+          }}
+          rows={1}
+          placeholder={placeholder}
+          className="max-h-32 min-h-9 min-w-0 flex-1 resize-none self-center bg-transparent py-2 text-base leading-5 text-txt-hi outline-none [field-sizing:content] placeholder:text-txt-lo sm:text-sm"
+        />
+        <button
+          type="submit"
+          title="Ask (Enter)"
+          disabled={!draft.trim() || busy}
+          className="focus-ring inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md bg-[#62dfaa] px-2.5 text-xs font-semibold text-ink-950 disabled:bg-ink-700 disabled:text-txt-lo sm:h-8"
+        >
+          {busy ? <IconSpinner size={12} /> : null}
+          Ask AI
+        </button>
+      </div>
+      {error ? (
+        <p role="alert" className="mt-1 text-2xs text-crit">{error}</p>
+      ) : null}
+    </form>
+  );
+}
+
+/**
+ * Questions + answers + ask form for one hunk. Parent surfaces pass the
+ * hunk's questions from the hunks payload; asking posts to the human-only
+ * endpoint and refreshes the session's hunks poll.
+ */
+export function QuestionThread({
+  sessionID,
+  hunkID,
+  questions,
+  filePath,
+  onAsked,
+  variant = "inline",
+}: {
+  sessionID?: string | null;
+  hunkID: string;
+  questions: HunkQuestion[];
+  filePath?: string;
+  onAsked?: (question: HunkQuestion) => void;
+  variant?: QuestionVariant;
+}) {
+  const review = useReview();
+  const sid = sessionID ?? review.session?.id ?? null;
+  return (
+    <div className={variant === "panel" ? "space-y-2" : undefined}>
+      {questions.map((q) => (
+        <QuestionBlock key={q.id} question={q} filePath={filePath} variant={variant} />
+      ))}
+      <QuestionComposer
+        variant={variant}
+        onAsk={async (text) => {
+          const result = await askHunkQuestion(sid, hunkID, text);
+          if (!result) return false;
+          onAsked?.(result.question);
+          return true;
         }}
       />
     </div>
@@ -148,6 +522,7 @@ export function SuggestionBlock({
   const [state, setState] = useState<"idle" | "saving" | "applied" | "error">("idle");
   const [err, setErr] = useState<string | null>(null);
   const canApply = !!filePath && startLine >= 1 && endLine >= startLine;
+  const [copyLabel, setCopyLabel] = useState("Copy");
   const apply = async () => {
     if (!canApply || state === "saving") return;
     setState("saving");
@@ -159,7 +534,7 @@ export function SuggestionBlock({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ filePath, startLine, endLine, code }),
       });
-      if (!res.ok) throw new Error(String(res.status));
+      if (!res.ok) throw new Error((await res.text()).trim() || `Apply failed (${res.status})`);
       setState("applied");
       // The working tree changed under us — reload the stack now instead
       // of waiting for the revision poll; it re-records the baseline.
@@ -168,78 +543,59 @@ export function SuggestionBlock({
           queryKey: keys.stack(projectID),
         });
       }
-    } catch {
+    } catch (error) {
       setState("error");
-      setErr("Apply failed — check the server log");
+      setErr(error instanceof Error ? error.message : "Unable to apply the suggestion.");
     }
   };
   return (
     <div className="mt-1.5 overflow-hidden rounded-md border border-acc-green/30">
       <div className="flex items-center gap-1.5 bg-[#12261a] px-2 py-1 text-2xs font-medium text-acc-green">
-        <span>Suggested change</span>
-        <button
+        <span className="mr-auto">Suggested change</span>
+        {code && <button type="button" className="focus-ring min-h-8 px-2" onClick={async()=>{
+          try { await navigator.clipboard.writeText(code); setCopyLabel("Copied"); }
+          catch { setCopyLabel("Select code to copy"); }
+        }}>{copyLabel}</button>}
+        {canApply && <button
           type="button"
           onClick={() => void apply()}
           disabled={!canApply || state === "saving" || state === "applied"}
           title={canApply ? "Write this suggestion into the file" : "No file/line to anchor this suggestion to"}
-          className={`ml-auto rounded border px-2 py-px font-medium transition-colors ${
+          className={`min-h-8 rounded border px-2 py-px font-medium transition-colors ${
             state === "applied"
               ? "border-acc-green/40 text-acc-green/70"
               : "border-acc-green/60 text-acc-green hover:bg-acc-green/10 disabled:pointer-events-none disabled:opacity-40"
           }`}
         >
           {state === "applied" ? "Applied ✓" : state === "saving" ? "Applying…" : "Apply changes"}
-        </button>
+        </button>}
       </div>
       <pre className="overflow-x-auto bg-[#0f1512] px-2 py-1.5 font-mono text-[12px] leading-[20px] text-[#c9d1d9]">
-        {highlight(code, lang || (filePath ? langFromPath(filePath) : ""))}
+        {code ? highlight(code, lang || (filePath ? langFromPath(filePath) : "")) : "Delete the selected lines"}
       </pre>
       {state === "error" ? <div className="bg-[#12261a] px-3 py-1 text-2xs text-crit">{err}</div> : null}
     </div>
   );
 }
 
-/** Finding/comment body: prose paragraphs with fenced code as suggestions. */
+const MarkdownBody = lazy(() => import("../../components/GithubMarkdown"));
+
+/** Only explicit suggestion fences can offer a local edit. */
 export function RichText({
   text,
   ctx,
+  suggestions = true,
 }: {
   text: string;
   ctx?: { filePath?: string; startLine?: number; endLine?: number };
+  /** False for agent answers/questions where a fence is evidence, not a patch. */
+  suggestions?: boolean;
 }) {
-  const parts: ReactNode[] = [];
-  const re = /```(\w*)\n([\s\S]*?)```/g;
-  let last = 0;
-  let m: RegExpExecArray | null;
-  let key = 0;
-  while ((m = re.exec(text)) !== null) {
-    if (m.index > last) {
-      parts.push(
-        <p key={key++} className="whitespace-pre-wrap text-[13px] leading-relaxed text-txt-mid">
-          {text.slice(last, m.index)}
-        </p>,
-      );
-    }
-    parts.push(
-      <SuggestionBlock
-        key={key++}
-        code={m[2].replace(/\n$/, "")}
-        lang={m[1] ?? ""}
-        filePath={ctx?.filePath}
-        startLine={ctx?.startLine ?? 0}
-        endLine={ctx?.endLine ?? 0}
-      />,
-    );
-    last = m.index + m[0].length;
-  }
-  if (last < text.length) {
-    parts.push(
-      <p key={key++} className="whitespace-pre-wrap text-[13px] leading-relaxed text-txt-mid">
-        {text.slice(last)}
-      </p>,
-    );
-  }
-  return <div className="mt-0.5">{parts}</div>;
+  return <Suspense fallback={<div className="whitespace-pre-wrap break-words text-sm">{text}</div>}>
+    <MarkdownBody text={text} suggestionPath={ctx?.filePath}
+      suggestionStart={suggestions ? ctx?.startLine : undefined}
+      suggestionEnd={suggestions ? ctx?.endLine : undefined} />
+  </Suspense>;
 }
 
 /** Tone for optional-advice findings: advice, not a defect report. */
@@ -302,7 +658,7 @@ export function FindingBlock({
 
   const where = [
     showFile ? finding.file : null,
-    showLine && finding.line ? `L${finding.line}` : null,
+    (showLine || !showFile) && finding.line ? `Line ${finding.line}` : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -313,13 +669,15 @@ export function FindingBlock({
     : `Open ${finding.file} in the diff`;
 
   return (
-    <div className={`border-y border-l-[3px] border-ink-700 ${tone.border} ${tone.bg} px-3 py-2`}>
-      {/* location + classification first: where, how bad, what kind */}
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className={`shrink-0 text-2xs font-semibold uppercase tracking-wide ${tone.text}`}>
+    <div className={`min-w-0 break-words rounded-lg border border-ink-500 bg-ink-800 px-4 py-3 ${showFile ? "my-2" : "mx-2 my-3 max-w-3xl sm:ml-20"}`}>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-txt-mid">
+        <span className={`inline-flex shrink-0 items-center gap-1.5 font-medium capitalize ${simpl || finding.severity === "trivial" ? "text-txt-mid" : tone.text}`}>
+          <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            {simpl ? <path d="M7 13C7 11 4 10 4 7a6 6 0 1 1 12 0c0 3-3 4-3 6H7Zm1 3h4m-3 2h2"/> : <path d="M10 2 19 18H1L10 2Zm0 6v4m0 3v.1"/>}
+          </svg>
           {simpl ? "Simplification" : finding.severity}
         </span>
-        {kind ? <Chip tone={FINDING_LABEL_TONE[kind] ?? "neutral"}>{kind}</Chip> : null}
+        {kind && <span>{kind}</span>}
         {where ? (
           onOpen ? (
             <button
@@ -347,27 +705,15 @@ export function FindingBlock({
             entire file
           </button>
         ) : null}
-        <span className="ml-auto flex shrink-0 items-center gap-1.5 pl-2">
-          <span
-            aria-hidden="true"
-            className="flex h-4 w-4 items-center justify-center rounded-full bg-gradient-to-br from-orange-400 to-pink-500 text-[8px] font-bold text-[#0d1117]"
-          >
-            R
-          </span>
-          <b className="text-[11px] font-medium text-txt-hi">reviewer bot</b>
-          <span aria-hidden="true" className="text-txt-faint">
-            ·
-          </span>
-          <span className={`text-2xs ${statusTone(finding.status)}`}>{finding.status}</span>
-        </span>
+        <span className="ml-auto">Reviewer bot</span>
       </div>
 
-      <p className="mt-1 text-[13px] font-semibold leading-snug text-txt-hi">{finding.title}</p>
+      <p className="mt-2 max-w-prose text-sm font-semibold leading-5 text-txt-hi">{finding.title}</p>
 
       {/* Default view: the lead only, clamped. Expanded: the full detail
           (which repeats the lead), so the paragraph never renders twice. */}
       {lead && !open ? (
-        <p className={`mt-0.5 text-[13px] leading-relaxed text-txt-mid ${hasMore ? "line-clamp-2" : ""}`}>
+        <p className={`mt-1 max-w-prose text-sm leading-relaxed text-txt-mid ${hasMore ? "line-clamp-3" : ""}`}>
           {lead}
         </p>
       ) : null}
@@ -399,13 +745,15 @@ export function FindingBlock({
         </pre>
       ) : null}
 
-      {hasMore ? (
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+      <span className={statusTone(finding.status)}>{finding.status}</span>
+      {hasMore || supportLabels.length ? (
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
           aria-controls={detailId}
-          className="focus-ring mt-1.5 inline-flex items-center gap-1 rounded text-2xs font-medium text-acc-blue hover:underline"
+          className="focus-ring inline-flex min-h-11 items-center gap-1 rounded font-medium text-[#add4ff] hover:underline sm:min-h-6"
         >
           <IconChevronDown
             size={12}
@@ -416,9 +764,10 @@ export function FindingBlock({
         </button>
       ) : null}
 
+      </div>
       {open ? (
         <div id={detailId}>
-          {hasMore ? (
+          {detail ? (
             <RichText
               text={finding.detail}
               ctx={{ filePath: finding.file, startLine: finding.line, endLine: finding.line }}

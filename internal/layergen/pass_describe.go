@@ -178,7 +178,13 @@ func describeContextJSON(bounded string, m DiffManifest, hydrated *changestack.L
 		b.WriteString("}")
 	}
 	b.WriteString("]")
-	return []byte(b.String()), withContent, len(m.Files) - withContent
+	reviewable := 0
+	for _, mf := range m.Files {
+		if !isLockFile(mf.Path) {
+			reviewable++
+		}
+	}
+	return []byte(b.String()), withContent, reviewable - withContent
 }
 
 // describeFiles converts sanitized grouping files back to describe shape.

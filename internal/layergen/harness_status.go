@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -27,6 +28,28 @@ type HarnessStatus struct {
 	Status            string   `json:"status"`
 	StatusDetail      string   `json:"statusDetail"`
 	SetupInstructions []string `json:"setupInstructions"`
+	// Installable is true when the only thing missing to install is an
+	// adapter that letsreview can fetch itself.
+	Installable bool `json:"installable"`
+}
+
+// AdapterPackages is the fixed npm package per installable ACP adapter.
+var AdapterPackages = map[string]string{
+	"claude": "@agentclientprotocol/claude-agent-acp",
+	"codex":  "@agentclientprotocol/codex-acp",
+}
+
+// missingSteps drops setup instructions for what is already in place. The
+// first instruction installs the CLI; the adapter one names itself.
+func missingSteps(steps []string, installed, adapter bool) []string {
+	out := []string{}
+	for i, step := range steps {
+		if (i == 0 && installed) || (adapter && strings.HasPrefix(step, "Install the ACP adapter")) {
+			continue
+		}
+		out = append(out, step)
+	}
+	return out
 }
 
 type harnessDescriptor struct {
@@ -68,8 +91,8 @@ func InspectHarnesses(ctx context.Context) []HarnessStatus {
 			setup: []string{"Install Codex CLI and make sure `codex` is on PATH.", "Install the ACP adapter: `npm install -g @agentclientprotocol/codex-acp`.", "Sign in with `codex login`."},
 		},
 		{
-			id: "claude", name: "Claude Code", description: "Claude Code through the claude-code-acp adapter.",
-			bin: "claude", adapter: "claude-code-acp",
+			id: "claude", name: "Claude Code", description: "Claude Code through the claude-agent-acp adapter.",
+			bin: "claude", adapter: "claude-agent-acp",
 			authArgs: []string{"auth", "status"},
 			authCheck: func(out string) bool {
 				var res struct {
@@ -80,7 +103,7 @@ func InspectHarnesses(ctx context.Context) []HarnessStatus {
 				}
 				return strings.Contains(strings.ToLower(out), "logged in")
 			},
-			setup: []string{"Install Claude Code and make sure `claude` is on PATH.", "Install the ACP adapter: `npm install -g @agentclientprotocol/claude-code-acp`.", "Authenticate with `claude auth login`."},
+			setup: []string{"Install Claude Code and make sure `claude` is on PATH.", "Install the ACP adapter: `npm install -g @agentclientprotocol/claude-agent-acp`.", "Authenticate with `claude auth login`."},
 		},
 	}
 	out := make([]HarnessStatus, len(descs))
@@ -109,7 +132,8 @@ func probeHarness(parent context.Context, d harnessDescriptor) HarnessStatus {
 		st.Installed = true
 		st.BinaryPath = path
 		if v := commandOutput(ctx, path, "--version"); v != "" {
-			st.Version = firstLine(v)
+			// "opencode v2.6.7" and "2.1.358 (Claude Code)" become bare numbers.
+			st.Version = versionNumber.FindString(firstLine(v))
 		}
 	}
 	if d.adapter == "agy acp --sandbox" || d.adapter == "opencode acp" {
@@ -119,9 +143,15 @@ func probeHarness(parent context.Context, d harnessDescriptor) HarnessStatus {
 		st.AdapterFound = true
 		st.AdapterPath = path
 	}
+	st.SetupInstructions = missingSteps(d.setup, st.Installed, st.AdapterFound)
 	if !st.Installed || !st.AdapterFound {
 		st.Status = "needs-setup"
-		st.StatusDetail = "Missing CLI or ACP adapter"
+		st.StatusDetail = "ACP adapter not installed"
+		if !st.Installed {
+			st.StatusDetail = d.bin + " CLI not found"
+		}
+		_, known := AdapterPackages[d.id]
+		st.Installable = known && st.Installed && !st.AdapterFound
 		return st
 	}
 	if st.BinaryPath != "" && len(d.authArgs) > 0 {
@@ -168,3 +198,5 @@ func firstLine(s string) string {
 	}
 	return s
 }
+
+var versionNumber = regexp.MustCompile(`\d+(\.\d+)+`)

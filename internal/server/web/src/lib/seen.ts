@@ -34,8 +34,9 @@ function emit() {
   for (const l of listeners) l();
 }
 
-export function summaryKey(filePath: string, index: number): string {
-  return `${filePath}#${index}`;
+/** Seen flags are scoped to the project: the same file in two projects is two files. */
+export function summaryKey(projectID: string, filePath: string, index: number): string {
+  return `${projectID}\u0000${filePath}#${index}`;
 }
 
 export function useSeen(): Record<string, boolean> {

@@ -1,7 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import type { Layer, LayerFile } from "../types";
 import { getProjectID } from "./api";
-import { getDemo, getDemoLayer } from "../data";
 import { keys, queryClient, useProjectID } from "./query";
 
 /** Every changed file across all layers — flat, path-sorted, layer-attributed. */
@@ -28,28 +27,16 @@ export type LayerEntry =
 export function useLayer(id: number): LayerEntry {
   const projectID = useProjectID();
   const query = useQuery({
-    queryKey: projectID
-      ? keys.layer(projectID, id)
-      : (["layer", "demo", id] as const),
+    queryKey: keys.layer(projectID ?? "", id),
+    enabled: !!projectID,
     staleTime: Infinity,
+    gcTime: Infinity,
     queryFn: async (): Promise<Layer> => {
-      const pid = projectID ?? (await getProjectID());
-      if (pid) {
-        try {
-          const res = await fetch(
-            `/api/projects/${pid}/change-stack/layers/${id}`,
-          );
-          if (!res.ok) throw new Error(String(res.status));
-          const json = (await res.json()) as { layer?: Layer };
-          if (!json.layer) throw new Error("empty");
-          return json.layer;
-        } catch {
-          // fall through to demo
-        }
-      }
-      const layer = await getDemoLayer(id);
-      if (!layer) throw new Error("missing demo layer");
-      return layer;
+      const res = await fetch(`/api/projects/${projectID}/change-stack/layers/${id}`);
+      if (!res.ok) throw new Error(String(res.status));
+      const json = (await res.json()) as { layer?: Layer };
+      if (!json.layer) throw new Error("empty");
+      return json.layer;
     },
   });
   if (query.isPending) return { status: "loading" };
@@ -83,25 +70,16 @@ export function useStackFile(path?: string): FileEntry {
     queryFn: async (): Promise<LayerFile> => {
       const pid = projectID ?? (await getProjectID());
       if (!pid) throw new Error("no server");
-      try {
-        const encoded = path!.split("/").map(encodeURIComponent).join("/");
-        const res = await fetch(
-          `/api/projects/${pid}/change-stack/files/${encoded}`,
-        );
-        if (!res.ok) throw new Error(String(res.status));
-        const json = (await res.json()) as { file?: LayerFile };
-        if (!json.file) throw new Error("empty");
-        return json.file;
-      } catch {
-        // Offline preview: the demo stack is summarized (no sections), but
-        // the file card still renders its metadata.
-        const stack = await getDemo();
-        for (const layer of stack.layers) {
-          const found = layer.files.find((f) => f.path === path);
-          if (found) return found;
-        }
-        throw new Error("missing demo file");
-      }
+      // Never fall back to the demo stack: under a project URL its files
+      // belong to another dataset. Errors surface as the card's error state.
+      const encoded = path!.split("/").map(encodeURIComponent).join("/");
+      const res = await fetch(
+        `/api/projects/${pid}/change-stack/files/${encoded}`,
+      );
+      if (!res.ok) throw new Error(String(res.status));
+      const json = (await res.json()) as { file?: LayerFile };
+      if (!json.file) throw new Error("empty");
+      return json.file;
     },
   });
   if (!path || query.isPending) return { status: "loading" };

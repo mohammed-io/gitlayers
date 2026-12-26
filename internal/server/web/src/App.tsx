@@ -1,14 +1,16 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { navigate, useRoute } from "./router";
 import { projectsHash } from "./types";
 import { setUi } from "./store";
+import "./shell.css";
 import { bus } from "./lib/bus";
-import { probeServer, projectIDFromHash } from "./lib/api";
 import Header from "./components/Header";
-import Sidebar from "./components/Sidebar";
+import Sidebar, { SettingsRail } from "./components/Sidebar";
 import SearchModal from "./components/SearchModal";
 import KeyboardHint from "./components/KeyboardHint";
+import ShortcutSheet from "./components/ShortcutSheet";
+import { installModifierHold } from "./lib/modifier-hold";
 import OverviewPage from "./pages/OverviewPage";
 import PipelinePage from "./pages/PipelinePage";
 import LayerPage from "./pages/LayerPage";
@@ -17,10 +19,11 @@ import FilesPage from "./pages/FilesPage";
 import CommentsPage from "./pages/CommentsPage";
 import HistoryPage from "./pages/HistoryPage";
 import ProjectsPage from "./pages/ProjectsPage";
-import ProvidersPage from "./pages/ProvidersPage";
+import SettingsModal from "./components/settings/SettingsModal";
 
 export default function App() {
   const route = useRoute();
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   useMemo(
     () => bus.on("open-search", () => setUi({ searchOpen: true })),
     [],
@@ -38,21 +41,19 @@ export default function App() {
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
-  // There is no default project: a project-less route only makes sense in
-  // static demo preview. With a server, every project-less URL lands on the
-  // projects list. (The legacy ?project= query param is gone — the hash is
-  // the only carrier.)
+  // Holding Cmd/Ctrl alone for a second opens the searchable shortcut sheet.
+  useEffect(
+    () =>
+      installModifierHold(window, () => {
+        // The settings dialog sits above the sheet and lists shortcuts itself.
+        if (!document.querySelector("dialog[open]")) setUi({ shortcutsOpen: true });
+      }),
+    [],
+  );
+
+  // There is no default project: every project-less URL lands on the list.
   useEffect(() => {
-    if (route.name === "projects" || route.name === "settings") return;
-    if (route.projectID) return;
-    let cancelled = false;
-    void probeServer().then((server) => {
-      // The hash may have gained a project while the probe ran.
-      if (!cancelled && server && !projectIDFromHash()) navigate(projectsHash());
-    });
-    return () => {
-      cancelled = true;
-    };
+    if (route.name !== "projects" && !route.projectID) navigate(projectsHash());
   }, [route.projectID, route.name]);
 
   let content: ReactNode;
@@ -81,24 +82,33 @@ export default function App() {
     case "history":
       content = <HistoryPage />;
       break;
-    case "settings":
-      content = <ProvidersPage />;
-      break;
   }
 
-  const standalone = route.name === "projects" || route.name === "settings";
+  const standalone = route.name === "projects";
   return (
-    <div className="flex h-full flex-col bg-ink-950">
-      {!standalone ? <Header /> : null}
+    <div className="lr-shell flex h-full flex-col bg-ink-950">
       {!standalone ? (
-        <div className="flex min-h-0 flex-1">
-          <Sidebar />
-          <main className="relative min-w-0 flex-1">{content}</main>
+        <div className="shrink-0 lg:hidden">
+          <Header onOpenSidebar={() => setMobileNavOpen(true)} />
+        </div>
+      ) : null}
+      {!standalone ? (
+        <div className="flex min-h-0 min-w-0 flex-1">
+          <Sidebar
+            mobileOpen={mobileNavOpen}
+            onMobileOpenChange={setMobileNavOpen}
+          />
+          <main className="relative min-h-0 min-w-0 flex-1">{content}</main>
         </div>
       ) : (
-        <main className="min-h-0 flex-1 overflow-y-auto">{content}</main>
+        <div className="flex min-h-0 flex-1">
+          <SettingsRail />
+          <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">{content}</main>
+        </div>
       )}
       <SearchModal />
+      <ShortcutSheet />
+      <SettingsModal />
       <KeyboardHint />
     </div>
   );

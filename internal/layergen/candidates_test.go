@@ -208,7 +208,8 @@ func TestMapReviewCandidatesResolvesEvidence(t *testing.T) {
 		t.Fatal("expected one finding")
 	}
 	f := findings[0]
-	if f.ID != "REV-1" || f.File != "cmd/app.go" || f.Line != 6 || f.LayerID != 2 || f.Severity != "major" {
+	// The ID is the stable identity tag of the candidate, not a sequence.
+	if f.ID != "REV-"+candidateTag(revCandidate()) || f.File != "cmd/app.go" || f.Line != 6 || f.LayerID != 2 || f.Severity != "major" {
 		t.Fatalf("mapping wrong: %+v", f)
 	}
 	if !strings.Contains(strings.Join(f.Labels, ","), "Correctness") {

@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { navigate, useRoute } from "../router";
+import { routeToHash } from "../types";
 import { Popover } from "../ui/kit";
-import { useStack } from "../lib/api";
 import {
   submitReview,
   unresolvedCount,
@@ -8,84 +8,74 @@ import {
   useSessionStaleness,
 } from "../lib/feedback";
 import { StaleBadge } from "./StaleBadge";
-import { IconChevronDown, IconCode, IconGitMerge, IconGitPr } from "../ui/icons";
+import Brand from "./Brand";
+import { IconArrowUpRight, IconChevronDown, IconComment } from "../ui/icons";
+
+function MenuIcon() {
+  return (
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path d="M4 7h16M4 12h16M4 17h16" />
+    </svg>
+  );
+}
 
 /**
- * The header identity strip. The PR card is filled from the live stack
- * (repo, branch, file count); the merge chrome from the CodeRabbit clone is
- * replaced by the real letsreview flow: submit the session's unresolved
- * comments to the MCP agent.
+ * The header identity strip: letsreview branding, the live review context and
+ * the real letsreview flow — unresolved comments submitted to the MCP agent.
  */
-export default function Header() {
-  const entry = useStack();
+/** Unresolved count and Submit review: in the sidebar on desktop, in the top bar on phones. */
+export function HeaderActions({ docked = false }: { docked?: boolean }) {
   const review = useReview();
+  const route = useRoute();
   const staleness = useSessionStaleness(review.session?.id ?? null);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const pr = entry.status === "ready" ? entry.stack.pr : undefined;
   const pending = unresolvedCount(review.feedback);
-  const resolved = review.feedback.length - pending;
-
   const onSubmit = () => {
-    setMenuOpen(false);
     void submitReview();
   };
-
   return (
-    <header className="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-ink-700 bg-ink-950 px-4">
-      <div className="flex min-w-0 items-center gap-3">
-        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-acc-green px-2 py-1 text-xs font-semibold text-[#0d1117]">
-          <IconGitPr size={13} />
-          {pr?.state ?? "…"}
-        </span>
-        <div className="min-w-0">
-          <div className="truncate text-[15px] font-semibold text-txt-hi">
-            {pr?.title ?? "Loading review…"}
-          </div>
-          <div className="mt-0.5 flex items-center gap-1.5 whitespace-nowrap text-2xs text-txt-faint">
-            <IconGitMerge size={12} className="shrink-0" />
-            <span className="text-txt-mid">{pr?.repo ?? ""}</span>
-            <span>·</span>
-            <span>{pr?.totalFiles ?? 0} files</span>
-            <span>·</span>
-            <IconCode size={12} className="shrink-0" />
-            <span className="text-txt-mid">{pr?.branch ?? ""}</span>
-            <span>·</span>
-            <span className="truncate">
-              Stack: {pr?.stackTitle ?? ""}
-              {entry.status === "ready" && entry.source === "demo" ? " (demo)" : ""}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <div className="flex shrink-0 items-center gap-2">
+      <div className={`ml-auto flex shrink-0 items-center gap-2 ${docked ? "" : "px-3 md:px-4"}`}>
         {staleness.stale && staleness.staleness ? (
           <StaleBadge staleness={staleness.staleness} />
         ) : null}
-        <span
-          title={`${pending} unresolved comments will be sent to the review agent`}
-          className="flex h-8 items-center gap-1.5 rounded-md border border-ink-500 px-3 text-sm text-txt-mid"
+        <button
+          type="button"
+          onClick={() => navigate(routeToHash({ name: "comments", projectID: route.projectID }))}
+          title={`${pending} unresolved comments will be sent to the review agent. Open your comments`}
+          className="focus-ring flex h-9 items-center gap-1.5 whitespace-nowrap rounded-md px-1 text-sm text-txt-mid hover:bg-ink-800 hover:text-txt-hi"
         >
-          {pending} unresolved
-          {resolved > 0 ? (
-            <span className="text-2xs text-acc-green">· {resolved} resolved</span>
-          ) : null}
-        </span>
+          <span className="tabular-nums text-txt-hi">{pending}</span>
+          <span className={docked ? "sr-only" : "hidden sm:inline"}>unresolved</span><IconComment size={14} />
+          <span className="sr-only sm:hidden">unresolved comments</span>
+        </button>
 
         <Popover
+          up={docked}
           align="right"
           width={300}
           button={(_open, toggle) => (
             <button
+              type="button"
               onClick={toggle}
-              className="focus-ring flex h-8 items-center gap-1.5 rounded-md border border-acc-green/60 px-3 text-sm font-medium text-acc-green hover:bg-acc-green/10"
+              aria-haspopup="dialog"
+              className="focus-ring flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-[#62dfaa] px-3 text-sm font-semibold text-[#10281f] transition-colors hover:bg-[#7ce8bc] sm:px-4"
             >
-              Submit review
-              <IconChevronDown size={14} className="text-txt-faint" />
+              <span className="sm:hidden">Submit</span>
+              <span className="hidden sm:inline">{docked ? "Submit" : "Submit review"}</span>
+              <IconArrowUpRight size={14} />
+              <IconChevronDown size={12} className={docked ? "hidden" : "hidden opacity-60 lg:block"} />
             </button>
           )}
         >
-          {() => (
+          {(close) => (
             <div className="p-2.5">
               <div className="text-sm font-semibold text-txt-hi">Submit review</div>
               <p className="mt-1 text-sm text-txt-lo">
@@ -98,24 +88,76 @@ export default function Header() {
                   comment{review.lastSubmit.commentCount === 1 ? "" : "s"}
                 </p>
               ) : null}
-              {review.status === "demo" ? (
-                <p className="mt-2 text-2xs text-major">
-                  Demo mode — start letsreview against a repository to review.
-                </p>
-              ) : null}
               <div className="mt-3 flex items-center gap-1.5">
                 <button
+                  type="button"
                   onClick={onSubmit}
                   disabled={review.submitting || review.status !== "ready"}
-                  className="focus-ring h-7 rounded-md border border-acc-green/60 px-2.5 text-xs font-medium text-acc-green hover:bg-acc-green/10 disabled:pointer-events-none disabled:opacity-40"
+                  className="focus-ring min-h-11 rounded-md border border-acc-green/60 px-2.5 text-xs font-medium text-acc-green hover:bg-acc-green/10 disabled:pointer-events-none disabled:opacity-40 sm:min-h-8"
                 >
                   {review.submitting ? "Submitting…" : "Submit review"}
+                </button>
+              </div>
+              <div className="mt-3 border-t border-ink-700 pt-2.5">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-txt-hi">
+                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[#cbb6ff]" />
+                  Publish to GitHub
+                </div>
+                <p className="mt-1 text-2xs leading-relaxed text-txt-lo">
+                  Choose comments, a pull request, and gh CLI or GitHub API on the
+                  comments page. Nothing is posted without your confirmation.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    close();
+                    navigate(
+                      routeToHash({ name: "comments", projectID: route.projectID }),
+                    );
+                  }}
+                  disabled={review.status !== "ready"}
+                  className="focus-ring mt-2 inline-flex min-h-11 w-full items-center justify-center rounded-md border border-ink-500 px-2.5 text-xs font-medium text-txt-mid transition-colors hover:bg-ink-700 hover:text-txt-hi disabled:opacity-40 sm:min-h-8"
+                >
+                  Publish to GitHub…
                 </button>
               </div>
             </div>
           )}
         </Popover>
       </div>
+  );
+}
+
+export default function Header({ onOpenSidebar }: { onOpenSidebar?: () => void }) {
+  const route = useRoute();
+  return (
+    <header
+      className="lr-header relative z-30 flex h-12 shrink-0 items-stretch border-b border-ink-700 bg-ink-950"
+    >
+      <div
+        className="lr-header-brand flex shrink-0 items-center gap-2 px-4"
+      >
+        <button
+          type="button"
+          onClick={onOpenSidebar}
+          aria-label="Open navigation"
+          className="lr-icon-button focus-ring inline-flex items-center justify-center rounded-md text-txt-mid transition-colors hover:bg-ink-700 hover:text-txt-hi lg:hidden"
+        >
+          <MenuIcon />
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            navigate(routeToHash({ name: "overview", projectID: route.projectID }))
+          }
+          aria-label="letsreview overview"
+          className="focus-ring flex min-w-0 items-center rounded-md"
+        >
+          <Brand />
+        </button>
+      </div>
+
+      <HeaderActions />
     </header>
   );
 }

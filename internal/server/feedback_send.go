@@ -184,14 +184,18 @@ func (s *Server) publishFeedbackSent(projectID, sessionID string, ids []string, 
 // it. Status collapses the session staleness to fresh|stale: anything but
 // a fresh session means the anchors may have moved.
 type PendingComment struct {
-	ID        string    `json:"id"`
-	FilePath  string    `json:"filePath"`
-	StartLine int       `json:"startLine"`
-	EndLine   int       `json:"endLine"`
-	Body      string    `json:"body"`
-	CreatedAt time.Time `json:"createdAt"`
-	SentAt    time.Time `json:"sentAt"`
-	Status    string    `json:"status"`
+	ID               string    `json:"id"`
+	FilePath         string    `json:"filePath"`
+	StartLine        int       `json:"startLine"`
+	EndLine          int       `json:"endLine"`
+	Body             string    `json:"body"`
+	CreatedAt        time.Time `json:"createdAt"`
+	SentAt           time.Time `json:"sentAt"`
+	Status           string    `json:"status"`
+	AppliedNote      string    `json:"appliedNote,omitempty"`
+	TestEvidence     string    `json:"testEvidence,omitempty"`
+	Verification     string    `json:"verification,omitempty"`
+	VerificationNote string    `json:"verificationNote,omitempty"`
 }
 
 // PendingFeedback is the GET .../feedback/pending response: exactly the
@@ -247,7 +251,8 @@ func (s *Server) pendingFeedbackFor(w http.ResponseWriter, r *http.Request, proj
 // pendingComments reads the gated queue: sent, unresolved, chronological.
 func pendingComments(db *store.DB, sessionID string) ([]PendingComment, error) {
 	rows, err := db.Query(`
-		SELECT id, file_name, from_line, to_line, body, created_at, sent_at
+		SELECT id, file_name, from_line, to_line, body, created_at, sent_at,
+		       applied_note, test_evidence, verification, verification_note
 		FROM comments
 		WHERE session_id = ? AND sent_at IS NOT NULL AND resolved = 0
 		ORDER BY created_at, rowid
@@ -261,7 +266,9 @@ func pendingComments(db *store.DB, sessionID string) ([]PendingComment, error) {
 	for rows.Next() {
 		var c PendingComment
 		var created, sentAt int64
-		if err := rows.Scan(&c.ID, &c.FilePath, &c.StartLine, &c.EndLine, &c.Body, &created, &sentAt); err != nil {
+		if err := rows.Scan(&c.ID, &c.FilePath, &c.StartLine, &c.EndLine, &c.Body,
+			&created, &sentAt, &c.AppliedNote, &c.TestEvidence, &c.Verification,
+			&c.VerificationNote); err != nil {
 			return nil, err
 		}
 		c.CreatedAt = time.Unix(created, 0).UTC()
@@ -338,16 +345,22 @@ func sentAtBySession(db *store.DB, sessionID string) (map[string]time.Time, erro
 // feedbackAppliedPayload is the JSON stored in a feedback_applied
 // event's payload.
 type feedbackAppliedPayload struct {
-	CommentID string `json:"commentId"`
-	Note      string `json:"note,omitempty"`
+	CommentID    string `json:"commentId"`
+	Note         string `json:"note,omitempty"`
+	TestEvidence string `json:"testEvidence,omitempty"`
 }
 
-// AppliedFeedback is one recorded apply note as the UI reads it.
+// AppliedFeedback is one recorded apply note as the UI reads it, enriched
+// with the comment's current human verification state and test evidence.
 type AppliedFeedback struct {
-	CommentID string    `json:"commentId"`
-	Note      string    `json:"note,omitempty"`
-	Seq       int64     `json:"seq"`
-	AppliedAt time.Time `json:"appliedAt"`
+	CommentID        string     `json:"commentId"`
+	Note             string     `json:"note,omitempty"`
+	TestEvidence     string     `json:"testEvidence,omitempty"`
+	Verification     string     `json:"verification,omitempty"`
+	VerificationNote string     `json:"verificationNote,omitempty"`
+	VerifiedAt       *time.Time `json:"verifiedAt,omitempty"`
+	Seq              int64      `json:"seq"`
+	AppliedAt        time.Time  `json:"appliedAt"`
 }
 
 // projectFeedbackApplied adapts the route to the project-scoped helper.
@@ -373,19 +386,26 @@ func (s *Server) markFeedbackAppliedFor(w http.ResponseWriter, r *http.Request, 
 	}
 
 	var req struct {
-		Note string `json:"note"`
+		Note         string `json:"note"`
+		TestEvidence string `json:"testEvidence"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
 
-	payload, err := json.Marshal(feedbackAppliedPayload{CommentID: feedbackID, Note: req.Note})
+	now := time.Now().UTC()
+	if err := s.store.db.SetCommentApplied(feedbackID, req.Note, req.TestEvidence, now); err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	payload, err := json.Marshal(feedbackAppliedPayload{
+		CommentID: feedbackID, Note: req.Note, TestEvidence: req.TestEvidence,
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	now := time.Now().UTC()
 	seq, err := s.store.db.PublishEvent(EventFeedbackApplied, projectID, sessionID, payload)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
@@ -397,6 +417,7 @@ func (s *Server) markFeedbackAppliedFor(w http.ResponseWriter, r *http.Request, 
 	})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status": "recorded", "commentId": feedbackID, "seq": seq,
+		"verification": "pending",
 	})
 }
 
@@ -420,6 +441,7 @@ func (s *Server) listAppliedFeedbackFor(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	out := []AppliedFeedback{}
+	current := map[string]store.Comment{}
 	for _, row := range rows {
 		if row.Type != EventFeedbackApplied {
 			continue
@@ -429,12 +451,126 @@ func (s *Server) listAppliedFeedbackFor(w http.ResponseWriter, r *http.Request, 
 			Log.Error("decode feedback_applied event", "seq", row.Seq, "err", err)
 			continue
 		}
-		out = append(out, AppliedFeedback{
-			CommentID: payload.CommentID,
-			Note:      payload.Note,
-			Seq:       row.Seq,
-			AppliedAt: row.CreatedAt,
-		})
+		entry := AppliedFeedback{
+			CommentID:    payload.CommentID,
+			Note:         payload.Note,
+			TestEvidence: payload.TestEvidence,
+			Seq:          row.Seq,
+			AppliedAt:    row.CreatedAt,
+		}
+		comment, ok := current[payload.CommentID]
+		if !ok {
+			if stored, err := s.store.db.GetComment(payload.CommentID); err == nil {
+				comment = stored
+				current[payload.CommentID] = stored
+				ok = true
+			}
+		}
+		if ok {
+			if comment.TestEvidence != "" {
+				entry.TestEvidence = comment.TestEvidence
+			}
+			entry.Verification = comment.Verification
+			entry.VerificationNote = comment.VerificationNote
+			entry.VerifiedAt = comment.VerifiedAt
+		}
+		out = append(out, entry)
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// feedbackVerifiedPayload is stored in a feedback_verified event.
+type feedbackVerifiedPayload struct {
+	CommentID  string     `json:"commentId"`
+	Status     string     `json:"status"` // verified|reopened
+	Note       string     `json:"note,omitempty"`
+	VerifiedAt *time.Time `json:"verifiedAt,omitempty"`
+}
+
+// projectVerifyFeedback adapts the route to the project-scoped helper.
+func (s *Server) projectVerifyFeedback(w http.ResponseWriter, r *http.Request) {
+	s.verifyFeedbackFor(w, r, r.PathValue("projectID"))
+}
+
+// verifyFeedbackFor records the human reviewer's verdict on an applied
+// feedback comment: verified keeps it resolved, reopened returns it to the
+// agent's pending queue. Human-only — no MCP tool calls this.
+func (s *Server) verifyFeedbackFor(w http.ResponseWriter, r *http.Request, projectID string) {
+	sessionID := r.PathValue("id")
+	feedbackID := r.PathValue("feedbackID")
+	if _, ok := s.project(projectID); !ok {
+		writeError(w, http.StatusNotFound, errors.New("project not found"))
+		return
+	}
+	if _, _, ok := s.sessionRow(projectID, sessionID); !ok {
+		writeError(w, http.StatusNotFound, errors.New("session not found"))
+		return
+	}
+	comment, err := s.store.db.GetComment(feedbackID)
+	if err != nil || comment.SessionID != sessionID || comment.ProjectID != projectID {
+		writeError(w, http.StatusNotFound, errors.New("feedback not found"))
+		return
+	}
+
+	var req struct {
+		Status string `json:"status"`
+		Note   string `json:"note"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if req.Status != "verified" && req.Status != "reopened" {
+		writeError(w, http.StatusBadRequest, errors.New("status must be verified or reopened"))
+		return
+	}
+	if comment.AppliedAt == nil {
+		writeError(w, http.StatusConflict, errors.New("feedback has not been applied yet"))
+		return
+	}
+
+	now := time.Now().UTC()
+	if err := s.store.db.VerifyComment(feedbackID, req.Status, req.Note, now); err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	updated, err := s.store.db.GetComment(feedbackID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	payload := feedbackVerifiedPayload{CommentID: feedbackID, Status: req.Status, Note: req.Note}
+	if req.Status == "verified" {
+		t := now.Truncate(time.Second)
+		payload.VerifiedAt = &t
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	seq, err := s.store.db.PublishEvent(EventFeedbackVerified, projectID, sessionID, encoded)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.store.notify(ReviewEvent{
+		Seq: seq, Type: EventFeedbackVerified,
+		ProjectID: projectID, SessionID: sessionID, CreatedAt: now,
+	})
+
+	row, comments, ok := s.sessionRow(projectID, sessionID)
+	var progress ReviewProgress
+	if ok {
+		progress = s.buildHunkCatalog(r.Context(), projectID, row, comments).Progress
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":           req.Status,
+		"commentId":        feedbackID,
+		"resolved":         updated.Resolved,
+		"verification":     updated.Verification,
+		"verificationNote": updated.VerificationNote,
+		"verifiedAt":       updated.VerifiedAt,
+		"progress":         progress,
+	})
 }

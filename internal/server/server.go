@@ -69,10 +69,13 @@ type Server struct {
 	reaperStop    chan struct{}
 	reaperDone    sync.Once
 
-	// change-stack config + revision-keyed build cache
+	// change-stack config + revision-keyed build cache. The layers/findings
+	// paths and baseRef describe startupRepo only; other projects must never
+	// read them (see ownsStartupRepo).
 	layersJSONPath   string
 	findingsJSONPath string
 	baseRef          string
+	startupRepo      string
 	stackMu          sync.Mutex
 	stackBuildMu     sync.Mutex
 	stackCache       map[string]*stackCacheEntry
@@ -80,11 +83,20 @@ type Server struct {
 	// project, its cancel sets, the run-row writes, retries and
 	// shutdown. The host keeps the snapshot/restart reconstruction, SSE
 	// fan-out and content caches, wired in as callbacks (see initRunner).
-	// pipelineGenOpts templates on-demand pipeline runs (per-pass
-	// harness/model); Runner.Start fills RepoPath/BaseRef/OutDir per
-	// project.
-	pipelineGenOpts layergen.Options
-	Runner          *runner.Manager
+	// pipelineOpts resolves the on-demand pipeline template (per-pass
+	// harness/model/effort) at each run; Runner.Start fills
+	// RepoPath/BaseRef/OutDir per project.
+	pipelineOpts func() (layergen.Options, error)
+	// autoGenerate starts layer generation when a review is opened or
+	// joined (WithAutoGenerate). Off by default.
+	autoGenerate bool
+	// answerQuestion answers a hunk question over ACP. Nil uses
+	// layergen.AskQuestion; tests inject a fake.
+	answerQuestion func(context.Context, layergen.QuestionRequest) (layergen.QuestionAnswer, error)
+	// questionRuns holds in-flight hunk answers by explanation request id.
+	questionMu   sync.Mutex
+	questionRuns map[string]*questionRun
+	Runner       *runner.Manager
 	// Pipeline reconstructs the pipeline snapshot the UI polls — live
 	// pipe, newest run row, or persisted state machine — plus the stale
 	// flag and the layers-readiness/legacy-dir checks around it. The run
@@ -136,16 +148,22 @@ type Session struct {
 }
 
 type Feedback struct {
-	ID         string     `json:"id"`
-	SessionID  string     `json:"sessionId"`
-	FilePath   string     `json:"filePath"`
-	StartLine  int        `json:"startLine"`
-	EndLine    int        `json:"endLine"`
-	Body       string     `json:"body"`
-	CreatedAt  time.Time  `json:"createdAt"`
-	Resolved   bool       `json:"resolved"`
-	ResolvedAt *time.Time `json:"resolvedAt,omitempty"`
-	SentAt     *time.Time `json:"sentAt,omitempty"` // set once the comment was sent to the review agent
+	ID               string     `json:"id"`
+	SessionID        string     `json:"sessionId"`
+	FilePath         string     `json:"filePath"`
+	StartLine        int        `json:"startLine"`
+	EndLine          int        `json:"endLine"`
+	Body             string     `json:"body"`
+	CreatedAt        time.Time  `json:"createdAt"`
+	Resolved         bool       `json:"resolved"`
+	ResolvedAt       *time.Time `json:"resolvedAt,omitempty"`
+	SentAt           *time.Time `json:"sentAt,omitempty"` // set once the comment was sent to the review agent
+	AppliedAt        *time.Time `json:"appliedAt,omitempty"`
+	AppliedNote      string     `json:"appliedNote,omitempty"`
+	TestEvidence     string     `json:"testEvidence,omitempty"`
+	Verification     string     `json:"verification,omitempty"` // pending|verified|reopened
+	VerificationNote string     `json:"verificationNote,omitempty"`
+	VerifiedAt       *time.Time `json:"verifiedAt,omitempty"`
 }
 
 type SubmittedReview struct {
@@ -195,6 +213,8 @@ type Explanation struct {
 	StartLine int       `json:"startLine"`
 	EndLine   int       `json:"endLine"`
 	Body      string    `json:"body"`
+	HunkID    string    `json:"hunkId,omitempty"`
+	RequestID string    `json:"requestId,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 }
 
@@ -203,6 +223,8 @@ type ExplanationRequest struct {
 	FilePath  string    `json:"filePath"`
 	StartLine int       `json:"startLine"`
 	EndLine   int       `json:"endLine"`
+	HunkID    string    `json:"hunkId,omitempty"`
+	Question  string    `json:"question,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 	Resolved  bool      `json:"resolved"`
 }
@@ -503,6 +525,8 @@ func (s *Store) AddExplanation(projectID string, sessionID string, explanation E
 		StartLine: explanation.StartLine,
 		EndLine:   explanation.EndLine,
 		Body:      explanation.Body,
+		HunkID:    explanation.HunkID,
+		RequestID: explanation.RequestID,
 		CreatedAt: explanation.CreatedAt,
 	})
 	if err != nil {
@@ -523,6 +547,8 @@ func (s *Store) GetExplanations(projectID string, sessionID string) []Explanatio
 			StartLine: row.StartLine,
 			EndLine:   row.EndLine,
 			Body:      row.Body,
+			HunkID:    row.HunkID,
+			RequestID: row.RequestID,
 			CreatedAt: row.CreatedAt,
 		})
 	}
@@ -541,6 +567,8 @@ func (s *Store) GetExplanationRequests(sessionID string) []ExplanationRequest {
 			FilePath:  row.FilePath,
 			StartLine: row.StartLine,
 			EndLine:   row.EndLine,
+			HunkID:    row.HunkID,
+			Question:  row.Question,
 			CreatedAt: row.CreatedAt,
 			Resolved:  row.Resolved,
 		})
@@ -589,15 +617,21 @@ func wireComments(comments []store.Comment) []Feedback {
 	out := make([]Feedback, 0, len(comments))
 	for _, c := range comments {
 		out = append(out, Feedback{
-			ID:         c.ID,
-			SessionID:  c.SessionID,
-			FilePath:   c.FilePath,
-			StartLine:  c.StartLine,
-			EndLine:    c.EndLine,
-			Body:       c.Body,
-			CreatedAt:  c.CreatedAt,
-			Resolved:   c.Resolved,
-			ResolvedAt: c.ResolvedAt,
+			ID:               c.ID,
+			SessionID:        c.SessionID,
+			FilePath:         c.FilePath,
+			StartLine:        c.StartLine,
+			EndLine:          c.EndLine,
+			Body:             c.Body,
+			CreatedAt:        c.CreatedAt,
+			Resolved:         c.Resolved,
+			ResolvedAt:       c.ResolvedAt,
+			AppliedAt:        c.AppliedAt,
+			AppliedNote:      c.AppliedNote,
+			TestEvidence:     c.TestEvidence,
+			Verification:     c.Verification,
+			VerificationNote: c.VerificationNote,
+			VerifiedAt:       c.VerifiedAt,
 		})
 	}
 	return out
@@ -649,6 +683,7 @@ func New(repoPath string, opts ...Option) (*Server, error) {
 	}
 
 	server := newServer(static)
+	server.startupRepo = project.RepoPath
 	for _, opt := range opts {
 		opt(server)
 	}
@@ -716,7 +751,7 @@ func (s *Server) initRunner() {
 			}
 			return project.RepoPath, true
 		},
-		BaseRef:       s.baseRef,
+		BaseRef:       s.baseRefFor,
 		DefaultOutDir: defaultPipelineDir,
 		// Evict the project's stack cache so the UI picks up a freshly
 		// written pass artifact without waiting for the full pipeline.
@@ -744,7 +779,12 @@ func (s *Server) initRunner() {
 			}
 		},
 		OnSkipped: s.ssePublishSkippedDone,
+		// Harness options a stored run is rebuilt with after a restart.
+		Template: s.pipelineOptions,
 	})
+	// Pass watchdog: fails starting passes whose heartbeat went silent and
+	// spends the run's one automatic retry on live pipelines.
+	s.Runner.StartWatchdog()
 
 	// The snapshot service rides on the same wiring: the runner's live
 	// pipes, the store's run rows, the project rows and the live diff
@@ -753,7 +793,14 @@ func (s *Server) initRunner() {
 		Live:              s.Runner.Live,
 		ListRuns:          s.store.db.ListRuns,
 		LatestRunArtifact: s.store.db.LatestRunArtifact,
-		Template:          func() layergen.Options { return s.pipelineGenOpts },
+		PassStates:        s.store.db.ListPassStates,
+		Template: func() layergen.Options {
+			opts, err := s.pipelineOptions()
+			if err != nil {
+				Log.Warn("pipeline options", "err", err)
+			}
+			return opts
+		},
 		RepoPath: func(projectID string) (string, bool) {
 			project, ok := s.project(projectID)
 			if !ok {
@@ -803,6 +850,9 @@ func (s *Server) Store() *Store {
 // panic on. sql.DB.Close is idempotent, so repeated Closes are no-ops.
 func (s *Server) Close() error {
 	s.reaperDone.Do(func() { close(s.reaperStop) })
+	if s.Runner != nil {
+		s.Runner.StopBackground()
+	}
 	if s.ownsDB && s.store != nil && s.store.db != nil {
 		return s.store.db.Close()
 	}
@@ -811,6 +861,7 @@ func (s *Server) Close() error {
 
 func (s *Server) Serve(listener net.Listener) error {
 	s.startReaper()
+	go cleanupStaleLargePulls(s, time.Now())
 	srv := newHTTPServer(s.guardedHandler(listener))
 	errCh := make(chan error, 1)
 	go func() {
@@ -831,6 +882,7 @@ func (s *Server) Serve(listener net.Listener) error {
 // the caller closes it.
 func (s *Server) ServeWithShutdown(ctx context.Context, listener net.Listener) error {
 	s.startReaper()
+	go cleanupStaleLargePulls(s, time.Now())
 	srv := newHTTPServer(s.guardedHandler(listener))
 	errCh := make(chan error, 1)
 	go func() {
@@ -874,9 +926,14 @@ func (s *Server) guardedHandler(ln net.Listener) http.Handler {
 }
 
 func (s *Server) routes() {
+	s.registerPullRoutes()
 	s.mux.HandleFunc("GET /api/health", s.health)
 	s.mux.HandleFunc("GET /api/status", s.status)
 	s.mux.HandleFunc("GET /api/harnesses", s.handleHarnesses)
+	s.mux.HandleFunc("POST /api/harnesses/{id}/install", s.installHarnessAdapter)
+	s.mux.HandleFunc("GET /api/settings/models", s.getModelSettings)
+	s.mux.HandleFunc("PUT /api/settings/models", s.putModelSettings)
+	s.mux.HandleFunc("GET /api/settings/models/{provider}", s.modelCatalog)
 	s.mux.HandleFunc("GET /api/projects", s.listProjects)
 	s.mux.HandleFunc("POST /api/projects", s.registerProject)
 	s.mux.HandleFunc("DELETE /api/projects/{projectID}", s.removeProject)
@@ -902,6 +959,17 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/projects/{projectID}/sessions/{id}/explanations", s.projectAddExplanation)
 	s.mux.HandleFunc("GET /api/projects/{projectID}/sessions/{id}/explanations", s.projectListExplanations)
 	s.mux.HandleFunc("GET /api/projects/{projectID}/sessions/{id}/explanation-requests", s.projectListExplanationRequests)
+	// Review canvas: human hunk decisions, progress, hunk questions, and
+	// feedback verification. Decisions/verification are human-only — no
+	// MCP tool writes them.
+	s.mux.HandleFunc("GET /api/projects/{projectID}/sessions/{id}/hunks", s.projectReviewHunks)
+	s.mux.HandleFunc("GET /api/projects/{projectID}/sessions/{id}/progress", s.projectReviewProgress)
+	s.mux.HandleFunc("PUT /api/projects/{projectID}/sessions/{id}/hunks/{hunkID}/decision", s.projectSetHunkDecision)
+	s.mux.HandleFunc("DELETE /api/projects/{projectID}/sessions/{id}/hunks/{hunkID}/decision", s.projectClearHunkDecision)
+	s.mux.HandleFunc("POST /api/projects/{projectID}/sessions/{id}/hunks/{hunkID}/questions", s.projectAskHunkQuestion)
+	s.mux.HandleFunc("GET /api/projects/{projectID}/sessions/{id}/questions/{questionID}/stream", s.projectHunkQuestionStream)
+	s.mux.HandleFunc("POST /api/projects/{projectID}/sessions/{id}/feedback/{feedbackID}/verify", s.projectVerifyFeedback)
+	s.mux.HandleFunc("POST /api/projects/{projectID}/sessions/{id}/github/pr-comments", s.projectPostGitHubPRComments)
 
 	// Change-stack view model for the web UI (project-scoped).
 	s.mux.HandleFunc("GET /api/projects/{projectID}/change-stack/overview", s.projectStackOverview)
@@ -919,17 +987,6 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/projects/{projectID}/change-stack/pipeline/stop", s.projectPipelineStop)
 	s.mux.HandleFunc("GET /api/projects/{projectID}/change-stack/pipeline/stream", s.projectPipelineStream)
 
-	// The offline demo stack ships in the binary so the UI can preview
-	// without a built bundle; the SPA is served from the embedded dist build.
-	s.mux.HandleFunc("GET /demo.json", func(w http.ResponseWriter, r *http.Request) {
-		demo, err := fs.ReadFile(publicFS, "web/public/demo.json")
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(demo)
-	})
 	s.mux.Handle("/", s.spaHandler())
 }
 
@@ -1040,6 +1097,9 @@ func (s *Server) registerProjectRow(ctx context.Context, repoPath string, projec
 func (s *Server) registerProject(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		RepoPath string `json:"repoPath"`
+		// GenerateLayers is the joining process's own --generate-layers
+		// choice. Absent means on; false keeps this join from generating.
+		GenerateLayers *bool `json:"generateLayers"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, err)
@@ -1056,6 +1116,7 @@ func (s *Server) registerProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
+	s.autoGenerateInBackground(row.ID, req.GenerateLayers == nil || *req.GenerateLayers)
 
 	writeJSON(w, http.StatusOK, storeProject(row))
 }
@@ -1126,6 +1187,7 @@ func (s *Server) removeProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, errors.New("project not found"))
 		return
 	}
+	s.releaseLargePullsForProject(projectID)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
@@ -1187,15 +1249,15 @@ func (s *Server) liveDiffFor(w http.ResponseWriter, r *http.Request, projectID s
 		writeError(w, http.StatusNotFound, errors.New("project session not found"))
 		return
 	}
-	req := s.diffRequest()
-	req.RepoPath = project.RepoPath
+	req := s.diffRequest(project.RepoPath)
 	req.ContextLines = contextLinesFromQuery(r)
 
-	files, err := gitdiff.Load(r.Context(), req)
+	raw, err := rawDiffForProject(r.Context(), project.RepoPath, req)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
+	files := gitdiff.ParseUnified(raw)
 
 	result := map[string]any{
 		"title":   titleFor(req),
@@ -1254,23 +1316,27 @@ func (s *Server) createSessionFor(w http.ResponseWriter, r *http.Request, projec
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	req.RepoPath = project.RepoPath
-
-	files, err := gitdiff.Load(r.Context(), req)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
+	stackScope := req.Mode == "stack"
+	if stackScope {
+		req = s.diffRequest(project.RepoPath)
 	}
 	// The raw unified diff is the session's stored identity: it survives
 	// restarts and re-parses into the files the UI renders.
-	raw, err := gitdiff.Raw(r.Context(), req)
+	raw, err := rawDiffForProject(r.Context(), project.RepoPath, req)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
+	files := gitdiff.ParseUnified(raw)
 
 	branch := s.upsertBranchRow(r.Context(), projectID, project.RepoPath)
-	row, err := s.store.db.CreateSession(store.Session{
+	var hunkIDs []string
+	if stackScope {
+		for _, h := range sessionReviewHunks(raw) {
+			hunkIDs = append(hunkIDs, h.id)
+		}
+	}
+	row, err := s.store.db.CreateSessionWithHunks(store.Session{
 		ID:        newID(),
 		ProjectID: projectID,
 		BranchID:  branch.ID,
@@ -1283,7 +1349,7 @@ func (s *Server) createSessionFor(w http.ResponseWriter, r *http.Request, projec
 		Stats:     stats(files),
 		Meta:      map[string]string{"repo": project.Repo, "projectID": project.ID},
 		CreatedAt: time.Now().UTC(),
-	})
+	}, hunkIDs)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -1336,7 +1402,8 @@ func (s *Server) projectExplain(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) explainFor(w http.ResponseWriter, r *http.Request, projectID string) {
 	sessionID := r.PathValue("id")
-	if _, _, ok := s.sessionRow(projectID, sessionID); !ok {
+	row, _, ok := s.sessionRow(projectID, sessionID)
+	if !ok {
 		writeError(w, http.StatusNotFound, errors.New("session not found"))
 		return
 	}
@@ -1345,19 +1412,23 @@ func (s *Server) explainFor(w http.ResponseWriter, r *http.Request, projectID st
 		FilePath  string `json:"filePath"`
 		StartLine int    `json:"startLine"`
 		EndLine   int    `json:"endLine"`
+		HunkID    string `json:"hunkId"`
+		Question  string `json:"question"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
+	if req.HunkID != "" {
+		h, found := findReviewHunk(sessionReviewHunks(row.Diff), req.HunkID)
+		if !found {
+			writeError(w, http.StatusNotFound, errors.New("hunk not found"))
+			return
+		}
+		req.FilePath, req.StartLine, req.EndLine = h.filePath, h.start, h.end
+	}
 
-	stored, err := s.store.db.AddExplanationRequest(store.ExplanationRequest{
-		ID:        newID(),
-		SessionID: sessionID,
-		FilePath:  req.FilePath,
-		StartLine: req.StartLine,
-		EndLine:   req.EndLine,
-	})
+	stored, err := s.createExplanationRequest(projectID, sessionID, req.FilePath, req.StartLine, req.EndLine, req.HunkID, strings.TrimSpace(req.Question), time.Now().UTC())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -1368,15 +1439,10 @@ func (s *Server) explainFor(w http.ResponseWriter, r *http.Request, projectID st
 		FilePath:  stored.FilePath,
 		StartLine: stored.StartLine,
 		EndLine:   stored.EndLine,
+		HunkID:    stored.HunkID,
+		Question:  stored.Question,
 		CreatedAt: stored.CreatedAt,
 	}
-	s.store.PublishReviewEvent(ReviewEvent{
-		Type:               "explanation_requested",
-		ProjectID:          projectID,
-		SessionID:          sessionID,
-		ExplanationRequest: &explanationReq,
-	})
-
 	writeJSON(w, http.StatusOK, map[string]any{
 		"summary": "Explanation requested — waiting for agent response.",
 		"request": explanationReq,
@@ -1590,7 +1656,7 @@ func (s *Server) submitReviewFor(w http.ResponseWriter, r *http.Request, project
 	payload, err := json.Marshal(reviewEventPayload{
 		Review:   &review,
 		DiffHash: diffHash,
-		BaseRef:  s.baseRef,
+		BaseRef:  s.baseRefFor(project.RepoPath),
 		Branch:   branch,
 	})
 	if err != nil {
@@ -1686,6 +1752,7 @@ func (s *Server) addExplanationFor(w http.ResponseWriter, r *http.Request, proje
 		StartLine int    `json:"startLine"`
 		EndLine   int    `json:"endLine"`
 		Body      string `json:"body"`
+		RequestID string `json:"requestId"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, err)
@@ -1696,12 +1763,44 @@ func (s *Server) addExplanationFor(w http.ResponseWriter, r *http.Request, proje
 		return
 	}
 
+	// Answer one open request: a specific requestId when supplied, else the
+	// oldest open request at the same anchor. Hunk questions ride this path.
+	var matched *store.ExplanationRequest
+	for _, reqRow := range mustListRequests(s.store.db, sessionID) {
+		row := reqRow
+		if req.RequestID != "" {
+			if row.ID == req.RequestID {
+				matched = &row
+				break
+			}
+			continue
+		}
+		if !row.Resolved && row.FilePath == req.FilePath && row.StartLine == req.StartLine && row.EndLine == req.EndLine {
+			matched = &row
+			break
+		}
+	}
+	if req.RequestID != "" && matched == nil {
+		writeError(w, http.StatusNotFound, errors.New("explanation request not found"))
+		return
+	}
+	hunkID, requestID := "", ""
+	if matched != nil {
+		requestID = matched.ID
+		hunkID = matched.HunkID
+		if req.RequestID != "" {
+			req.FilePath, req.StartLine, req.EndLine = matched.FilePath, matched.StartLine, matched.EndLine
+		}
+	}
+
 	explanation := Explanation{
 		ID:        newID(),
 		FilePath:  req.FilePath,
 		StartLine: req.StartLine,
 		EndLine:   req.EndLine,
 		Body:      req.Body,
+		HunkID:    hunkID,
+		RequestID: requestID,
 		CreatedAt: time.Now().UTC(),
 	}
 
@@ -1712,17 +1811,16 @@ func (s *Server) addExplanationFor(w http.ResponseWriter, r *http.Request, proje
 		StartLine: explanation.StartLine,
 		EndLine:   explanation.EndLine,
 		Body:      explanation.Body,
+		HunkID:    explanation.HunkID,
+		RequestID: explanation.RequestID,
 		CreatedAt: explanation.CreatedAt,
 	}); err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	// An agent explanation answers the matching open request.
-	for _, reqRow := range mustListRequests(s.store.db, sessionID) {
-		if reqRow.FilePath == req.FilePath && reqRow.StartLine == req.StartLine && reqRow.EndLine == req.EndLine && !reqRow.Resolved {
-			if err := s.store.db.ResolveExplanationRequest(reqRow.ID); err != nil {
-				Log.Error("resolve explanation request", "id", reqRow.ID, "err", err)
-			}
+	if matched != nil {
+		if err := s.store.db.ResolveExplanationRequest(matched.ID); err != nil {
+			Log.Error("resolve explanation request", "id", matched.ID, "err", err)
 		}
 	}
 
@@ -1825,16 +1923,11 @@ func (s *Server) CreateSessionForProject(ctx context.Context, projectID string, 
 	if !ok {
 		return nil, errors.New("project not found")
 	}
-	req.RepoPath = project.RepoPath
-
-	files, err := gitdiff.Load(ctx, req)
-	if err != nil {
-		return nil, fmt.Errorf("load diff: %w", err)
-	}
-	raw, err := gitdiff.Raw(ctx, req)
+	raw, err := rawDiffForProject(ctx, project.RepoPath, req)
 	if err != nil {
 		return nil, fmt.Errorf("render diff: %w", err)
 	}
+	files := gitdiff.ParseUnified(raw)
 
 	branch := s.upsertBranchRow(ctx, projectID, project.RepoPath)
 	row, err := s.store.db.CreateSession(store.Session{

@@ -70,13 +70,39 @@ type Harness struct {
 	Security Pass `toml:"security"`
 	Review   Pass `toml:"review"`
 	Diagrams Pass `toml:"diagrams"`
+	// Deps is the deterministic dependency check. It takes no model or
+	// harness settings: only enabled = false matters.
+	Deps Pass `toml:"deps"`
+
+	// Providers holds [harness.providers.<id>] tables. It is a pointer to
+	// a map so Config stays comparable (existing tests compare to the zero
+	// Config); nil means no provider tables were set.
+	Providers *providerSet `toml:"providers"`
 }
 
-// Pass is one pipeline pass's harness override (name and model, the keys
-// the pipeline can vary per pass).
+// Pass is one pipeline pass's harness override (name, model and effort).
 type Pass struct {
-	Name  string `toml:"name"`
-	Model string `toml:"model"`
+	Name      string `toml:"name"`
+	Model     string `toml:"model"`
+	Reasoning string `toml:"reasoning"`
+	// Enabled switches the step off with `enabled = false`. Nil (absent)
+	// means enabled. Layers can never be disabled.
+	Enabled *bool `toml:"enabled"`
+}
+
+// StepEnabled reports whether the named pipeline step runs. Absent
+// `enabled` keys and unknown step names count as enabled.
+func (h Harness) StepEnabled(step string) bool {
+	passes := map[string]Pass{
+		"layers":   h.Layers,
+		"describe": h.Describe,
+		"security": h.Security,
+		"review":   h.Review,
+		"diagrams": h.Diagrams,
+		"deps":     h.Deps,
+	}
+	p := passes[step]
+	return p.Enabled == nil || *p.Enabled
 }
 
 // SecondOpinion configures the corroborating second-opinion models.
@@ -188,23 +214,35 @@ func mergeFile(cfg *Config, path string) error {
 		}
 		return fmt.Errorf("read config %s: %w", path, err)
 	}
+	file, err := decodeConfig(raw, path)
+	if err != nil {
+		return err
+	}
+	mergeInto(cfg, file)
+	return nil
+}
+
+// decodeConfig strictly decodes raw TOML; path only labels errors.
+func decodeConfig(raw []byte, path string) (Config, error) {
 	var file Config
 	md, err := toml.NewDecoder(bytes.NewReader(raw)).Decode(&file)
 	if err != nil {
 		// toml.ParseError messages already carry the input line
 		// ("toml: line 2 (last key ...)"), so prefixing the path yields
 		// the file:line the user needs.
-		return fmt.Errorf("%s: %w", path, err)
+		return Config{}, fmt.Errorf("%s: %w", path, err)
 	}
 	if undecoded := md.Undecoded(); len(undecoded) > 0 {
 		keys := make([]string, 0, len(undecoded))
 		for _, k := range undecoded {
 			keys = append(keys, k.String())
 		}
-		return fmt.Errorf("%s: unknown config key(s): %s", path, strings.Join(keys, ", "))
+		return Config{}, fmt.Errorf("%s: unknown config key(s): %s", path, strings.Join(keys, ", "))
 	}
-	mergeInto(cfg, file)
-	return nil
+	if file.Harness.Layers.Enabled != nil && !*file.Harness.Layers.Enabled {
+		return Config{}, fmt.Errorf("%s: [harness.layers] cannot be disabled: every run starts with layering", path)
+	}
+	return file, nil
 }
 
 // mergeInto applies src's non-empty fields over dst, so a project file can
@@ -232,11 +270,14 @@ func mergeInto(dst *Config, src Config) {
 	mergePass(&dst.Harness.Describe, &src.Harness.Describe)
 	mergePass(&dst.Harness.Security, &src.Harness.Security)
 	mergePass(&dst.Harness.Review, &src.Harness.Review)
+	mergePass(&dst.Harness.Diagrams, &src.Harness.Diagrams)
+	mergePass(&dst.Harness.Deps, &src.Harness.Deps)
 	if src.SecondOpinion.Mode != "" {
 		dst.SecondOpinion.Mode = src.SecondOpinion.Mode
 	}
 	mergePass(&dst.SecondOpinion.Security, &src.SecondOpinion.Security)
 	mergePass(&dst.SecondOpinion.Review, &src.SecondOpinion.Review)
+	mergeProviders(&dst.Harness.Providers, src.Harness.Providers)
 }
 
 func mergePass(dst, src *Pass) {
@@ -245,6 +286,25 @@ func mergePass(dst, src *Pass) {
 	}
 	if src.Model != "" {
 		dst.Model = src.Model
+	}
+	if src.Reasoning != "" {
+		dst.Reasoning = src.Reasoning
+	}
+	if src.Enabled != nil {
+		dst.Enabled = src.Enabled
+	}
+}
+
+// mergeProviders overlays src's provider tables onto dst field by field.
+func mergeProviders(dst **providerSet, src *providerSet) {
+	if src == nil {
+		return
+	}
+	if *dst == nil {
+		*dst = &providerSet{}
+	}
+	for id, pf := range *src {
+		(**dst)[id] = mergeProvider((**dst)[id], pf)
 	}
 }
 

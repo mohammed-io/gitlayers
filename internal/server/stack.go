@@ -46,10 +46,26 @@ func WithBaseRef(ref string) Option {
 	return func(s *Server) { s.baseRef = ref }
 }
 
-// diffRequest returns the git scope this server reviews.
-func (s *Server) diffRequest() gitdiff.Request {
-	if s.baseRef != "" {
-		return gitdiff.Request{Mode: gitdiff.ModeRefs, BaseRef: s.baseRef}
+// ownsStartupRepo reports whether repoPath is the repository this server
+// process was started for. The CLI's layers/findings files and base ref
+// describe that repo only; projects joined later must not inherit them.
+func (s *Server) ownsStartupRepo(repoPath string) bool {
+	return s.startupRepo != "" && filepath.Clean(repoPath) == filepath.Clean(s.startupRepo)
+}
+
+// baseRefFor returns the server-wide base ref for the startup repo and ""
+// for every other repo.
+func (s *Server) baseRefFor(repoPath string) string {
+	if !s.ownsStartupRepo(repoPath) {
+		return ""
+	}
+	return s.baseRef
+}
+
+// diffRequest returns the git scope a repo is reviewed under.
+func (s *Server) diffRequest(repoPath string) gitdiff.Request {
+	if ref := s.baseRefFor(repoPath); ref != "" {
+		return gitdiff.Request{Mode: gitdiff.ModeRefs, BaseRef: ref}
 	}
 	return gitdiff.Request{Mode: gitdiff.ModeWorking}
 }
@@ -68,9 +84,7 @@ func (s *Server) stackFor(ctx context.Context, projectID string) (*changestack.S
 		return nil, "", errors.New("project not found")
 	}
 
-	req := s.diffRequest()
-	req.RepoPath = project.RepoPath
-	raw, err := gitdiff.Raw(ctx, req)
+	raw, err := rawDiffForProject(ctx, project.RepoPath, s.diffRequest(project.RepoPath))
 	if err != nil {
 		return nil, "", err
 	}
@@ -118,9 +132,10 @@ func (s *Server) stackFor(ctx context.Context, projectID string) (*changestack.S
 	meta := changestack.RepoMeta{
 		Repo:    project.Repo,
 		Branch:  gitdiff.Branch(ctx, project.RepoPath),
-		BaseRef: s.baseRef,
+		BaseRef: s.baseRefFor(project.RepoPath),
 	}
-	if paths := changestack.DiffPaths(raw); len(paths) > 0 {
+	// Snapshots have no git repository to consult for ignore rules.
+	if paths := changestack.DiffPaths(raw); len(paths) > 0 && !isPullWorkspace(project.RepoPath) {
 		meta.Ignored = gitdiff.CheckIgnore(ctx, project.RepoPath, paths)
 	}
 	stack := changestack.Build(raw, layers, findings, meta)
@@ -175,8 +190,15 @@ func (s *Server) stackContentFor(projectID string) stackContent {
 	return c
 }
 
+// ownsStartupProject reports whether projectID is the startup project, the
+// only one the CLI's layers/findings file flags apply to.
+func (s *Server) ownsStartupProject(projectID string) bool {
+	project, ok := s.project(projectID)
+	return ok && s.ownsStartupRepo(project.RepoPath)
+}
+
 func readLegacyLayers(s *Server, projectID string) ([]byte, string) {
-	if s.layersJSONPath != "" && fileExists(s.layersJSONPath) {
+	if s.layersJSONPath != "" && s.ownsStartupProject(projectID) && fileExists(s.layersJSONPath) {
 		if bs, err := os.ReadFile(s.layersJSONPath); err == nil {
 			return bs, s.layersJSONPath
 		}
@@ -191,7 +213,7 @@ func readLegacyLayers(s *Server, projectID string) ([]byte, string) {
 }
 
 func readLegacyFindings(s *Server, projectID string) ([]byte, string) {
-	if s.findingsJSONPath != "" && fileExists(s.findingsJSONPath) {
+	if s.findingsJSONPath != "" && s.ownsStartupProject(projectID) && fileExists(s.findingsJSONPath) {
 		if bs, err := os.ReadFile(s.findingsJSONPath); err == nil {
 			return bs, s.findingsJSONPath
 		}
@@ -250,6 +272,10 @@ type applySuggestionRequest struct {
 // changed diff, so the applied edit shows up like any other change (and the
 // pipeline card flags the run as stale).
 func (s *Server) projectApplySuggestion(w http.ResponseWriter, r *http.Request) {
+	if s.isPullProject(r.PathValue("projectID")) {
+		http.Error(w, "Pull request snapshots are read-only", http.StatusConflict)
+		return
+	}
 	project, ok := s.project(r.PathValue("projectID"))
 	if !ok {
 		http.Error(w, "project not found", http.StatusNotFound)
@@ -260,15 +286,13 @@ func (s *Server) projectApplySuggestion(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "bad request body", http.StatusBadRequest)
 		return
 	}
-	clean := filepath.Clean(req.FilePath)
-	if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+	abs, err := resolveRepoFile(project.RepoPath, req.FilePath)
+	if errors.Is(err, errBadFilePath) {
 		http.Error(w, "bad file path", http.StatusBadRequest)
 		return
 	}
-	root := filepath.Clean(project.RepoPath)
-	abs := filepath.Join(root, clean)
-	if abs == root || !strings.HasPrefix(abs, root+string(filepath.Separator)) {
-		http.Error(w, "bad file path", http.StatusBadRequest)
+	if err != nil {
+		http.Error(w, "file not found", http.StatusNotFound)
 		return
 	}
 	data, err := os.ReadFile(abs)
@@ -276,31 +300,94 @@ func (s *Server) projectApplySuggestion(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "file not found", http.StatusNotFound)
 		return
 	}
-	start, end := req.StartLine, req.EndLine
-	if start < 1 || end < start {
-		http.Error(w, "bad line range", http.StatusBadRequest)
+	out, err := spliceLines(data, req.StartLine, req.EndLine, req.Code)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	lines := strings.Split(string(data), "\n")
-	if start > len(lines) {
-		http.Error(w, "start line beyond end of file", http.StatusBadRequest)
-		return
-	}
-	if end > len(lines) {
-		end = len(lines)
-	}
-	var replacement []string
-	if code := strings.TrimRight(req.Code, "\n"); code != "" {
-		replacement = strings.Split(code, "\n")
-	}
-	out := append([]string{}, lines[:start-1]...)
-	out = append(out, replacement...)
-	out = append(out, lines[end:]...)
-	if err := os.WriteFile(abs, []byte(strings.Join(out, "\n")), 0o644); err != nil {
+	if err := os.WriteFile(abs, out, 0o644); err != nil {
 		http.Error(w, "write failed", http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+var (
+	errBadFilePath  = errors.New("bad file path")
+	errBadLineRange = errors.New("bad line range")
+)
+
+// resolveRepoFile maps a repo-relative path to the regular file it names on
+// disk, following symlinks. Anything that resolves outside repoPath (through
+// ".." segments or a symlink) is rejected with errBadFilePath.
+func resolveRepoFile(repoPath, rel string) (string, error) {
+	clean := filepath.Clean(rel)
+	if filepath.IsAbs(clean) || clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return "", errBadFilePath
+	}
+	root, err := filepath.EvalSymlinks(repoPath)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(filepath.Join(root, clean))
+	if err != nil {
+		return "", err
+	}
+	if !strings.HasPrefix(resolved, root+string(filepath.Separator)) {
+		return "", errBadFilePath
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", errBadFilePath
+	}
+	return resolved, nil
+}
+
+// spliceLines replaces lines [start..end] (1-based, inclusive) of data with
+// code. Empty code deletes the range. Line endings follow the file: a CRLF
+// file gets CRLF replacement lines, and a missing final newline stays missing.
+// Ranges outside the file are rejected rather than clamped.
+func spliceLines(data []byte, start, end int, code string) ([]byte, error) {
+	text := string(data)
+	lines := splitFileLines(text)
+	if start < 1 || end < start || end > len(lines) {
+		return nil, errBadLineRange
+	}
+	eol := "\n"
+	if strings.Contains(text, "\r\n") {
+		eol = "\r\n"
+	}
+	var replacement []string
+	if code != "" {
+		replacement = strings.Split(strings.TrimSuffix(strings.ReplaceAll(code, "\r\n", "\n"), "\n"), "\n")
+	}
+	out := make([]string, 0, len(lines)-(end-start+1)+len(replacement))
+	out = append(out, lines[:start-1]...)
+	out = append(out, replacement...)
+	out = append(out, lines[end:]...)
+	joined := strings.Join(out, eol)
+	if strings.HasSuffix(text, "\n") && len(out) > 0 {
+		joined += eol
+	}
+	return []byte(joined), nil
+}
+
+// splitFileLines returns the content lines of text without their line
+// terminators. A trailing newline ends the last line rather than starting an
+// empty one.
+func splitFileLines(text string) []string {
+	if text == "" {
+		return nil
+	}
+	body := strings.TrimSuffix(text, "\n")
+	lines := strings.Split(body, "\n")
+	for i := range lines {
+		lines[i] = strings.TrimSuffix(lines[i], "\r")
+	}
+	return lines
 }
 
 // currentDiffHash returns the hash of the live review diff, reusing the

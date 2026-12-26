@@ -183,29 +183,39 @@ func pickTier(cmd *cobra.Command, passFlag, sharedFlag, cfgPass, cfgShared strin
 	return cfgShared
 }
 
+// passTier resolves one pass's bin, model and effort. Flags beat config
+// (per-pass flag, then shared flag, then config). Config model and effort
+// belong to the config's provider only, so when a flag picks a different
+// bin they are dropped instead of leaking across providers.
+func passTier(cmd *cobra.Command, settings config.ModelSettings, step string) (bin, model, effort string) {
+	provider, cfgModel, cfgEffort := settings.Resolve(step)
+	bin = pickTier(cmd, step+"-bin", "bin", provider, "")
+	if bin != provider {
+		cfgModel, cfgEffort = "", ""
+	}
+	model = pickTier(cmd, step+"-model", "model", cfgModel, "")
+	effort = pickTier(cmd, "reasoning", "", cfgEffort, "")
+	return bin, model, effort
+}
+
 // pipelineOptions resolves the layergen options for a pipeline command with
 // the config file tier slotted underneath explicitly-set flags. Shared
 // flag values are collapsed into the per-pass fields so a per-pass config
 // value can never overtake a shared --bin/--model flag.
 func pipelineOptions(cmd *cobra.Command, cfg *config.Config) (layergen.Options, error) {
+	settings := config.ModelsFor(cfg.Harness)
 	gen := layergen.Options{
 		Bin:   flagString(cmd, "bin"),
 		Model: flagString(cmd, "model"),
-		// Reasoning has no per-pass flag: flag > config, then layergen
-		// falls back to REASONING env and the harness default.
+		// Shared effort: flag > global default effort; per-pass efforts
+		// below carry the provider-aware resolution.
 		Reasoning: pickTier(cmd, "reasoning", "", cfg.Harness.Reasoning, ""),
-
-		LayersBin:     pickTier(cmd, "layers-bin", "bin", cfg.Harness.Layers.Name, cfg.Harness.Name),
-		LayersModel:   pickTier(cmd, "layers-model", "model", cfg.Harness.Layers.Model, cfg.Harness.Model),
-		DescribeBin:   pickTier(cmd, "describe-bin", "bin", cfg.Harness.Describe.Name, cfg.Harness.Name),
-		DescribeModel: pickTier(cmd, "describe-model", "model", cfg.Harness.Describe.Model, cfg.Harness.Model),
-		SecurityBin:   pickTier(cmd, "security-bin", "bin", cfg.Harness.Security.Name, cfg.Harness.Name),
-		SecurityModel: pickTier(cmd, "security-model", "model", cfg.Harness.Security.Model, cfg.Harness.Model),
-		ReviewBin:     pickTier(cmd, "review-bin", "bin", cfg.Harness.Review.Name, cfg.Harness.Name),
-		ReviewModel:   pickTier(cmd, "review-model", "model", cfg.Harness.Review.Model, cfg.Harness.Model),
-		DiagramsBin:   pickTier(cmd, "diagrams-bin", "bin", cfg.Harness.Diagrams.Name, cfg.Harness.Name),
-		DiagramsModel: pickTier(cmd, "diagrams-model", "model", cfg.Harness.Diagrams.Model, cfg.Harness.Model),
 	}
+	gen.LayersBin, gen.LayersModel, gen.LayersReasoning = passTier(cmd, settings, "layers")
+	gen.DescribeBin, gen.DescribeModel, gen.DescribeReasoning = passTier(cmd, settings, "describe")
+	gen.SecurityBin, gen.SecurityModel, gen.SecurityReasoning = passTier(cmd, settings, "security")
+	gen.ReviewBin, gen.ReviewModel, gen.ReviewReasoning = passTier(cmd, settings, "review")
+	gen.DiagramsBin, gen.DiagramsModel, gen.DiagramsReasoning = passTier(cmd, settings, "diagrams")
 	if t := cfg.Harness.Timeout; t != "" {
 		d, err := time.ParseDuration(t)
 		if err != nil {
@@ -218,7 +228,21 @@ func pipelineOptions(cmd *cobra.Command, cfg *config.Config) (layergen.Options, 
 		return layergen.Options{}, err
 	}
 	gen.SecondOpinion, gen.SecuritySecond, gen.ReviewSecond = mode, secSecond, revSecond
+	gen.DisabledPasses = disabledPasses(cfg.Harness)
 	return gen, nil
+}
+
+// disabledPasses lists the passes [harness.<step>] enabled = false switches
+// off. Layers is never listed, and the --<pass>-bin flags never re-enable a
+// pass the config disabled.
+func disabledPasses(h config.Harness) map[layergen.PassName]bool {
+	out := map[layergen.PassName]bool{}
+	for _, pass := range []layergen.PassName{layergen.PassDescribe, layergen.PassSecurity, layergen.PassReview, layergen.PassDiagrams, layergen.PassDeps} {
+		if !h.StepEnabled(string(pass)) {
+			out[pass] = true
+		}
+	}
+	return out
 }
 
 // resolveAddr applies the config file tier under an explicitly-set --addr
@@ -271,12 +295,20 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 			if dbPath == "" {
 				dbPath = cfg.DB.Path
 			}
-			gen, err := pipelineOptions(cmd, &cfg)
-			if err != nil {
+			// Validate the options once at startup; every later pipeline run
+			// re-reads config so saved settings apply without a restart.
+			if _, err := pipelineOptions(cmd, &cfg); err != nil {
 				return err
 			}
+			resolveOptions := func() (layergen.Options, error) {
+				fresh, err := config.Load(absRepo)
+				if err != nil {
+					return layergen.Options{}, err
+				}
+				return pipelineOptions(cmd, &fresh)
+			}
 			allowRemote, _ := cmd.Flags().GetBool("allow-remote")
-			return runServer(ctx, cmd.OutOrStdout(), addr, args[0], open, layersJSON, findingsJSON, baseRef, generate, clearCache, dbPath, allowRemote, gen)
+			return runServer(ctx, cmd.OutOrStdout(), addr, args[0], open, layersJSON, findingsJSON, baseRef, generate, clearCache, dbPath, allowRemote, resolveOptions)
 		},
 	}
 	rootCmd.Version = versionString()
@@ -296,7 +328,7 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 	rootCmd.Flags().String("layers-json", "", "layer grouping JSON (layers-output.json) — groups the diff into capability layers")
 	rootCmd.Flags().String("findings-json", "", "findings JSON (findings-output.json) — findings, diagrams and blast radius")
 	rootCmd.Flags().String("base", "", "base ref or range to review (e.g. main...HEAD) instead of the working tree")
-	rootCmd.Flags().Bool("generate-layers", false, "generate layers+findings with the AI pipeline at startup (slow; needs LAYER_BIN)")
+	rootCmd.Flags().Bool("generate-layers", true, "generate layers and findings with the AI pipeline in the background when a review is opened or joined; skipped when a run for the current diff already exists (--generate-layers=false disables)")
 	rootCmd.Flags().Bool("clear-cache", false, "delete cached review artifacts (generated JSONs, run snapshots, pipeline state) before serving")
 	rootCmd.Flags().String("layers-bin", "", "harness CLI for the fast layering pass (default: LAYERS_BIN or --bin)")
 	rootCmd.Flags().String("layers-model", "", "model id for the fast layering pass (default: LAYERS_MODEL or --model)")
@@ -823,7 +855,7 @@ func checkGitRepo(dir string) error {
 	return nil
 }
 
-func runServer(ctx context.Context, stdout io.Writer, addr string, repoPath string, open bool, layersJSON string, findingsJSON string, baseRef string, generate bool, clearCache bool, dbPath string, allowRemote bool, genOpts layergen.Options) error {
+func runServer(ctx context.Context, stdout io.Writer, addr string, repoPath string, open bool, layersJSON string, findingsJSON string, baseRef string, generate bool, clearCache bool, dbPath string, allowRemote bool, genOpts func() (layergen.Options, error)) error {
 	// Bind enforcement: the local server has no authentication — it reads
 	// repo diffs and applies review fixes — so a non-loopback bind is only
 	// allowed when explicitly requested with --allow-remote.
@@ -856,7 +888,7 @@ func runServer(ctx context.Context, stdout io.Writer, addr string, repoPath stri
 
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
-		project, joinErr := registerProject(ctx, addr, absRepo)
+		project, joinErr := registerProject(ctx, addr, absRepo, generate)
 		if joinErr != nil {
 			return fmt.Errorf("listen on %s: %w; join existing server: %v", addr, err, joinErr)
 		}
@@ -887,7 +919,9 @@ func runServer(ctx context.Context, stdout io.Writer, addr string, repoPath stri
 	if baseRef != "" {
 		opts = append(opts, server.WithBaseRef(baseRef))
 	}
-	opts = append(opts, server.WithPipelineOptions(genOpts))
+	opts = append(opts, server.WithPipelineOptionsFunc(genOpts))
+	// Automatic generation on open/join follows --generate-layers.
+	opts = append(opts, server.WithAutoGenerate(generate))
 	// The server owns the SQLite database: flag > config [db].path, else the
 	// store's own tiers (LETSREVIEW_DB, then ~/.letsreview/letsreview.db).
 	opts = append(opts, server.WithDBPath(dbPath))
@@ -923,22 +957,22 @@ func runServer(ctx context.Context, stdout io.Writer, addr string, repoPath stri
 	// startPipeline launches the background AI run, printing what happened.
 	// An empty review scope starts nothing: the UI simply shows the diff
 	// with no generation states.
+	// The same automatic entry point the UI's open and join paths use: it
+	// skips empty diffs and any diff that already has a run.
 	startPipeline := func() {
-		genOpts.RepoPath = absRepo
-		genOpts.BaseRef = baseRef
-		genOpts.OutDir = defaultLayersDir(absRepo)
-		genOpts.Progress = func(msg string) { fmt.Fprintln(stdout, msg) }
-		if _, err := app.StartPipeline(serveCtx, project.ID, genOpts); errors.Is(err, layergen.ErrEmptyDiff) {
+		started, err := app.AutoGenerate(serveCtx, project.ID)
+		switch {
+		case errors.Is(err, layergen.ErrEmptyDiff):
 			fmt.Fprintln(stdout, "no differences to review — skipping the AI pipeline")
-		} else if err != nil {
+		case err != nil:
 			fmt.Fprintf(stdout, "could not start the AI pipeline: %v\n", err)
-		} else {
+		case started:
 			fmt.Fprintf(stdout, "generating layers with the AI pipeline (this can take a few minutes)…\n")
+		default:
+			fmt.Fprintln(stdout, "layers already generated for this diff — not regenerating")
 		}
 	}
-	if !explicitFlags {
-		startPipeline()
-	} else if generate && layersJSON == "" {
+	if generate && (!explicitFlags || layersJSON == "") {
 		startPipeline()
 	}
 
@@ -1225,8 +1259,8 @@ func homeDataDir() string {
 	return filepath.Join(home, ".local", "share")
 }
 
-func registerProject(ctx context.Context, addr string, repoPath string) (projectResponse, error) {
-	payload, err := json.Marshal(map[string]string{"repoPath": repoPath})
+func registerProject(ctx context.Context, addr string, repoPath string, generateLayers bool) (projectResponse, error) {
+	payload, err := json.Marshal(map[string]any{"repoPath": repoPath, "generateLayers": generateLayers})
 	if err != nil {
 		return projectResponse{}, err
 	}

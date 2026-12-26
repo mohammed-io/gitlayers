@@ -30,6 +30,9 @@ type Candidate struct {
 	Preconditions      []string `json:"preconditions,omitempty"`
 	Remediation        string   `json:"remediation,omitempty"`
 	Verification       string   `json:"verification,omitempty"`
+	// HumanQuestion is set only when the diff cannot settle the matter and a
+	// person has to decide. A plain defect leaves it empty.
+	HumanQuestion string `json:"humanQuestion,omitempty"`
 }
 
 type candidatesEnvelope struct {
@@ -289,6 +292,13 @@ func normalizedTitle(t string) string {
 // Candidates without a line (security, old-side) have no structured field
 // that distinguishes two real problems in one hunk, so they dedupe on
 // verbatim title agreement only.
+// candidateTag is the stable part of a finding's ID: the hash of the
+// candidate's root-cause identity. The same problem keeps its ID across
+// partial and final publishes, whatever order its batch finished in.
+func candidateTag(c Candidate) string {
+	return strings.ToUpper(HashDiff(identity(c))[:8])
+}
+
 func identity(c Candidate) string {
 	if c.PrimaryLine != 0 {
 		return c.Kind + "|" + c.PrimaryEvidence + "|" + strconv.Itoa(c.PrimaryLine)
@@ -353,7 +363,6 @@ func reconcile(primary, second []Candidate, reg *evidenceRegistry, diag func(str
 // documented legacy limitation and are dropped with a diagnostic.
 func mapSecurityCandidates(cands []Candidate, reg *evidenceRegistry, layerByFile map[string]int, diag func(string)) []changestack.SecurityConcern {
 	out := []changestack.SecurityConcern{}
-	n := 0
 	for _, c := range cands {
 		if c.Kind != "security" {
 			continue
@@ -362,7 +371,6 @@ func mapSecurityCandidates(cands []Candidate, reg *evidenceRegistry, layerByFile
 			diag(fmt.Sprintf("security candidate %q is %s; the legacy schema reports High/Critical only", c.Title, c.Severity))
 			continue
 		}
-		n++
 		file := reg.file[c.PrimaryEvidence]
 		detail := c.Detail
 		if len(c.Preconditions) > 0 {
@@ -372,7 +380,7 @@ func mapSecurityCandidates(cands []Candidate, reg *evidenceRegistry, layerByFile
 			detail += " Remediation: " + c.Remediation
 		}
 		out = append(out, changestack.SecurityConcern{
-			ID:       fmt.Sprintf("SEC-%d", n),
+			ID:       "SEC-" + candidateTag(c),
 			Title:    c.Title,
 			Detail:   detail,
 			Severity: severityToLegacy(c.Severity),
@@ -380,6 +388,7 @@ func mapSecurityCandidates(cands []Candidate, reg *evidenceRegistry, layerByFile
 			Files:    []string{file.Path},
 			LayerID:  layerForFile(file.Path, layerByFile),
 			Evidence: evidenceIDs(c, reg),
+			Question: strings.TrimSpace(c.HumanQuestion),
 		})
 	}
 	return out
@@ -391,12 +400,10 @@ func mapSecurityCandidates(cands []Candidate, reg *evidenceRegistry, layerByFile
 // their insertion point).
 func mapReviewCandidates(cands []Candidate, reg *evidenceRegistry, layerByFile map[string]int, diag func(string)) []changestack.Finding {
 	out := []changestack.Finding{}
-	n := 0
 	for _, c := range cands {
 		if c.Kind == "security" {
 			continue
 		}
-		n++
 		ev := reg.byID[c.PrimaryEvidence]
 		file := reg.file[c.PrimaryEvidence]
 		// QALAMIO-75: publication guarantees new-side candidates carry a
@@ -426,7 +433,7 @@ func mapReviewCandidates(cands []Candidate, reg *evidenceRegistry, layerByFile m
 			labels = append(append([]string{}, labels...), "Corroborated")
 		}
 		out = append(out, changestack.Finding{
-			ID:       fmt.Sprintf("REV-%d", n),
+			ID:       "REV-" + candidateTag(c),
 			Severity: severity,
 			File:     file.Path,
 			Line:     line,
@@ -435,6 +442,7 @@ func mapReviewCandidates(cands []Candidate, reg *evidenceRegistry, layerByFile m
 			Status:   status,
 			Labels:   labels,
 			LayerID:  layerForFile(file.Path, layerByFile),
+			Question: strings.TrimSpace(c.HumanQuestion),
 		})
 	}
 	return out

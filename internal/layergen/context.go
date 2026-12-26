@@ -92,6 +92,11 @@ func (c *ReviewContext) recordContentCoverage(raw, bounded []byte) {
 	}
 	for i := range c.Files {
 		f := &c.Files[i]
+		if isLockFile(f.Path) {
+			// Lockfile text is excluded by design, never a budget omission.
+			f.ContentCoverage = "excluded"
+			continue
+		}
 		f.ContentCoverage = "full"
 		if len(shown[f.Path]) == 0 {
 			f.ContentCoverage = "omitted"

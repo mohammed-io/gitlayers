@@ -1,48 +1,54 @@
-import { useId, useState } from "react";
+import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Diagram } from "../../types";
 import { IconFit, IconRefresh, IconZoomIn, IconZoomOut } from "../../ui/icons";
-import { IconBtn } from "../../ui/kit";
+import {
+  SEQ_LAYOUT,
+  layoutSequenceDiagram,
+  type SequenceLayout,
+} from "./diagram-layout";
 
-// ---------- SVG sequence diagram (pure, computed from data) ----------
+const MIN_ZOOM = 40;
+const MAX_ZOOM = 200;
 
-const W = 900;
-const MARGIN = 120;
-const BOX_W = 160;
-const BOX_H = 40;
-const TOP = 16;
-const MSG_H = 90;
-
-function diagramWidth(d: Diagram): number {
-  const n = d.participants.length;
-  const step = n > 1 ? (W - MARGIN * 2) / (n - 1) : 0;
-  const xs = d.participants.map((_, i) => MARGIN + i * step);
-  // Extend past the rightmost lifeline so self-message labels never clip.
-  let width = W;
-  for (const m of d.messages) {
-    if (!m.self) continue;
-    const a = xs[m.from] ?? MARGIN;
-    width = Math.max(width, Math.ceil(a + 56 + m.label.length * 8.4 + 24));
-  }
-  return width;
+function ZoomButton({
+  label,
+  onClick,
+  disabled,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      disabled={disabled}
+      className="focus-ring inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-txt-lo hover:bg-ink-700 hover:text-txt-hi disabled:cursor-not-allowed disabled:opacity-40 sm:h-8 sm:w-8"
+    >
+      {children}
+    </button>
+  );
 }
 
-function SequenceDiagram({ d }: { d: Diagram }) {
+function SequenceDiagram({ d, layout, active, select }: { d: Diagram; layout: SequenceLayout; active:number; select:(i:number)=>void }) {
   const markerId = "arw" + useId().replace(/[^a-zA-Z0-9]/g, "");
-  const width = diagramWidth(d);
-  const n = d.participants.length;
-  const step = n > 1 ? (W - MARGIN * 2) / (n - 1) : 0;
-  const xs = d.participants.map((_, i) => MARGIN + i * step);
-  const msgTop = TOP + BOX_H + 34;
-  const height = msgTop + d.messages.length * MSG_H + 30;
+  const { width, height, boxWidth, xs, rows } = layout;
+  const lifelineBottom = height - 14;
+  const current = rows[active]?.message;
 
   return (
     <svg
       width={width}
       height={height}
       viewBox={`0 0 ${width} ${height}`}
-      role="img"
+      role="group"
       aria-label={d.title}
-      style={{ fontFamily: "Inter, sans-serif" }}
+      style={{ fontFamily: "Inter, sans-serif", display: "block" }}
     >
       <defs>
         <marker
@@ -54,129 +60,199 @@ function SequenceDiagram({ d }: { d: Diagram }) {
           markerHeight="7"
           orient="auto"
         >
-          <path d="M0 0L10 5L0 10z" fill="#8b8b94" />
+          <path d="M0 0L10 5L0 10z" fill="context-stroke" />
         </marker>
       </defs>
 
-      {d.participants.map((p, i) => (
-        <g key={i}>
+      {d.participants.map((participant, index) => (
+        <g key={index}>
           <rect
-            x={xs[i] - BOX_W / 2}
-            y={TOP}
-            width={BOX_W}
-            height={BOX_H}
+            x={xs[index] - boxWidth / 2}
+            y={SEQ_LAYOUT.top}
+            width={boxWidth}
+            height={SEQ_LAYOUT.boxHeight}
             rx={8}
-            fill="#26262b"
-            stroke="#3a3a41"
+            fill={current?.from===index ? "#19342e" : current?.to===index ? "#202d43" : "#1b1b1f"}
+            stroke={current?.from===index ? "#62dfaa" : current?.to===index ? "#85b8ff" : "#45454f"}
           />
-          <text x={xs[i]} y={TOP + BOX_H / 2 + 5} textAnchor="middle" fontSize={16} fill="#ececee">
-            {p.name}
+          <text
+            x={xs[index]}
+            y={SEQ_LAYOUT.top + SEQ_LAYOUT.boxHeight / 2 + 5}
+            textAnchor="middle"
+            fontSize={14}
+            fontWeight={600}
+            fill="#ececee"
+          >
+            {participant.name}
           </text>
           <line
-            x1={xs[i]}
-            y1={TOP + BOX_H}
-            x2={xs[i]}
-            y2={height - 14}
+            x1={xs[index]}
+            y1={SEQ_LAYOUT.top + SEQ_LAYOUT.boxHeight}
+            x2={xs[index]}
+            y2={lifelineBottom}
             stroke="#3a3a41"
             strokeDasharray="4 4"
           />
         </g>
       ))}
 
-      {d.messages.map((m, k) => {
-        const y = msgTop + k * MSG_H;
-        const a = xs[m.from] ?? MARGIN;
-        const b = xs[m.to] ?? MARGIN;
-        if (m.self) {
-          return (
-            <g key={k}>
-              <path
-                d={`M ${a} ${y} h 46 v 26 h -40`}
-                fill="none"
-                stroke="#8b8b94"
-                strokeWidth={1.5}
-                markerEnd={`url(#${markerId})`}
-              />
-              <text x={a + 56} y={y + 17} fontSize={14} fill="#b4b4bc">
-                {m.label}
-              </text>
-            </g>
-          );
-        }
-        return (
-          <g key={k}>
-            <line
-              x1={a}
-              y1={y}
-              x2={b}
-              y2={y}
-              stroke="#8b8b94"
+      {rows.map((row, index) => (
+        <g key={index} role="button" tabIndex={0} aria-pressed={active===index}
+          aria-label={`Step ${index+1}: ${row.message.label}`}
+          className="cursor-pointer outline-none focus-visible:[&>rect]:stroke-acc-blue"
+          onClick={()=>select(index)}
+          onKeyDown={event=>{if(event.key==="Enter" || event.key===" "){event.preventDefault();select(index);}}}>
+          <rect x="4" y={row.textY-19} width={width-8} height={Math.max(row.y-row.textY+34, row.lines.length*SEQ_LAYOUT.lineHeight+24)}
+            rx="7" fill={active===index ? "#202934" : "transparent"} />
+          <circle cx="23" cy={row.y} r="12" fill={active===index ? "#62dfaa" : "#292932"}/>
+          <text x="23" y={row.y+4} fontSize="12" fontWeight="600" textAnchor="middle" fill={active===index ? "#10211a" : "#b4b4bc"}>{index+1}</text>
+          {row.lines.map((line, lineIndex) => (
+            <text
+              key={lineIndex}
+              x={row.textX}
+              y={row.textY + lineIndex * SEQ_LAYOUT.lineHeight}
+              textAnchor={row.textAnchor}
+              fontSize={SEQ_LAYOUT.fontSize}
+              fill={active===index ? "#f4f4f6" : "#c7c7d0"}
+              stroke={active===index ? "#202934" : "#131316"}
+              strokeWidth={5} paintOrder="stroke"
+            >
+              {line}
+            </text>
+          ))}
+          {row.message.self ? (
+            <path
+              d={`M ${row.x1} ${row.y} h 46 v 26 h -40`}
+              fill="none"
+              stroke={active===index ? "#62dfaa" : "#9197a5"}
               strokeWidth={1.5}
               markerEnd={`url(#${markerId})`}
             />
-            <text x={(a + b) / 2} y={y - 8} textAnchor="middle" fontSize={14} fill="#b4b4bc">
-              {m.label}
-            </text>
-          </g>
-        );
-      })}
+          ) : (
+            <line
+              x1={row.x1}
+              y1={row.y}
+              x2={row.x2}
+              y2={row.y}
+              stroke={active===index ? "#62dfaa" : "#9197a5"}
+              strokeWidth={1.5}
+              markerEnd={`url(#${markerId})`}
+            />
+          )}
+        </g>
+      ))}
     </svg>
   );
 }
 
-// ---------- diagram card with zoom ----------
-
 function DiagramCard({ d }: { d: Diagram }) {
+  const layout = useMemo(() => layoutSequenceDiagram(d), [d]);
   const [zoom, setZoom] = useState(100);
-  const z = zoom / 100;
-  const width = diagramWidth(d);
+  const [active,setActive] = useState(0);
+  const [steps,setSteps] = useState(() => window.matchMedia("(max-width: 720px)").matches);
+  const current = d.messages[active];
+  const move = (index:number) => {
+    setActive(index);
+    const el = scrollRef.current;
+    const row = layout.rows[index];
+    if (!el || !row) return;
+    el.scrollTo({left:Math.max(0,row.textX*scale-el.clientWidth/2),top:Math.max(0,row.y*scale-el.clientHeight/2)});
+  };
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const scale = zoom / 100;
+
+  const fitToWidth = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const styles = window.getComputedStyle(el);
+    const padding =
+      (parseFloat(styles.paddingLeft) || 0) + (parseFloat(styles.paddingRight) || 0);
+    const available = Math.max(160, el.clientWidth - padding);
+    const next = Math.round((available / layout.width) * 100);
+    setZoom(Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, next)));
+  };
 
   return (
-    <div className="mx-6 mb-10 overflow-visible rounded-lg border border-ink-700 bg-[#131316]">
-      <div className="flex h-10 items-center border-b border-ink-700 px-3">
-        <span className="text-sm text-txt-mid">{d.title}</span>
-        <div className="ml-auto flex items-center gap-1">
-          <span className="mr-1 text-xs text-txt-mid">{zoom}%</span>
-          <IconBtn label="Zoom out" onClick={() => setZoom((v) => Math.max(50, v - 10))}>
-            <IconZoomOut size={14} />
-          </IconBtn>
-          <IconBtn label="Zoom in" onClick={() => setZoom((v) => Math.min(200, v + 10))}>
-            <IconZoomIn size={14} />
-          </IconBtn>
-          <IconBtn label="Fit to width" onClick={() => setZoom(100)}>
-            <IconFit size={14} />
-          </IconBtn>
-          <IconBtn label="Reset view" onClick={() => setZoom(100)}>
-            <IconRefresh size={14} />
-          </IconBtn>
-        </div>
-      </div>
-      <div className="overflow-auto p-8">
-        <div style={{ width: width * z, height: "auto" }}>
-          <div
-            style={{ transform: `scale(${z})`, transformOrigin: "top left", width }}
-            className="inline-block"
+    <section className="mx-4 mb-6 overflow-hidden rounded-lg border border-ink-700 bg-ink-900 sm:mx-6 sm:mb-10">
+      <div className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 border-b border-ink-700 px-3 py-2">
+        <h2 className="min-w-0 flex-[1_1_16rem] break-words text-base font-semibold leading-snug text-txt-hi" title={d.title}>
+          {d.title}
+        </h2>
+        <button className="focus-ring min-h-11 rounded-md border border-ink-500 px-3 text-sm text-txt-hi sm:min-h-8" onClick={()=>setSteps(!steps)}>{steps ? "Show diagram" : "Read as steps"}</button>
+        {!steps && <div className="flex shrink-0 items-center gap-0.5">
+          <span className="mr-1 w-10 text-right font-mono text-xs tabular-nums text-txt-lo">
+            {zoom}%
+          </span>
+          <ZoomButton
+            label="Zoom out"
+            onClick={() => setZoom((value) => Math.max(MIN_ZOOM, value - 10))}
+            disabled={zoom <= MIN_ZOOM}
           >
-            <SequenceDiagram d={d} />
+            <IconZoomOut size={14} />
+          </ZoomButton>
+          <ZoomButton
+            label="Zoom in"
+            onClick={() => setZoom((value) => Math.min(MAX_ZOOM, value + 10))}
+            disabled={zoom >= MAX_ZOOM}
+          >
+            <IconZoomIn size={14} />
+          </ZoomButton>
+          <ZoomButton label="Fit to width" onClick={fitToWidth}>
+            <IconFit size={14} />
+          </ZoomButton>
+          <ZoomButton label="Reset zoom to 100%" onClick={() => setZoom(100)}>
+            <IconRefresh size={14} />
+          </ZoomButton>
+        </div>}
+      </div>
+      {steps ? <ol className="mx-auto max-w-2xl px-4 py-3">
+        {d.messages.map((m,i)=><li className="relative flex gap-3 pb-5 last:pb-1" key={i}>
+          {i<d.messages.length-1 && <span className="absolute bottom-0 left-3 top-6 w-px bg-ink-500"/>}
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-ink-600 text-xs tabular-nums text-txt-hi">{i+1}</span>
+          <div className="min-w-0 break-words"><div className="text-sm font-semibold leading-6 text-[#84e2be]">{d.participants[m.from]?.name} <span className="text-txt-mid">{m.self ? "↻" : "→"}</span> {!m.self && <span className="text-[#add4ff]">{d.participants[m.to]?.name}</span>}</div>
+          <p className="mt-1 text-sm leading-relaxed text-txt-hi">{m.label}</p></div>
+        </li>)}
+      </ol> : <>
+      {current && <div className="flex items-center gap-3 border-b border-ink-700 px-3 py-2">
+        <button aria-label="Previous step" className="focus-ring h-11 w-11 shrink-0 rounded-md border border-ink-500 text-lg disabled:opacity-40" onClick={()=>move(active-1)} disabled={!active}>‹</button>
+        <div className="min-w-0 flex-1 break-words text-center text-sm" aria-live="polite">
+          <span className="text-xs text-txt-mid">Step {active+1} of {d.messages.length}</span>
+          <div className="font-semibold"><span className="text-[#84e2be]">{d.participants[current.from]?.name}</span> {current.self ? "↻" : <>→ <span className="text-[#add4ff]">{d.participants[current.to]?.name}</span></>}</div>
+        </div>
+        <button aria-label="Next step" className="focus-ring h-11 w-11 shrink-0 rounded-md border border-ink-500 text-lg disabled:opacity-40" onClick={()=>move(active+1)} disabled={active===d.messages.length-1}>›</button>
+      </div>}
+      <div ref={scrollRef} className="max-h-[65dvh] overflow-auto overscroll-contain p-3">
+        <div
+          className="mx-auto overflow-hidden"
+          style={{ width: layout.width * scale, height: layout.height * scale }}
+        >
+          <div
+            style={{
+              transform: `scale(${scale})`,
+              transformOrigin: "top left",
+              width: layout.width,
+            }}
+          >
+            <SequenceDiagram d={d} layout={layout} active={active} select={setActive} />
           </div>
         </div>
-      </div>
-    </div>
+      </div></>}
+    </section>
   );
 }
 
 export function DiagramsView({ diagrams }: { diagrams: Diagram[] }) {
   if (diagrams.length === 0) {
     return (
-      <div className="mx-6 mb-10 rounded-lg border border-ink-700 bg-[#131316] px-3 py-16 text-center text-sm text-txt-faint">
+      <div className="mx-4 mb-6 rounded-lg border border-ink-700 bg-ink-900 px-3 py-12 text-center text-sm text-txt-lo sm:mx-6 sm:mb-10">
         No diagrams in this layer.
       </div>
     );
   }
   return (
     <>
-      {diagrams.map((d, i) => (
-        <DiagramCard key={i} d={d} />
+      {diagrams.map((diagram, index) => (
+        <DiagramCard key={index} d={diagram} />
       ))}
     </>
   );

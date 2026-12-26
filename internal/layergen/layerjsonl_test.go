@@ -130,10 +130,10 @@ func (r *agyReplyRunner) Run(_ context.Context, prompt string) (string, error) {
 func (r *agyReplyRunner) unwrap() AgentRunner { return RunnerConfig{Bin: "agy"} }
 
 // Non-file-reference runners (attach/stdin delivery — every harness except
-// agy) review one bounded batch per invocation: joining all layers into a
-// single prompt rendered 7MB and providers rejected it outright. Candidates
-// merge across batches.
-func TestCollectLayerCandidatesReviewsEachBatchSeparately(t *testing.T) {
+// agy) review packed batches, one invocation per call: records of small
+// layers share a call up to the byte budget, and each call's records stay
+// whole. Candidates merge across calls.
+func TestCollectLayerCandidatesPacksSmallLayersIntoOneCall(t *testing.T) {
 	raw := fixtureDiff
 	p := NewPipeline(Options{})
 	st, rc, m, err := p.stageInputsFromRaw(raw)
@@ -158,14 +158,13 @@ func TestCollectLayerCandidatesReviewsEachBatchSeparately(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if covered != 2 || len(r.prompts) != 2 || len(cands) != 1 {
+	// Two tiny layers fit one call: one invocation carries both layers'
+	// records, and the candidate still merges once.
+	if covered != 2 || len(r.prompts) != 1 || len(cands) != 1 {
 		t.Fatalf("covered=%d prompts=%d candidates=%d", covered, len(r.prompts), len(cands))
 	}
-	if !strings.Contains(r.prompts[0], `"fileId":"file-1"`) || strings.Contains(r.prompts[0], `"fileId":"file-2"`) {
-		t.Fatal("first batch prompt must carry only layer 1 records")
-	}
-	if !strings.Contains(r.prompts[1], `"fileId":"file-2"`) || strings.Contains(r.prompts[1], `"fileId":"file-1"`) {
-		t.Fatal("second batch prompt must carry only layer 2 records")
+	if !strings.Contains(r.prompts[0], `"fileId":"file-1"`) || !strings.Contains(r.prompts[0], `"fileId":"file-2"`) {
+		t.Fatal("the packed call must carry both layers' records")
 	}
 }
 
@@ -252,7 +251,7 @@ func (r partialLayerRunner) Run(_ context.Context, prompt string) (string, error
 }
 
 func TestFailedBatchDoesNotClaimItsCoverage(t *testing.T) {
-	p := NewPipeline(Options{Exec: map[PassName]AgentRunner{PassDiagrams: partialLayerRunner{diagram: true}}})
+	p := NewPipeline(Options{OutDir: t.TempDir(), Exec: map[PassName]AgentRunner{PassDiagrams: partialLayerRunner{diagram: true}}})
 	st, rc, m, err := p.stageInputsFromRaw(fixtureDiff)
 	if err != nil {
 		t.Fatal(err)
@@ -271,11 +270,11 @@ func TestFailedBatchDoesNotClaimItsCoverage(t *testing.T) {
 		t.Fatal(err)
 	}
 	cands, covered, err := p.collectLayerCandidates(context.Background(), partialLayerRunner{}, st, PassReview, reviewPrompt)
-	// Layer 2's batch failed (empty output) and must not claim its
-	// coverage; layer 1's successful batch stands on its own with its
-	// candidate — partial successes are the point of per-batch delivery.
-	if err != nil || covered != 1 || len(cands) != 1 {
-		t.Fatalf("partial failure: candidates=%d covered=%d err=%v", len(cands), covered, err)
+	// Both small layers share one packed call, and that call carries layer
+	// 2's records, so its empty answer fails the whole call: it claims no
+	// coverage and no candidates, and the pass reports that no call answered.
+	if err == nil || covered != 0 || len(cands) != 0 {
+		t.Fatalf("failed packed call: candidates=%d covered=%d err=%v", len(cands), covered, err)
 	}
 	// The real pipeline creates the run artifact dir at staging; mirror
 	// that so the diagrams merge can publish.

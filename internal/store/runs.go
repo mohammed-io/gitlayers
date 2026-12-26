@@ -38,6 +38,10 @@ type PassState struct {
 	FinishedAt time.Time `json:"finishedAt,omitempty"`
 	DurationMs int64     `json:"durationMs"`
 	Error      string    `json:"error,omitempty"`
+	// BatchesDone/BatchesTotal are the pass's model batches settled against
+	// planned (see layergen.PassState).
+	BatchesDone  int `json:"batchesDone"`
+	BatchesTotal int `json:"batchesTotal"`
 }
 
 // PipelineRun mirrors schema §1 pipeline_runs. StartedAt is set when the run
@@ -262,6 +266,38 @@ func (d *DB) ListRuns(projectID string, limit int) ([]PipelineRun, error) {
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// HasRunsForBranch reports whether the branch has any run row, whatever its
+// state or diff (running, successful, errored, ready). A branch whose diff
+// has changed since its last run still has one: the stale run stands until
+// the user asks to regenerate.
+func (d *DB) HasRunsForBranch(branchID int64) (bool, error) {
+	var found bool
+	err := d.QueryRow(`
+		SELECT EXISTS (SELECT 1 FROM pipeline_runs WHERE branch_id = ?)
+	`, branchID).Scan(&found)
+	if err != nil {
+		return false, fmt.Errorf("store: runs of branch %d: %w", branchID, err)
+	}
+	return found, nil
+}
+
+// GetPipelineRun returns the run row with the given integer id, or
+// ErrNotFound.
+func (d *DB) GetPipelineRun(rowID int64) (PipelineRun, error) {
+	r, err := scanRun(d.QueryRow(`
+		SELECT `+runColumns+`
+		FROM pipeline_runs
+		WHERE id = ?
+	`, rowID).Scan)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return PipelineRun{}, fmt.Errorf("store: run row %d: %w", rowID, ErrNotFound)
+	case err != nil:
+		return PipelineRun{}, fmt.Errorf("store: get run row %d: %w", rowID, err)
+	}
+	return r, nil
 }
 
 // GetRunByRunID returns the run with the given layergen RunSnapshot run_id,

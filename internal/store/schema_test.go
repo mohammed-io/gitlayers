@@ -74,8 +74,8 @@ func seedRunWithState(t *testing.T, db *DB, projectID string, branchID int64, ru
 func TestSchemaAppliedFromEmbeddedFS(t *testing.T) {
 	db := openAt(t, ":memory:", nil)
 
-	if got := mustVersion(t, db); got != 6 {
-		t.Fatalf("Version() = %d, want 6 (0001 + v2 ensure + v3 pass logs + v4 run content + v5 identity + v6 pass inputs)", got)
+	if got := mustVersion(t, db); got != 11 {
+		t.Fatalf("Version() = %d, want 11 (0001 + v2 ensure + v3 pass logs + v4 run content + v5 identity + v6 pass inputs + v7 review canvas + v8 pass states + v10 question answers + v11 pipeline batches)", got)
 	}
 	var name string
 	if err := db.QueryRow(`SELECT name FROM migrations WHERE version = 1`).Scan(&name); err != nil {
@@ -107,6 +107,8 @@ func TestSchemaAppliedFromEmbeddedFS(t *testing.T) {
 		{"table", "comments"},
 		{"table", "explanations"},
 		{"table", "explanation_requests"},
+		{"table", "hunk_decisions"},
+		{"index", "idx_hunk_decisions_session"},
 		{"table", "events"},
 		{"index", "idx_summaries_run"},
 		{"index", "idx_summaries_anchor"},

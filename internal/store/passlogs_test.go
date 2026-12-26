@@ -69,3 +69,21 @@ func TestPassLogRoundTripAndCap(t *testing.T) {
 		t.Fatalf("missing pass log: got %v, want ErrNotFound", err)
 	}
 }
+
+func TestAppendPassLogJoinsStreamedChunksUnchanged(t *testing.T) {
+	db := openFile(t, nil)
+	projectID, branchID := seedProjectBranch(t, db, t.TempDir(), "main")
+	rowID := seedRun(t, db, projectID, branchID, "runchunks", time.Now())
+	for _, chunk := range []string{"a React", " test-tooling dependency"} {
+		if err := db.AppendPassLog(rowID, "review", chunk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := db.GetPassLog(rowID, "review")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Log != "a React test-tooling dependency" {
+		t.Fatalf("log = %q", got.Log)
+	}
+}

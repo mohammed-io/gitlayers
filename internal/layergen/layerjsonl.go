@@ -39,7 +39,13 @@ type layerHunkRecord struct {
 	Diff             string        `json:"diff"`
 }
 
-const maxLayerBatchBytes = 128 << 10
+// maxLayerBatchBytes is the default records budget of one review call (see
+// packLayerBatches). A harness's context window can raise it up to
+// batchBudgetMax or lower it (contextwindow.go), and every budget is clamped
+// to the harness's input cap. The pass inspector keeps at most
+// maxInputFileBytes of a staged payload, so a larger call's inspector entry
+// is truncated (flagged), while the staged file the model reads is whole.
+const maxLayerBatchBytes = 384 << 10
 
 // buildLayerJSONLBatches uses the *full* snapshot diff. Global bounded-diff
 // elisions cannot hide a later layer's code from its own analysis pass.
@@ -69,13 +75,17 @@ func buildLayerJSONLBatches(raw string, doc LayerContextDoc, rc *ReviewContext, 
 			}
 		}
 		for _, file := range layer.Files {
-			parsedFile, ok := parsed[file.Path]
-			if !ok {
-				return nil, fmt.Errorf("layer %d references file without full diff: %s", layer.ID, file.Path)
+			if isLockFile(file.Path) {
+				// Lockfile text never reaches a model; a layer of only
+				// lockfiles yields no batch and so no call.
+				continue
 			}
+			parsedFile := parsed[file.Path]
 			sec := sections[file.Path]
 			if len(sec) == 0 {
-				return nil, fmt.Errorf("layer %d missing diff section: %s", layer.ID, file.Path)
+				// No text section (or none parsed): list the file as a
+				// metadata-only record instead of failing the whole pass.
+				sec = []byte(noTextHunksMarker(file.Path))
 			}
 			chunks := splitHunkSections(sec)
 			header := string(chunks[0])
@@ -145,6 +155,13 @@ func buildLayerJSONLBatches(raw string, doc LayerContextDoc, rc *ReviewContext, 
 		flush()
 	}
 	return batches, nil
+}
+
+// noTextHunksMarker is the diff text recorded for a layer member the full
+// diff gives no text section for. It lists the file so coverage and the
+// model both see it; it carries no code, so no evidence is issued for it.
+func noTextHunksMarker(path string) string {
+	return fmt.Sprintf("[letsreview] %s has no text hunks in the full diff (binary, mode-only, or not in diff); listed for coverage only\n", path)
 }
 
 func splitHunkSections(sec []byte) [][]byte {

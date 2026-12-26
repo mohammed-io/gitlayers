@@ -30,6 +30,21 @@ type Store interface {
 	GetRawOutput(runRowID int64) (string, error)
 	SetRawOutput(runRowID int64, raw string) error
 	UpsertBranch(projectID, name string) (store.Branch, error)
+	// Pass lifecycle (pipeline_pass_states): the explicit state machine
+	// the run manager drives for every pass of a run.
+	EnsurePassStates(runRowID int64, passes []string, at time.Time) error
+	TransitionPassState(runRowID int64, pass, to string, at time.Time, opts ...store.PassStateOption) error
+	TouchPassHeartbeat(runRowID int64, pass string, at time.Time) error
+	ListPassStates(runRowID int64) ([]store.PassStateRecord, error)
+	StalledPassStates(cutoff time.Time) ([]store.PassStateRecord, error)
+	HasRunsForBranch(branchID int64) (bool, error)
+	ClaimAutoRetry(runRowID int64, pass string) (bool, error)
+	GetPipelineRun(runRowID int64) (store.PipelineRun, error)
+	ListRuns(projectID string, limit int) ([]store.PipelineRun, error)
+	// Saved batches of the model steps (pipeline_batches).
+	SaveBatch(runRowID int64, pass string, row store.BatchRow) error
+	ListBatches(runRowID int64, pass string) ([]store.BatchRow, error)
+	ClearBatches(runRowID int64, pass string) error
 }
 
 // upsertBranchRow registers the repo's current branch row, best-effort: a
@@ -87,16 +102,18 @@ func newID() string {
 // reconstruction never needs a lookup.
 func storePassState(p layergen.PassState) store.PassState {
 	return store.PassState{
-		Name:       string(p.Name),
-		Title:      p.Title,
-		Status:     string(p.Status),
-		Harness:    p.Harness,
-		Model:      p.Model,
-		Attempt:    p.Attempt,
-		StartedAt:  p.StartedAt,
-		FinishedAt: p.FinishedAt,
-		DurationMs: p.DurationMs,
-		Error:      p.Error,
+		Name:         string(p.Name),
+		Title:        p.Title,
+		Status:       string(p.Status),
+		Harness:      p.Harness,
+		Model:        p.Model,
+		Attempt:      p.Attempt,
+		StartedAt:    p.StartedAt,
+		FinishedAt:   p.FinishedAt,
+		DurationMs:   p.DurationMs,
+		Error:        p.Error,
+		BatchesDone:  p.BatchesDone,
+		BatchesTotal: p.BatchesTotal,
 	}
 }
 
@@ -132,15 +149,18 @@ func (m *Manager) HandlePass(projectID string, rowID int64, pipe *layergen.Pipel
 			m.deps.OnPassCurrent(projectID)
 		}
 	}
+	// The pass lifecycle settles before the fan-out, so the stream carries
+	// the terminal state the store now holds.
+	if rowID != 0 {
+		m.recordPassTerminal(projectID, rowID, ps)
+	}
 	m.recordPasses(rowID, pipe)
 	if ps.Error != "" && rowID != 0 {
 		if err := m.deps.Store.AppendPipelineOutput(rowID, ps.Error); err != nil {
 			m.log.Error("append pipeline output", "err", err)
 		}
 	}
-	if m.current(projectID, pipe) && m.deps.OnPass != nil {
-		m.deps.OnPass(projectID, ps)
-	}
+	m.publishPass(projectID, rowID, pipe, ps)
 	if prevOnPass != nil {
 		prevOnPass(ps)
 	}

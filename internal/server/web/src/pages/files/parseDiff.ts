@@ -46,10 +46,9 @@ function parseHunks(diff: string): ParsedHunk[] {
       continue;
     }
     if (!cur) continue;
-    if (line.startsWith("@@") || line.startsWith("diff --git ") || line.startsWith("--- ") || line.startsWith("+++ ")) {
-      // A later file's headers never appear inside one file's diff string,
-      // but guard the hunk body anyway.
-      if (line.startsWith("@@")) continue;
+    // Inside a hunk, "--- " and "+++ " can be legitimate code changes.
+    if (line.startsWith("@@") || line.startsWith("diff --git ")) {
+      cur = null;
       continue;
     }
     if (line.startsWith("+")) {
@@ -58,7 +57,7 @@ function parseHunks(diff: string): ParsedHunk[] {
     } else if (line.startsWith("-")) {
       cur.rows.push({ kind: "del", oldNo, newNo: 0, text: line.slice(1) });
       oldNo++;
-    } else if (line.startsWith(" ") || line === "") {
+    } else if (line.startsWith(" ")) {
       cur.rows.push({ kind: "ctx", oldNo, newNo, text: line.slice(1) });
       oldNo++;
       newNo++;

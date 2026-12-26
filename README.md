@@ -12,6 +12,11 @@ AI agents write hundreds of lines per commit. `letsreview` gives you a fast, loc
 
 I find it awkward to review code in my IDE. IDEs are for writing code. When I'm in one, I'm in "code mode" — I want to build, not judge. GitHub UI puts me in "review mode." That's why PRs work: different context, different mindset.
 
+Open **Projects** to browse GitHub pull requests and stacks, or go directly
+to `#/gh/owner/repo/pulls`, `#/gh/owner/repo/stacks` or `#/gh/owner/repo/pull/42`.
+Review the description, commits and changes by layer. Publish selected comments
+from **Comments** using your signed-in `gh` account or the GitHub API.
+
 The chat pane in your IDE would achieve the same outcome as this one — if you don't mind reviewing the code in your IDE! In addition to mindset switching; I am a TUI guy, I prefer driving agents from terminal harnesses like Claude Code, Codex, or OpenCode. `letsreview` gives me a review-mode experience in the browser without going through a PR flow that was designed for async human collaboration.
 
 ## Install
@@ -20,7 +25,7 @@ The chat pane in your IDE would achieve the same outcome as this one — if you 
 go install github.com/mohammed-io/letsreview@latest
 ```
 
-The binary is `letsreview` (CLI + server + MCP server). Pipeline agents run through their ACP adapters (`opencode acp`, `agy acp`, and the `codex-acp` adapter for Codex); install `@agentclientprotocol/codex-acp` if you use the codex harness. For Claude Code, install the adapter with `npm install -g @agentclientprotocol/claude-code-acp` and authenticate Claude Code first; letsreview reports the install/setup instruction if the adapter is missing.
+The binary is `letsreview` (CLI + server + MCP server). Pipeline agents run through their ACP adapters (`opencode acp`, `agy acp`, and the `codex-acp` adapter for Codex); install `@agentclientprotocol/codex-acp` if you use the codex harness. For Claude Code, install the adapter with `npm install -g @agentclientprotocol/claude-agent-acp` and authenticate Claude Code first; letsreview reports the install/setup instruction if the adapter is missing.
 
 Or build from source:
 
@@ -97,16 +102,16 @@ letsreview <repo>
 -layers-json string     layer grouping JSON — groups the diff into capability layers
 -findings-json string   findings JSON (merged security + review) — inline findings, diagrams, blast radius
 -base string            base ref or range to review (e.g. main...HEAD) instead of the working tree
--generate-layers        generate the JSONs with the AI pipeline in the background while serving
+-generate-layers        generate the review with the AI pipeline in the background (default on; -generate-layers=false disables). Runs when a review is opened or joined, once per branch
 -clear-cache            delete cached review artifacts (generated JSONs, run snapshots, pipeline state) before serving
 -reasoning string        reasoning effort for all passes (low|medium|high, default harness default)
 -second-opinion string  when corroborating second-opinion models run: off|auto|always (default off)
 --version               print version, stamped commit and Go version, then exit
 ```
 
-`letsreview layers` runs five passes (lean layering, then summaries, diagrams, security, and strict review in parallel — all on agy/gemini by default). Security, Review, and Diagrams each read bounded per-layer JSONL files from the full diff in one agent invocation per pass, with their own `--<pass>-bin` / `--<pass>-model` overrides and `--diff-file` to replay a captured diff. Review agents run read-only against staged inputs in an enforced sandbox — they may read only designated staged inputs and project Markdown documentation (including `AGENTS.md` and standards), and never run commands, tests, or builds. Agents run through their ACP adapters (`opencode acp`, `agy acp`, `codex-acp`, and `claude-code-acp`) and return one JSON document on stdout; Go validates and hydrates every deterministic field. Supported harnesses: agy, codex (via `codex-acp`), opencode, and Claude Code (via `claude-code-acp` — install `@agentclientprotocol/claude-code-acp` and authenticate Claude Code); others fail closed. A repo path is required. Running without arguments shows help. The UI shows per-pass generating states with timings and retry buttons while the pipeline runs.
+`letsreview layers` runs five passes (lean layering, then summaries, diagrams, security, and strict review in parallel — all on agy/gemini by default). Security, Review, and Diagrams each read bounded per-layer JSONL files from the full diff in one agent invocation per pass, with their own `--<pass>-bin` / `--<pass>-model` overrides and `--diff-file` to replay a captured diff. Review agents run read-only against staged inputs in an enforced sandbox — they may read only designated staged inputs and project Markdown documentation (including `AGENTS.md` and standards), and never run commands, tests, or builds. Agents run through their ACP adapters (`opencode acp`, `agy acp`, `codex-acp`, and `claude-agent-acp`) and return one JSON document on stdout; Go validates and hydrates every deterministic field. Supported harnesses: agy, codex (via `codex-acp`), opencode, and Claude Code (via `claude-agent-acp` — install `@agentclientprotocol/claude-agent-acp` and authenticate Claude Code); others fail closed. A repo path is required. Running without arguments shows help. The UI shows per-pass generating states with timings and retry buttons while the pipeline runs.
 
-Harness, model, server address, and second-opinion settings can also live in TOML config files (`~/.letsreview/config.toml`, `<repo>/.letsreview/config.toml`); explicit flags win over config, config wins over environment variables — the full key reference is in the [HANDBOOK](./HANDBOOK.md#configuration). `letsreview init` writes a starter config (`letsreview init -g` for the global one); an existing file is never overwritten without `--force`.
+Harness, model, server address, and second-opinion settings can also live in TOML config files (`~/.letsreview/config.toml`, `<repo>/.letsreview/config.toml`); explicit flags win over config, config wins over environment variables — the full key reference is in the [HANDBOOK](./HANDBOOK.md#configuration). Provider, model and effort can be set per pipeline step and per provider; the web settings page saves them to the global config and the next run picks them up. `letsreview init` writes a starter config (`letsreview init -g` for the global one); an existing file is never overwritten without `--force`.
 
 Merged-and-deleted branches leave stale rows in the review database. `letsreview sweep` cleans them up — dry run by default, `--live` to delete, `--merged` to also drop fully merged branches — and the server sweeps gone branches on every boot. Comment history always survives a sweep.
 
@@ -123,6 +128,8 @@ The first `letsreview` process starts the server. If you run another one with th
 - `Cmd+K` / `Ctrl+K` — search layers, files, findings
 - click an added/deleted line — comment on it (`Cmd+Enter` saves)
 - `Escape` — close composer or search
+- Swipe review — step through hunks one at a time: reject/approve persists decisions and progress, optional comment, undo, and can exit without losing decisions
+- Hunk questions and answers arrive in the thread under a hunk; applied feedback shows agent test evidence with reviewer Verify / Reopen controls
 
 ## MCP tools
 
@@ -137,12 +144,13 @@ The MCP server talks to your review server over HTTP: if one already listens on 
 | Tool | What it does |
 |------|-------------|
 | `request_code_review` | Clarifies harness/model when unconfigured (`needs_input`), then creates session, opens browser, echoes what runs + returns `sessionId` + `lastEventSeq` |
-| `get_pending_events` | Non-blocking poll for new events since last `seq` |
+| `get_pending_events` | Non-blocking poll for new events since last `seq` (including hunk questions as `explanation_requested`) |
 | `get_review_result` | Returns latest submitted review with unresolved comments, plus session staleness (`stale`/`staleReason` and a `warning` to relay when stale) |
-| `get_feedback` | Returns the comments the reviewer sent to the agent ("Send to agent" gate), with fresh/stale anchors and the session's staleness verdict + warning |
-| `mark_feedback_applied` | Closes a sent comment after applying it: resolves it and records the agent's note for the reviewer |
+| `get_review_progress` | Read-only hunk priorities, decisions, questions, and progress; optional exact `filePath` filter (progress totals remain session-wide) |
+| `get_feedback` | Returns the comments the reviewer sent to the agent ("Send to agent" gate), with fresh/stale anchors and session staleness; reopened comments include the reviewer's note and prior test evidence |
+| `mark_feedback_applied` | Closes a sent comment after applying it: resolves it, records the agent's note and optional `testEvidence`, and marks human verification pending |
 | `resolve_feedback` | Marks a comment as resolved after agent applies the change |
-| `submit_explanation` | Responds to an explanation request from the reviewer |
+| `submit_explanation` | Responds to an explanation request or hunk question (optional `requestId`) from the reviewer |
 | `cancel_review` | Cancels a review session (deletes it server-side; comment history survives) |
 
 Events you can receive from `get_pending_events`:
@@ -151,7 +159,16 @@ Events you can receive from `get_pending_events`:
 - `explanation_submitted` — agent sent an explanation back
 - `review_submitted` — reviewer submitted comments
 - `feedback_sent` — reviewer sent comments to the agent ("Send to agent"); read them with `get_feedback`
-- `feedback_applied` — agent closed a sent comment and recorded its note
+- `feedback_applied` — agent closed a sent comment and recorded its note and optional test evidence
+- `feedback_verified` — reviewer verified or reopened applied feedback in the UI
+
+Hunk review questions use the existing explanation events: a
+`explanation_requested` event can carry `hunkId` and `question`, and the agent
+answers with `submit_explanation` (optionally passing `requestId`). Hunk
+decisions, progress, risks/explanations, test evidence and feedback
+verification are documented in the [Review Canvas API contract](./REVIEW-API.md)
+and [HANDBOOK.md](./HANDBOOK.md). Human hunk decisions and verification remain
+UI-only; `get_review_progress` only reads the current hunk state.
 
 Full details in [HANDBOOK.md](./HANDBOOK.md).
 

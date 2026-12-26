@@ -52,8 +52,8 @@ func TestIdentityMigrationRemapsToPathPlusBranch(t *testing.T) {
 	}
 	defer db.Close()
 
-	if got := mustVersion(t, db); got != 6 {
-		t.Fatalf("Version() = %d, want 6 after the pending migrations (identity + pass inputs)", got)
+	if got := mustVersion(t, db); got != 11 {
+		t.Fatalf("Version() = %d, want 11 after the pending migrations (identity + pass inputs + review canvas + pass states + question answers + pipeline batches)", got)
 	}
 
 	// The live project remapped: md5(path + NUL + branch), branch recorded.
@@ -123,9 +123,29 @@ func seedV4IdentityDB(t *testing.T, dbPath, repoPath, branch string) {
 		`DELETE FROM migrations WHERE version >= 5`,
 		// A v4-era binary never shipped the input inspector (0006) either:
 		// drop its tables so the reopen re-applies every pending step.
+		// Nor the saved batches (0011): drop them so the reopen applies it.
+		`DROP TABLE IF EXISTS pipeline_batches`,
 		`DROP TABLE IF EXISTS pipeline_pass_input_files`,
 		`DROP TABLE IF EXISTS pipeline_input_blobs`,
 		`DROP TABLE IF EXISTS pipeline_pass_inputs`,
+		// A v4-era binary never shipped the pass lifecycle (0008) either.
+		`DROP TABLE IF EXISTS pipeline_pass_states`,
+		// Nor the hunk question answers and describe-session tables (0010).
+		`DROP TABLE IF EXISTS hunk_question_answers`,
+		`DROP TABLE IF EXISTS pass_acp_sessions`,
+		// A v4-era binary never shipped the review canvas (0007) either.
+		`DROP TABLE IF EXISTS hunk_decisions`,
+		`DROP INDEX IF EXISTS idx_explanation_requests_hunk`,
+		`ALTER TABLE explanation_requests DROP COLUMN hunk_id`,
+		`ALTER TABLE explanation_requests DROP COLUMN question`,
+		`ALTER TABLE explanations DROP COLUMN hunk_id`,
+		`ALTER TABLE explanations DROP COLUMN request_id`,
+		`ALTER TABLE comments DROP COLUMN applied_at`,
+		`ALTER TABLE comments DROP COLUMN applied_note`,
+		`ALTER TABLE comments DROP COLUMN test_evidence`,
+		`ALTER TABLE comments DROP COLUMN verification`,
+		`ALTER TABLE comments DROP COLUMN verification_note`,
+		`ALTER TABLE comments DROP COLUMN verified_at`,
 	} {
 		if _, err := db.Exec(stmt); err != nil {
 			t.Fatalf("rebuild v4 projects (%s): %v", stmt, err)

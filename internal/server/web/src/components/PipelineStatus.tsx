@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { formatDuration, passElapsed, retryPipeline, usePassLog, usePipeline, usePipelineStreamLive } from "../lib/pipeline";
 import { navigate } from "../router";
 import { routeToHash, type PipelinePass } from "../types";
@@ -13,13 +13,15 @@ const STATUS_DOT: Record<string, string> = {
   failed: "#f16a5f",
 };
 
-function RetryButton({
+export function RetryButton({
   projectID,
   pass,
   label,
   disabledReason,
+  primary,
 }: {
   projectID: string;
+  primary?: boolean;
   pass?: string;
   label: string;
   /** When set, the button is disabled with this tooltip: a sibling pass is
@@ -28,22 +30,40 @@ function RetryButton({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const entry = usePipeline();
+  // A failed step with saved batches can run only the ones still missing.
+  const target = entry.status === "ready" ? entry.snapshot.passes.find((p) => p.name === pass) : undefined;
+  const canContinue = target?.status === "failed" && (target.batchesDone ?? 0) > 0;
+  const start = (mode?: "continue" | "retry") => {
+    setBusy(true);
+    setError(null);
+    retryPipeline(projectID, pass, mode)
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setBusy(false));
+  };
   return (
     <span className="inline-flex items-center gap-1.5">
+      {canContinue ? (
+        <button
+          type="button"
+          disabled={busy || !!disabledReason}
+          title={disabledReason ?? `Run only the batches still missing (${target.batchesDone} of ${target.batchesTotal} saved)`}
+          onClick={() => start("continue")}
+          className="focus-ring inline-flex items-center gap-1 rounded-md border border-[#62dfaa]/60 px-2 py-1 text-2xs font-semibold text-[#62dfaa] hover:bg-ink-700 disabled:opacity-50"
+        >
+          Continue
+        </button>
+      ) : null}
       <button
         type="button"
         disabled={busy || !!disabledReason}
         title={disabledReason}
-        onClick={() => {
-          setBusy(true);
-          setError(null);
-          retryPipeline(projectID, pass)
-            .catch((e: Error) => setError(e.message))
-            .finally(() => setBusy(false));
-        }}
-        className="inline-flex items-center gap-1 rounded-md border border-ink-500 px-2 py-1 text-2xs text-txt-mid transition-colors hover:bg-ink-700 hover:text-txt-hi disabled:opacity-50"
+        onClick={() => start(canContinue ? "retry" : undefined)}
+        className={primary
+          ? "focus-ring inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-md bg-[#efbd6b] px-3 text-xs font-semibold text-[#2a1d05] hover:bg-[#ffce80] disabled:opacity-60"
+          : "inline-flex items-center gap-1 rounded-md border border-ink-500 px-2 py-1 text-2xs text-txt-mid transition-colors hover:bg-ink-700 hover:text-txt-hi disabled:opacity-50"}
       >
-        <IconRefresh size={12} className={busy ? "animate-spin" : ""} />
+        {busy ? <IconSpinner size={12} /> : <IconRefresh size={12} />}
         {busy ? "Starting…" : label}
       </button>
       {error ? <span className="text-2xs text-crit">{error}</span> : null}
@@ -188,7 +208,8 @@ export function PreviousRunNotice({ passName, what }: { passName: PipelinePass["
   const entry = usePipeline();
   if (entry.status !== "ready") return null;
   const pass = entry.snapshot.passes.find((p) => p.name === passName);
-  if (!pass || pass.status === "done" || pass.status === "failed") return null;
+  const live = pass?.status === "running" || (pass?.status === "pending" && entry.snapshot.overall === "running");
+  if (!pass || !live) return null;
   return (
     <div className="mb-3 flex items-center gap-2 rounded-lg border border-ink-600 bg-ink-850 px-3 py-2 text-xs text-txt-mid">
       <IconSpinner size={13} className="shrink-0 text-acc-blue" />
@@ -213,7 +234,7 @@ export function PipelineCard() {
   const live = usePipelineStreamLive(liveProject);
   if (entry.status !== "ready") return null;
   const { snapshot, projectID } = entry;
-  if (snapshot.overall === "idle") return null;
+  const idle = snapshot.overall === "idle";
   const regenerating = snapshot.overall === "running" || snapshot.overall === "pending";
   return (
     <div className="rounded-lg border border-ink-700 bg-ink-900 px-2.5 py-2 mb-2">
@@ -228,7 +249,10 @@ export function PipelineCard() {
             live
           </span>
         ) : null}
-        <span className="ml-auto text-2xs capitalize text-txt-faint">{snapshot.overall}</span>
+        <span className="ml-auto text-2xs capitalize text-txt-faint">
+          {idle ? "Not started" : snapshot.overall}
+          {idle ? null : ` · ${formatDuration(snapshot.passes.reduce((total, p) => total + passElapsed(p), 0))}`}
+        </span>
       </div>
       {regenerating ? (
         <p className="mt-1 text-2xs leading-4 text-txt-faint">
@@ -266,6 +290,16 @@ export function PipelineCard() {
           </div>
         ))}
       </div>
+      {idle ? (
+        <div className="mt-1.5">
+          <RetryButton projectID={projectID} label="Generate" />
+        </div>
+      ) : null}
+      {snapshot.overall === "done" && !snapshot.stale ? (
+        <div className="mt-1.5">
+          <RetryButton projectID={projectID} pass="layers" label="Regenerate" />
+        </div>
+      ) : null}
       {snapshot.stale && snapshot.overall === "done" ? (
         <div className="mt-1.5 flex items-center gap-1.5">
           <span className="text-2xs text-acc-orange">Diff changed since this run.</span>
@@ -274,4 +308,84 @@ export function PipelineCard() {
       ) : null}
     </div>
   );
+}
+
+/** Small mark beside a nav item: spinning while generating, then its outcome. */
+export function GenerationMark({ pass }: { pass?: "layers" }) {
+  const entry = usePipeline();
+  const snapshot = entry.status === "ready" ? entry.snapshot : null;
+  // With `pass`, only that step decides the mark; without it, the whole run.
+  const status = (pass ? snapshot?.passes.find((p) => p.name === pass)?.status : snapshot?.overall) ?? "idle";
+  const active = status === "running" || status === "pending";
+  const stale = !!snapshot?.stale && !active && status !== "idle";
+  const label = stale ? "out of date" : status === "idle" ? "not run" : status;
+  return (
+    <span role="status" aria-label={`${pass ? "Layering" : "Generation"} ${label}`} title={`${pass ? "Layering" : "Generation"} ${label}`} className="flex size-3 shrink-0 items-center justify-center">
+      {active ? (
+        <IconSpinner size={12} className="text-acc-blue" />
+      ) : stale ? (
+        <span className="size-2 rounded-full bg-[#efbd6b]" />
+      ) : status === "failed" ? (
+        <IconX size={12} className="text-crit" />
+      ) : status === "done" ? (
+        <IconCheckCircle size={12} className="text-acc-green" />
+      ) : (
+        <span className="size-2 rounded-full bg-ink-500" />
+      )}
+    </span>
+  );
+}
+
+/** Shows the per-pass card while its child is hovered or focused. */
+export function GenerationHover({ children, narrow = false }: { children: ReactNode; narrow?: boolean }) {
+  return (
+    <div className={`group/gen relative ${narrow ? "flex items-stretch" : "flex flex-col"}`}>
+      {children}
+      <div className={`invisible absolute left-0 top-full z-40 pt-1 opacity-0 transition-opacity delay-150 group-focus-within/gen:visible group-focus-within/gen:opacity-100 group-hover/gen:visible group-hover/gen:opacity-100 ${narrow ? "w-60" : "right-0"}`}>
+        <div className="shadow-float empty:hidden [&>div]:mb-0">
+          <PipelineCard />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Above the layer list: what is being generated, or that it is out of date. */
+export function LayerListStatus() {
+  const entry = usePipeline();
+  if (entry.status !== "ready") return null;
+  const { snapshot, projectID } = entry;
+  if (snapshot.overall === "running") {
+    const running = snapshot.passes.filter((p) => p.status === "running");
+    const done = snapshot.passes.filter((p) => p.status === "done").length;
+    const layering = running.some((p) => p.name === "layers");
+    return (
+      <div role="status" className="mb-1 rounded-lg border border-ink-700 bg-ink-850 px-2.5 py-2 text-xs">
+        <p className="flex items-center gap-2 text-txt-hi">
+          <IconSpinner size={12} className="shrink-0 text-acc-blue" />
+          <span className="min-w-0 flex-1 truncate">
+            {layering ? "Grouping changes into layers…" : `${running.map((p) => p.title).join(", ") || "Working"}…`}
+          </span>
+          <span className="shrink-0 font-mono tabular-nums text-txt-lo">
+            {formatDuration(Math.max(0, ...running.map(passElapsed)))}
+          </span>
+        </p>
+        <div role="progressbar" aria-label="Generation steps" aria-valuenow={done} aria-valuemin={0} aria-valuemax={snapshot.passes.length} className="mt-1.5 flex gap-1">
+          {snapshot.passes.map((p) => (
+            <span key={p.name} title={p.title} className={`h-1 flex-1 rounded-full ${p.status === "done" ? "bg-acc-green" : p.status === "failed" ? "bg-crit" : p.status === "running" ? "animate-pulse bg-acc-blue motion-reduce:animate-none" : "bg-ink-600"}`} />
+          ))}
+        </div>
+      </div>
+    );
+  }
+  // Never rerun by itself: regenerating costs a model run, so the reader decides.
+  if (snapshot.stale && snapshot.overall !== "idle") {
+    return (
+      <div className="mb-1 flex flex-col gap-1.5 rounded-lg border border-[#57432a] bg-[#251f18] px-2.5 py-2">
+        <p className="text-xs leading-4 text-[#ebd7bb]">The code changed since this review was generated.</p>
+        <RetryButton projectID={projectID} pass="layers" label="Regenerate review" primary />
+      </div>
+    );
+  }
+  return null;
 }

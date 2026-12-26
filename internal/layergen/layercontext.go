@@ -60,6 +60,11 @@ func BuildLayerContext(bounded string, m DiffManifest, hydrated *changestack.Lay
 			Files:       make([]LayerContextFile, 0, len(l.Files)),
 		}
 		for _, f := range l.Files {
+			if isLockFile(f.Path) {
+				// Lockfiles are not part of the content handoff, so they
+				// are neither listed nor counted as elided.
+				continue
+			}
 			cf := LayerContextFile{
 				Path:    f.Path,
 				Status:  f.Status,

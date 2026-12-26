@@ -256,9 +256,9 @@ func TestRunnerArgsMatchHarnessShapes(t *testing.T) {
 		{"codex", "", []string{"exec", "-s", "read-only", "--ephemeral", "--ignore-rules", "--skip-git-repo-check", "-C", "/tmp/x/inputs", "-m", "m"}, false, []string{"PROMPT"}},
 		{"/opt/codex", "", []string{"exec", "-s", "read-only"}, false, []string{"PROMPT"}},
 		{"codex", "low", []string{"-c", "model_reasoning_effort=low"}, false, nil}, // codex effort rides config
-		{"codex", "turbo", nil, true, nil},                        // unknown effort rejected
+		{"codex", "not a level", nil, true, nil},                  // malformed effort rejected
 		{"agy", "high", []string{"--effort", "high"}, false, nil}, // agy reasoning plumbed
-		{"agy", "bogus", nil, true, nil},                          // unknown effort rejected
+		{"agy", "x; rm -rf", nil, true, nil},                      // malformed effort rejected
 		// opencode: the prompt rides one staged -f file plus a tiny pointer.
 		{"opencode", "", []string{"run", "-m", "m", "--format", "json", "-f", "/tmp/x/inputs/prompt.txt", attachPromptPointer}, false, []string{"PROMPT"}},
 		{"pi", "", nil, true, nil}, // no enforcement facility
@@ -590,8 +590,8 @@ func TestGenerateWritesValidArtifacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	res := outcome.Result
-	if len(outcome.Passes) != 5 {
-		t.Fatalf("expected 4 pass states, got %d", len(outcome.Passes))
+	if len(outcome.Passes) != 6 {
+		t.Fatalf("expected 6 pass states (five model steps and the dependency check), got %d", len(outcome.Passes))
 	}
 	for _, ps := range outcome.Passes {
 		if ps.Status != PassDone {
@@ -640,14 +640,14 @@ func TestGenerateWritesValidArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(securityRaw), "\"SEC-1\"") {
+	if !strings.Contains(string(securityRaw), "\"SEC-") {
 		t.Fatalf("security artifact lacks the mapped concern: %s", securityRaw)
 	}
 	reviewRaw, err := os.ReadFile(res.ReviewPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(reviewRaw), "\"REV-1\"") {
+	if !strings.Contains(string(reviewRaw), "\"REV-") {
 		t.Fatalf("review artifact malformed: %s", reviewRaw)
 	}
 	findingsRaw, err := os.ReadFile(res.FindingsPath)
@@ -657,7 +657,7 @@ func TestGenerateWritesValidArtifacts(t *testing.T) {
 	// The merged findings carry the review findings, the security graph
 	// AND the diagrams — the QALAMIO-53 end-to-end join: content produced
 	// by every pass must land in the artifact the server serves.
-	for _, want := range []string{"\"REV-1\"", "\"blast\"", "\"SEC-1\"", "\"Write flow\""} {
+	for _, want := range []string{"\"REV-", "\"blast\"", "\"SEC-", "\"Write flow\""} {
 		if !strings.Contains(string(findingsRaw), want) {
 			t.Fatalf("merged findings artifact lacks %s: %s", want, findingsRaw)
 		}

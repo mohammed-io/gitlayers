@@ -1,8 +1,8 @@
+import { RetryButton } from "../components/PipelineStatus";
 import { useEffect, useRef, useState } from "react";
 import {
   formatDuration,
   passElapsed,
-  retryPipeline,
   stopPipeline,
   usePassInputs,
   usePassLog,
@@ -114,19 +114,16 @@ export default function PipelinePage({
                 >
                   {p.title}
                 </button>
+                {p.batchesTotal && p.status !== "done" ? (
+                  <span title="Saved batches" className="shrink-0 font-mono text-2xs text-txt-lo">{p.batchesDone}/{p.batchesTotal}</span>
+                ) : null}
                 <span className="shrink-0 font-mono text-2xs text-txt-faint">
                   {p.status === "done" || p.status === "failed" || p.status === "running"
                     ? formatDuration(passElapsed(p))
                     : "—"}
                 </span>
                 {p.status === "failed" ? (
-                  <button
-                    type="button"
-                    className="shrink-0 rounded border border-ink-500 px-1.5 py-0.5 text-2xs text-txt-mid transition-colors hover:bg-ink-700 hover:text-txt-hi"
-                    onClick={() => void retryPipeline(projectID, p.name)}
-                  >
-                    Retry
-                  </button>
+                  <RetryButton projectID={projectID} pass={p.name} label="Retry" />
                 ) : null}
               </div>
             );
@@ -134,13 +131,7 @@ export default function PipelinePage({
         </div>
         {snapshot.stale && snapshot.overall === "done" ? (
           <div className="border-t border-ink-700 px-4 py-2.5">
-            <button
-              type="button"
-              className="w-full rounded-md border border-acc-orange/40 px-2 py-1.5 text-2xs font-semibold text-acc-orange transition-colors hover:bg-acc-orange/10"
-              onClick={() => void retryPipeline(projectID, "layers")}
-            >
-              Regenerate on the current diff
-            </button>
+            <RetryButton projectID={projectID} pass="layers" label="Regenerate on the current diff" />
           </div>
         ) : null}
       </aside>
@@ -177,7 +168,7 @@ function PassLogPane({
   const stop = async () => {
     setStopping(true);
     try {
-      await stopPipeline(projectID);
+      await stopPipeline(projectID, pass.name);
     } catch {
       // The SSE pass events carry the real outcome; a failed stop request
       // (e.g. the run finished first) needs no extra UI state here.

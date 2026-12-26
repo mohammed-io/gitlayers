@@ -114,6 +114,7 @@ export default function HistoryPage() {
                             </div>
                             <RichText
                               text={c.body}
+                              suggestions={false}
                               ctx={{
                                 filePath: c.filePath,
                                 startLine: c.startLine,

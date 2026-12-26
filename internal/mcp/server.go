@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"os/exec"
 	"runtime"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -97,7 +99,7 @@ func newMCPServer(addr, dbPath string) *MCPServer {
 		mcp.WithString("model", mcp.Description("Model id passed to the harness. Overrides the project/global config; empty falls back to the configured model, then the harness default (gemini-3.8-flash-low)")),
 	), m.handleRequestCodeReview)
 	s.AddTool(mcp.NewTool("get_pending_events",
-		mcp.WithDescription("Check for new review events since the last call. Returns immediately — never blocks. Call this periodically between user interactions to detect: explanation_requested (reviewer asks about code), explanation_submitted (agent explanation saved), or review_submitted (reviewer finished). Pass afterSeq from the last event you processed (initially use lastEventSeq from request_code_review). On each call, update your afterSeq to the latest seq from the returned events."),
+		mcp.WithDescription("Check for new review events since the last call. Returns immediately — never blocks. Call this periodically between user interactions to detect: explanation_requested (reviewer asks about code, including hunk questions with hunkId/question), explanation_submitted (agent explanation saved), review_submitted (reviewer finished), feedback_sent (reviewer sent comments), feedback_applied (agent closed a comment), feedback_verified (reviewer verified or reopened applied feedback). Pass afterSeq from the last event you processed (initially use lastEventSeq from request_code_review). On each call, update your afterSeq to the latest seq from the returned events."),
 		mcp.WithString("sessionId", mcp.Required(), mcp.Description("Session ID from request_code_review")),
 		mcp.WithInteger("afterSeq", mcp.Required(), mcp.Description("Last event sequence number processed. Use lastEventSeq from request_code_review initially, then update from returned events.")),
 	), m.handleGetPendingEvents)
@@ -105,6 +107,11 @@ func newMCPServer(addr, dbPath string) *MCPServer {
 		mcp.WithDescription("Get the latest submitted review result with all comments. Call after get_pending_events returns a review_submitted event. Returns the most recent review for the session. Multiple reviews can be submitted per session. Each comment includes an `id` field — after applying a comment's change, call `resolve_feedback` with that id to mark it resolved. The result also carries staleness: stale=true with staleReason \"diff_changed\" (the diff changed since this review) or \"superseded\" (a newer review exists for this project). When stale, relay the `warning` field to the user and confirm before editing code against this review."),
 		mcp.WithString("sessionId", mcp.Required(), mcp.Description("Session ID from request_code_review")),
 	), m.handleGetReviewResult)
+	s.AddTool(mcp.NewTool("get_review_progress",
+		mcp.WithDescription("Read the current hunk-by-hunk review state for a session: ordered hunks with evidence-backed priorities, human approve/reject decisions, questions, and progress totals. This tool is read-only; the reviewer makes decisions in the web UI. Optionally filter the returned hunks by exact file path. Progress totals remain session-wide when a file filter is used."),
+		mcp.WithString("sessionId", mcp.Required(), mcp.Description("Session ID from request_code_review")),
+		mcp.WithString("filePath", mcp.Description("Optional exact file path to limit the returned hunks")),
+	), m.handleGetReviewProgress)
 	s.AddTool(mcp.NewTool("cancel_review",
 		mcp.WithDescription("Cancel a review session. Deletes the session on the server — its events, explanation requests, and explanations disappear; reviewer comment history survives, detached from the session. Use when a session was started by mistake or the reviewer abandoned it. Unknown sessions return an error."),
 		mcp.WithString("sessionId", mcp.Required(), mcp.Description("Session ID to cancel")),
@@ -115,22 +122,24 @@ func newMCPServer(addr, dbPath string) *MCPServer {
 		mcp.WithString("commentId", mcp.Required(), mcp.Description("The ID of the comment/feedback to resolve. Use the id field from the comment object.")),
 	), m.handleResolveFeedback)
 	s.AddTool(mcp.NewTool("submit_explanation",
-		mcp.WithDescription("Submit an explanation for specific lines of code. Call this when get_pending_events returns an explanation_requested event. The explanation will appear inline in the reviewer's browser."),
+		mcp.WithDescription("Submit an explanation for specific lines of code. Call this when get_pending_events returns an explanation_requested event. For hunk questions the event's explanationRequest carries hunkId and question; pass the same filePath/startLine/endLine and optionally requestId (the explanationRequest id) to answer that specific question. The explanation will appear inline in the reviewer's browser."),
 		mcp.WithString("sessionId", mcp.Required(), mcp.Description("Session ID")),
 		mcp.WithString("filePath", mcp.Required(), mcp.Description("File path")),
 		mcp.WithInteger("startLine", mcp.Required(), mcp.Description("Start line")),
 		mcp.WithInteger("endLine", mcp.Required(), mcp.Description("End line")),
 		mcp.WithString("explanation", mcp.Required(), mcp.Description("The explanation text")),
+		mcp.WithString("requestId", mcp.Description("Optional explanationRequest id from get_pending_events; answers that specific hunk question. Omit to answer the oldest open request at the same file and lines.")),
 	), m.handleSubmitExplanation)
 	s.AddTool(mcp.NewTool("get_feedback",
-		mcp.WithDescription("Fetch the reviewer comments that were sent to you and are still unresolved. The reviewer gates comments from the web UI (\"Send to agent\"); comments they never sent are invisible here. Each comment carries file/line anchors, the body, and a status: fresh (the anchor matches the session's diff) or stale (the diff changed or a newer session exists — re-check the code around the anchor before editing). The response also carries a session-level staleness block — staleness (fresh|diff_changed|superseded), stale with staleReason, and a `warning` to relay verbatim to the user when stale — plus the session's summary for context. Call this after get_pending_events reports a feedback_sent event, or whenever the reviewer says they sent comments. After applying a comment's change, close it with mark_feedback_applied."),
+		mcp.WithDescription("Fetch the reviewer comments that were sent to you and are still unresolved. The reviewer gates comments from the web UI (\"Send to agent\"); comments they never sent are invisible here. Each comment carries file/line anchors, the body, and a status: fresh (the anchor matches the session's diff) or stale (the diff changed or a newer session exists — re-check the code around the anchor before editing). A reopened comment also carries the reviewer's verificationNote plus the previous appliedNote/testEvidence. The response also carries a session-level staleness block — staleness (fresh|diff_changed|superseded), stale with staleReason, and a `warning` to relay verbatim to the user when stale — plus the session's summary for context. Call this after get_pending_events reports a feedback_sent (or feedback_reopened) event, or whenever the reviewer says they sent comments. After applying a comment's change, close it with mark_feedback_applied and include testEvidence."),
 		mcp.WithString("sessionId", mcp.Required(), mcp.Description("Session ID from request_code_review")),
 	), m.handleGetFeedback)
 	s.AddTool(mcp.NewTool("mark_feedback_applied",
-		mcp.WithDescription("Close a comment after you applied the requested change. Resolves the comment (same effect as resolve_feedback) and records your note so the reviewer sees \"applied by agent: <note>\" in the UI feed. Only comments the reviewer actually sent to you (visible via get_feedback) can be closed: unknown or unsent comments are rejected with an error. The optional note is one line describing what you changed."),
+		mcp.WithDescription("Close a comment after you applied the requested change. Resolves the comment (same effect as resolve_feedback), records your note and optional testEvidence (commands run and observed outcome), and sets the comment's human verification to pending so the reviewer sees \"applied by agent: <note>\" with the evidence in the UI. Only comments the reviewer actually sent to you (visible via get_feedback) can be closed: unknown or unsent comments are rejected with an error. The reviewer verifies or reopens applied feedback in the UI; reopening returns the comment to get_feedback. The optional note is one line describing what you changed."),
 		mcp.WithString("sessionId", mcp.Required(), mcp.Description("Session ID from request_code_review")),
 		mcp.WithString("commentId", mcp.Required(), mcp.Description("The id field of the comment from get_feedback")),
 		mcp.WithString("note", mcp.Description("One line describing the applied change, shown to the reviewer as 'applied by agent: <note>'. Optional.")),
+		mcp.WithString("testEvidence", mcp.Description("Test/verification evidence you gathered for the change: commands run and observed outcome (e.g. \"go test ./... — PASS\"). Shown to the reviewer under the applied comment for verification. Optional.")),
 	), m.handleMarkFeedbackApplied)
 	m.mcpsrv = s
 	return m
@@ -190,6 +199,18 @@ func (m *MCPServer) handleGetReviewResult(ctx context.Context, req mcp.CallToolR
 	return toolOK(toJSON(out))
 }
 
+func (m *MCPServer) handleGetReviewProgress(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	sessionID, err := req.RequireString("sessionId")
+	if err != nil {
+		return toolErr(err)
+	}
+	out, err := m.doGetReviewProgress(ctx, sessionID, req.GetString("filePath", ""))
+	if err != nil {
+		return toolErr(err)
+	}
+	return toolOK(toJSON(out))
+}
+
 func (m *MCPServer) handleCancelReview(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	sessionID, err := req.RequireString("sessionId")
 	if err != nil {
@@ -231,7 +252,7 @@ func (m *MCPServer) handleSubmitExplanation(ctx context.Context, req mcp.CallToo
 	if err != nil {
 		return toolErr(err)
 	}
-	out, err := m.doSubmitExplanation(ctx, sessionID, filePath, req.GetInt("startLine", 0), req.GetInt("endLine", 0), explanation)
+	out, err := m.doSubmitExplanation(ctx, sessionID, filePath, req.GetInt("startLine", 0), req.GetInt("endLine", 0), explanation, req.GetString("requestId", ""))
 	if err != nil {
 		return toolErr(err)
 	}
@@ -259,7 +280,7 @@ func (m *MCPServer) handleMarkFeedbackApplied(ctx context.Context, req mcp.CallT
 	if err != nil {
 		return toolErr(err)
 	}
-	out, err := m.doMarkFeedbackApplied(ctx, sessionID, commentID, req.GetString("note", ""))
+	out, err := m.doMarkFeedbackApplied(ctx, sessionID, commentID, req.GetString("note", ""), req.GetString("testEvidence", ""))
 	if err != nil {
 		return toolErr(err)
 	}
@@ -597,6 +618,30 @@ func (m *MCPServer) doGetReviewResult(ctx context.Context, sessionID string) (an
 	return nil, fmt.Errorf("no review submitted yet for session %s", sessionID)
 }
 
+func (m *MCPServer) doGetReviewProgress(ctx context.Context, sessionID, filePath string) (any, error) {
+	if strings.TrimSpace(sessionID) == "" {
+		return nil, fmt.Errorf("sessionId is required")
+	}
+	projectID, err := m.findSessionProject(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	var catalog server.HunkCatalog
+	path := fmt.Sprintf("/api/projects/%s/sessions/%s/hunks", projectID, sessionID)
+	if err := m.api(ctx, http.MethodGet, path, nil, &catalog); err != nil {
+		if isNotFound(err) {
+			return nil, fmt.Errorf("session %s not found", sessionID)
+		}
+		return nil, err
+	}
+	if filePath != "" {
+		catalog.Hunks = slices.DeleteFunc(catalog.Hunks, func(h server.Hunk) bool {
+			return h.FilePath != filePath
+		})
+	}
+	return catalog, nil
+}
+
 // doCancelReview cancels a session through the owning server's DELETE
 // session endpoint: the session row, its events, explanations, and
 // explanation requests are deleted; reviewer comment history survives
@@ -632,13 +677,16 @@ func (m *MCPServer) doResolveFeedback(ctx context.Context, sessionID, commentID 
 	return map[string]string{"status": "resolved", "sessionId": sessionID, "commentId": commentID}, nil
 }
 
-func (m *MCPServer) doSubmitExplanation(ctx context.Context, sessionID, filePath string, startLine, endLine int, explanation string) (any, error) {
+func (m *MCPServer) doSubmitExplanation(ctx context.Context, sessionID, filePath string, startLine, endLine int, explanation string, requestID ...string) (any, error) {
 	projectID, err := m.findSessionProject(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	var created server.Explanation
 	body := map[string]any{"filePath": filePath, "startLine": startLine, "endLine": endLine, "body": explanation}
+	if len(requestID) > 0 && strings.TrimSpace(requestID[0]) != "" {
+		body["requestId"] = strings.TrimSpace(requestID[0])
+	}
 	path := fmt.Sprintf("/api/projects/%s/sessions/%s/explanations", projectID, sessionID)
 	if err := m.api(ctx, http.MethodPost, path, body, &created); err != nil {
 		if isNotFound(err) {
@@ -746,7 +794,7 @@ func (m *MCPServer) doGetFeedback(ctx context.Context, sessionID string) (any, e
 // by the agent), the comment is resolved via the existing resolve
 // endpoint, and the note is recorded as a feedback_applied event the UI
 // renders under the comment.
-func (m *MCPServer) doMarkFeedbackApplied(ctx context.Context, sessionID, commentID, note string) (any, error) {
+func (m *MCPServer) doMarkFeedbackApplied(ctx context.Context, sessionID, commentID, note string, testEvidence ...string) (any, error) {
 	projectID, err := m.findSessionProject(ctx, sessionID)
 	if err != nil {
 		return nil, err
@@ -779,10 +827,14 @@ func (m *MCPServer) doMarkFeedbackApplied(ctx context.Context, sessionID, commen
 		return nil, err
 	}
 	appliedPath := fmt.Sprintf("/api/projects/%s/sessions/%s/feedback/%s/applied", projectID, sessionID, commentID)
-	if err := m.api(ctx, http.MethodPost, appliedPath, map[string]string{"note": note}, nil); err != nil {
+	appliedBody := map[string]string{"note": note}
+	if len(testEvidence) > 0 && testEvidence[0] != "" {
+		appliedBody["testEvidence"] = testEvidence[0]
+	}
+	if err := m.api(ctx, http.MethodPost, appliedPath, appliedBody, nil); err != nil {
 		return nil, fmt.Errorf("comment %s resolved, but recording the note failed: %w", commentID, err)
 	}
-	return map[string]string{"status": "applied", "sessionId": sessionID, "commentId": commentID}, nil
+	return map[string]string{"status": "applied", "sessionId": sessionID, "commentId": commentID, "verification": "pending"}, nil
 }
 
 // startHeartbeat keeps a registered project alive for as long as this

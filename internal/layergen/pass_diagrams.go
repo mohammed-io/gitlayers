@@ -23,7 +23,7 @@ func (DiagramsPass) Run(ctx context.Context, env passEnv) error {
 	runner := p.execFor(PassDiagrams, env.runners[PassDiagrams])
 	p.startPass(PassDiagrams)
 	covered := 0
-	defer func() { p.emitCoverage(PassDiagrams, covered, len(p.reviewCtx.Files)-covered) }()
+	defer func() { p.emitCoverage(PassDiagrams, covered, reviewableFileCount(p.reviewCtx.Files)-covered) }()
 	batches, err := p.layerBatches(st)
 	if err != nil {
 		p.failPassSoft(PassDiagrams, err)

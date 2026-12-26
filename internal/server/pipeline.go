@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"os"
 
@@ -27,10 +29,25 @@ var debugPipeline = os.Getenv("LETSREVIEW_PIPELINE_DEBUG") == "1"
 // through the retry endpoint; the UI polls the snapshot and shows
 // generating/failed states with per-pass timings and a retry action.
 
-// pipelineGenOpts is the template for on-demand pipeline runs (harness/model
-// per pass, timeout). RepoPath/BaseRef/OutDir are filled per project.
+// WithPipelineOptions templates on-demand pipeline runs with fixed options.
 func WithPipelineOptions(opts layergen.Options) Option {
-	return func(s *Server) { s.pipelineGenOpts = opts }
+	return WithPipelineOptionsFunc(func() (layergen.Options, error) { return opts, nil })
+}
+
+// WithPipelineOptionsFunc resolves the on-demand pipeline template at every
+// run, so saved config (harness/model/effort per pass, timeout) applies to
+// the next run without a restart. RepoPath/BaseRef/OutDir are filled per
+// project.
+func WithPipelineOptionsFunc(resolve func() (layergen.Options, error)) Option {
+	return func(s *Server) { s.pipelineOpts = resolve }
+}
+
+// pipelineOptions returns the current on-demand pipeline template.
+func (s *Server) pipelineOptions() (layergen.Options, error) {
+	if s.pipelineOpts == nil {
+		return layergen.Options{}, nil
+	}
+	return s.pipelineOpts()
 }
 
 // StartPipeline creates the project's pipeline and runs it in the
@@ -41,6 +58,14 @@ func WithPipelineOptions(opts layergen.Options) Option {
 // nothing and returns ErrEmptyDiff: callers skip the pipeline instead of
 // failing it. Draining returns runner.ErrDraining.
 func (s *Server) StartPipeline(ctx context.Context, projectID string, opts layergen.Options) (*layergen.Pipeline, error) {
+	if project, ok := s.project(projectID); ok {
+		withDiff, err := withSnapshotDiffFile(project.RepoPath, opts)
+		if err != nil {
+			return nil, err
+		}
+		opts = withDiff
+	}
+	opts.OnPassSession = s.recordPassSessions(projectID, pipelineDiffHash(ctx, opts), opts.OnPassSession)
 	res, err := s.Runner.Start(ctx, runner.StartSpec{ProjectID: projectID, Harness: opts})
 	if err != nil {
 		return nil, err
@@ -75,6 +100,13 @@ func (s *Server) pipelineFor(w http.ResponseWriter, r *http.Request, projectID s
 	writeJSON(w, http.StatusOK, snapshot)
 }
 
+// hasStoredRun reports whether the project has any pipeline run row. A
+// read failure counts as "has one": the retry then refuses to start over.
+func (s *Server) hasStoredRun(projectID string) bool {
+	runs, err := s.store.db.ListRuns(projectID, 1)
+	return err != nil || len(runs) > 0
+}
+
 func (s *Server) pipelineRetryFor(w http.ResponseWriter, r *http.Request, projectID string) {
 	if _, ok := s.project(projectID); !ok {
 		writeError(w, http.StatusNotFound, errors.New("project not found"))
@@ -82,24 +114,46 @@ func (s *Server) pipelineRetryFor(w http.ResponseWriter, r *http.Request, projec
 	}
 	var req struct {
 		Pass string `json:"pass"`
+		// Mode is "continue" (run only the batches without a successful
+		// result) or "retry" (discard the pass's batches and run them all).
+		// Absent means retry, the pass button's long-standing meaning.
+		Mode string `json:"mode"`
 	}
 	if r.Body != nil {
 		_ = json.NewDecoder(r.Body).Decode(&req)
 	}
+	mode, err := runner.ParseRetryMode(req.Mode)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
 	var from layergen.PassName
 	switch req.Pass {
-	case "", "layers", "describe", "security", "review", "diagrams":
+	case "", "layers", "describe", "security", "review", "diagrams", "deps":
 		from = layergen.PassName(req.Pass)
 	default:
 		writeError(w, http.StatusBadRequest, errors.New("pass must be layers, describe, security, review, diagrams, or empty"))
 		return
 	}
 
-	if s.Runner.Live(projectID) == nil {
+	if opts, err := s.pipelineOptions(); err == nil && from != "" && opts.DisabledPasses[from] {
+		writeError(w, http.StatusConflict, fmt.Errorf("pass %s is disabled in the configuration", from))
+		return
+	}
+	// A named pass retry never starts a new run once the project has one:
+	// with no live pipeline it rebuilds the stored run (Runner.RetryPass).
+	// Only a project with no run at all, or the Generate-shaped retry
+	// (no pass, or layers), may start one.
+	if s.Runner.Live(projectID) == nil && (from == "" || from == layergen.PassLayers || !s.hasStoredRun(projectID)) {
 		// First run: act as the Generate button — unless there is nothing
 		// to review, which is a no-op rather than a failure. The runner
 		// fills RepoPath/BaseRef/OutDir from the project and defaults.
-		pipe, err := s.StartPipeline(r.Context(), projectID, s.pipelineGenOpts)
+		opts, err := s.pipelineOptions()
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err)
+			return
+		}
+		pipe, err := s.StartPipeline(r.Context(), projectID, opts)
 		if errors.Is(err, layergen.ErrEmptyDiff) {
 			writeJSON(w, http.StatusOK, map[string]string{"status": "empty", "message": "no differences to review"})
 			return
@@ -134,16 +188,21 @@ func (s *Server) pipelineRetryFor(w http.ResponseWriter, r *http.Request, projec
 	// Lone-pass retry: exactly one pass re-runs against the run's
 	// immutable snapshot, even while a different pass is still running.
 	// Only the target pass itself being live rejects the request.
-	if err := s.Runner.RetryPass(r.Context(), projectID, from); err != nil {
+	if err := s.Runner.RetryPassMode(r.Context(), projectID, from, mode); err != nil {
 		var busy *runner.TargetPassBusyError
-		if errors.As(err, &busy) {
+		switch {
+		case errors.As(err, &busy):
 			writeError(w, http.StatusConflict, busy)
-			return
+		case errors.Is(err, runner.ErrDraining):
+			writeError(w, http.StatusServiceUnavailable, errors.New("server is shutting down"))
+		case errors.Is(err, layergen.ErrNotRehydratable), errors.Is(err, runner.ErrNoLiveRun), errors.Is(err, layergen.ErrPassDisabled):
+			writeError(w, http.StatusConflict, fmt.Errorf("pass %s cannot be retried: %w", from, err))
+		default:
+			writeError(w, http.StatusInternalServerError, err)
 		}
-		writeError(w, http.StatusServiceUnavailable, errors.New("server is shutting down"))
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]string{"status": "retrying", "pass": string(from)})
+	writeJSON(w, http.StatusAccepted, map[string]string{"status": "retrying", "pass": string(from), "mode": string(mode)})
 }
 
 func (s *Server) projectPipeline(w http.ResponseWriter, r *http.Request) {
@@ -256,6 +315,31 @@ func (s *Server) projectPipelineStop(w http.ResponseWriter, r *http.Request) {
 	projectID := r.PathValue("projectID")
 	if _, ok := s.project(projectID); !ok {
 		writeError(w, http.StatusNotFound, errors.New("project not found"))
+		return
+	}
+	// {"pass": "<name>"} stops that one pass; an empty body stops the run.
+	var req struct {
+		Pass string `json:"pass"`
+	}
+	if r.Body != nil {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, fmt.Errorf("decode stop request: %w", err))
+			return
+		}
+	}
+	if req.Pass != "" {
+		pass := layergen.PassName(req.Pass)
+		switch pass {
+		case layergen.PassLayers, layergen.PassDescribe, layergen.PassSecurity, layergen.PassReview, layergen.PassDiagrams, layergen.PassDeps:
+		default:
+			writeError(w, http.StatusBadRequest, errors.New("pass must be layers, describe, security, review, or diagrams"))
+			return
+		}
+		if err := s.Runner.CancelPass(projectID, pass); err != nil {
+			writeError(w, http.StatusConflict, fmt.Errorf("pass %s is not running", pass))
+			return
+		}
+		writeJSON(w, http.StatusAccepted, map[string]string{"status": "stopping", "pass": req.Pass})
 		return
 	}
 	if s.Runner.CancelProject(projectID) == 0 {

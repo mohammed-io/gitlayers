@@ -3,6 +3,10 @@ import { useQuery } from "@tanstack/react-query";
 import type { Feedback, ReviewSession } from "../types";
 import { getProjectID, refreshStack } from "./api";
 import { keys, queryClient, useProjectID } from "./query";
+import {
+  requestVerifyFeedback,
+  type FeedbackEvidenceFields,
+} from "./feedback-evidence";
 
 /**
  * The human-in-the-loop review flow via TanStack Query. Session bootstrap
@@ -14,6 +18,8 @@ import { keys, queryClient, useProjectID } from "./query";
  */
 
 export interface ComposerState {
+  /** Project the draft was opened in; a draft never follows the reviewer to another project. */
+  projectID: string;
   filePath: string;
   /** New-file line number the comment anchors to; 0 = file-level. */
   line: number;
@@ -25,7 +31,7 @@ export interface ComposerState {
 }
 
 export interface ReviewState {
-  status: "loading" | "ready" | "demo" | "error";
+  status: "loading" | "ready" | "none" | "error";
   session: ReviewSession | null;
   feedback: Feedback[];
   composer: ComposerState | null;
@@ -83,7 +89,7 @@ async function listOrCreateSession(projectID: string): Promise<ReviewSession[]> 
   const created = await fetch(`/api/projects/${projectID}/sessions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ mode: "working" }),
+    body: JSON.stringify({ mode: "stack" }),
   });
   if (!created.ok) throw new Error(String(created.status));
   const session = (await created.json()) as ReviewSession;
@@ -122,9 +128,11 @@ export function openComposer(
   kind: "add" | "del" | "file" = "add",
   endLine = line,
 ) {
-  if (!queryClient.getQueryData(keys.sessions(projectIDFromCache() ?? "")))
-    return;
-  patchLocal({ composer: { filePath, line, endLine, fileLevel, kind } });
+  const projectID = projectIDFromCache();
+  if (!projectID || !queryClient.getQueryData(keys.sessions(projectID))) return;
+  patchLocal({
+    composer: { projectID, filePath, line, endLine, fileLevel, kind },
+  });
 }
 
 function projectIDFromCache(): string | null {
@@ -142,7 +150,8 @@ export async function addComment(body: string): Promise<boolean> {
   // reviewer decides whether to retry or cancel.
   if (!composer || !body.trim()) return false;
   const projectID = await getProjectID();
-  if (!projectID) return false;
+  // Post only into the project the draft was written for.
+  if (!projectID || composer.projectID !== projectID) return false;
   const sessions =
     queryClient.getQueryData<ReviewSession[]>(keys.sessions(projectID)) ?? [];
   const session = activeSession(sessions);
@@ -184,6 +193,52 @@ export async function resolveComment(id: string): Promise<void> {
       queryKey: keys.feedback(projectID, session.id),
     });
   }
+}
+
+/**
+ * Human-only verification of agent-applied feedback (REVIEW-API.md):
+ * "verified" keeps the comment resolved, "reopened" puts it back in the
+ * agent's queue. The optional note is recorded with the verdict. Invalidates
+ * feedback, applied notes, and any hunk/progress views so every surface
+ * reflects the new state together.
+ */
+export async function verifyFeedback(
+  id: string,
+  status: "verified" | "reopened",
+  note?: string,
+): Promise<boolean> {
+  const projectID = await getProjectID();
+  if (!projectID) return false;
+  const sessions =
+    queryClient.getQueryData<ReviewSession[]>(keys.sessions(projectID)) ?? [];
+  const session = activeSession(sessions);
+  if (!session) return false;
+  try {
+    await requestVerifyFeedback(projectID, session.id, id, status, note);
+  } catch {
+    return false;
+  }
+  await Promise.all([
+    queryClient.invalidateQueries({
+      queryKey: keys.feedback(projectID, session.id),
+    }),
+    queryClient.invalidateQueries({
+      queryKey: keys.applied(projectID, session.id),
+    }),
+    // Hunk review progress embeds verification counts; invalidate both
+    // prefixes regardless of which module owns the query key shape.
+    queryClient.invalidateQueries({ queryKey: ["hunks"] }),
+    queryClient.invalidateQueries({ queryKey: ["progress"] }),
+  ]);
+  return true;
+}
+
+export function verifyComment(id: string, note?: string): Promise<boolean> {
+  return verifyFeedback(id, "verified", note);
+}
+
+export function reopenComment(id: string, note?: string): Promise<boolean> {
+  return verifyFeedback(id, "reopened", note);
 }
 
 /**
@@ -256,6 +311,9 @@ export async function submitReview(): Promise<number | null> {
 export function useReview(): ReviewState {
   const projectID = useProjectID();
   const ui = useLocal();
+  // A draft from another project is invisible here (and cannot be posted).
+  const composer =
+    projectID && ui.composer?.projectID === projectID ? ui.composer : null;
   const sessionsQuery = useQuery({
     queryKey: projectID
       ? keys.sessions(projectID)
@@ -279,7 +337,7 @@ export function useReview(): ReviewState {
   });
   if (!projectID) {
     return {
-      status: "demo",
+      status: "none",
       session: null,
       feedback: [],
       composer: null,
@@ -294,7 +352,7 @@ export function useReview(): ReviewState {
       status: "loading",
       session: null,
       feedback: [],
-      composer: ui.composer,
+      composer,
       submitting: ui.submitting,
       lastSubmit: ui.lastSubmit,
       sending: ui.sending,
@@ -306,7 +364,7 @@ export function useReview(): ReviewState {
       status: "error",
       session,
       feedback: [],
-      composer: ui.composer,
+      composer,
       submitting: ui.submitting,
       lastSubmit: ui.lastSubmit,
       sending: ui.sending,
@@ -317,7 +375,7 @@ export function useReview(): ReviewState {
     status: "ready",
     session,
     feedback: session ? (feedbackQuery.data ?? []) : [],
-    composer: ui.composer,
+    composer,
     submitting: ui.submitting,
     lastSubmit: ui.lastSubmit,
     sending: ui.sending,
@@ -330,8 +388,8 @@ export function unresolvedCount(feedback: Feedback[]): number {
   return feedback.filter((f) => !f.resolved).length;
 }
 
-/** One recorded apply note from the review agent (feedback_applied event). */
-export interface AppliedNote {
+/** One recorded apply record from the review agent (feedback/applied). */
+export interface AppliedNote extends FeedbackEvidenceFields {
   commentId: string;
   note?: string;
   seq: number;

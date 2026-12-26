@@ -10,14 +10,24 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
     "preview": "vite preview",
-    "lint": "oxlint"
+    "lint": "oxlint",
+    "test": "node --test tests/*.test.ts scripts/*.test.mjs src/components/canvas/*.test.ts src/components/markdown/*.test.ts src/lib/*.test.ts src/pages/files/*.test.mjs src/store.test.ts"
   },
   "dependencies": {
+    "@fontsource-variable/merriweather": "^6.0.0",
+    "@hpcc-js/wasm-graphviz": "^1.32.1",
+    "@lobehub/icons-static-svg": "^1.107.0",
     "@tanstack/react-query": "^5.103.2",
     "@xyflow/react": "^12.11.6",
+    "dompurify": "^3.5.2",
     "gpu-lexer": "^0.0.3",
+    "highlight.js": "^11.13.0",
+    "mermaid": "^13.0.0",
     "react": "^19.3.0",
-    "react-dom": "^19.3.0"
+    "react-dom": "^19.3.0",
+    "react-markdown": "^10.1.0",
+    "rehype-highlight": "^7.0.2",
+    "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
     "@shadcn/lint": "^0.2.0",

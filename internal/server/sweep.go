@@ -123,6 +123,11 @@ func shouldSweep(ctx context.Context, repoPath, name string, includeMerged bool)
 	if _, err := os.Stat(repoPath); err != nil {
 		return true // repo directory missing: nothing is verifiable
 	}
+	// A pull request snapshot is a stored diff, not a repository: it has no
+	// refs to lose, so a failed branch lookup says nothing about it.
+	if _, err := os.Stat(pullManifestPath(repoPath)); err == nil {
+		return false
+	}
 	ctx, cancel := context.WithTimeout(ctx, gitProbeTimeout)
 	defer cancel()
 	if branchRefExists(ctx, repoPath, name) {

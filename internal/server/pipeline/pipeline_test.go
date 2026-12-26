@@ -123,8 +123,8 @@ func TestSnapshotPrefersLivePipe(t *testing.T) {
 	if snap.Overall != layergen.PassIdle {
 		t.Fatalf("fresh live pipe should snapshot idle, got %s", snap.Overall)
 	}
-	if len(snap.Passes) != 5 {
-		t.Fatalf("expected the five-pass shape, got %d passes", len(snap.Passes))
+	if len(snap.Passes) != 6 {
+		t.Fatalf("expected the six-pass shape, got %d passes", len(snap.Passes))
 	}
 	if snap.Passes[0].Model == "tmpl-model" {
 		t.Fatal("snapshot must come from the live pipe, not the template")
@@ -187,8 +187,8 @@ func TestSnapshotFallsBackToRunRow(t *testing.T) {
 // also normalize up to the current five-pass shape.
 func TestSnapshotSkipsReadyRowForPersistedState(t *testing.T) {
 	repo := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
-		t.Fatal(err)
+	if out, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
 	}
 	state := layergen.PersistedState{
 		UpdatedAt: time.Date(2026, 9, 26, 8, 0, 0, 0, time.UTC),
@@ -223,7 +223,7 @@ func TestSnapshotSkipsReadyRowForPersistedState(t *testing.T) {
 func TestSnapshotIdleWhenNothingRecorded(t *testing.T) {
 	svc := fakeService()
 	snap := svc.Snapshot("p1")
-	if snap.Overall != layergen.PassIdle || len(snap.Passes) != 5 {
+	if snap.Overall != layergen.PassIdle || len(snap.Passes) != 6 {
 		t.Fatalf("no history should read as the idle pending shape, got %s with %d passes", snap.Overall, len(snap.Passes))
 	}
 	if snap.Passes[0].Model != "tmpl-model" {

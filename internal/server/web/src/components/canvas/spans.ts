@@ -1,5 +1,4 @@
 import type { FileHighlightState, GpuSpan, SpanType } from "../../lib/gpu-highlight";
-import { isGpuBroken } from "../../lib/gpu-highlight";
 import { tokenize, type TokKind } from "../../pages/files/highlight";
 import { expandTabs, type CanvasRow } from "./rows";
 

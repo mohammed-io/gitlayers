@@ -44,6 +44,30 @@ func addComment(t *testing.T, db *DB, id, sessionID, projectID, body string, cre
 	return id
 }
 
+func TestReviewRefreshKeepsOnlyUnchangedHunks(t *testing.T) {
+	db := openAt(t, ":memory:", nil)
+	pid, bid := seedProjectBranch(t, db, "/repos/sessions", "main")
+	createSession(t, db, pid, bid, "before")
+	for _, h := range []string{"unchanged", "modified"} {
+		if _, err := db.UpsertHunkDecision("before", h, "approve", "", base); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		id, ref string
+		want    int
+	}{{"after", "", 1}, {"different-comparison", "main", 0}} {
+		_, err := db.CreateSessionWithHunks(Session{ID: tc.id, ProjectID: pid, BranchID: bid, BaseRef: tc.ref}, []string{"unchanged", "new"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := db.ListHunkDecisions(tc.id)
+		if err != nil || len(got) != tc.want || (len(got) == 1 && got[0].HunkID != "unchanged") {
+			t.Fatalf("%s decisions: %+v, %v", tc.id, got, err)
+		}
+	}
+}
+
 func TestSessionRoundTripDefaultsAndDiffUpdate(t *testing.T) {
 	db := openAt(t, ":memory:", nil)
 	pid, bid := seedProjectBranch(t, db, "/repos/sessions", "main")

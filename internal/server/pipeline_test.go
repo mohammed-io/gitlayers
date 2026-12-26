@@ -58,8 +58,8 @@ func TestPipelineStatusIdleWhenNeverRun(t *testing.T) {
 		t.Fatalf("expected idle overall, got %v", status)
 	}
 	passes, _ := status["passes"].([]any)
-	if len(passes) != 5 {
-		t.Fatalf("expected 5 pending passes, got %v", status)
+	if len(passes) != 6 {
+		t.Fatalf("expected 6 pending passes, got %v", status)
 	}
 	layers := passByName(status, "layers")
 	if layers["status"] != "pending" {
@@ -127,8 +127,8 @@ func TestPipelineRunsToDoneAndFeedsStack(t *testing.T) {
 	if err := json.Unmarshal(run.Passes, &passes); err != nil {
 		t.Fatalf("decode run passes: %v", err)
 	}
-	if len(passes) != 5 {
-		t.Fatalf("expected 4 recorded passes, got %d", len(passes))
+	if len(passes) != 6 {
+		t.Fatalf("expected 6 recorded passes, got %d", len(passes))
 	}
 	for _, p := range passes {
 		if p.Status != "done" {

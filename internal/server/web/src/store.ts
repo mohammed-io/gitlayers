@@ -5,14 +5,38 @@ export interface UiState {
   sidebarOpen: boolean;
   sidebarWidth: number;
   searchOpen: boolean;
+  /** Searchable shortcut sheet, opened by holding Cmd/Ctrl or from the menu. */
+  shortcutsOpen: boolean;
   detailRailOpen: boolean; // right "review details" rail on overview
   summariesRailOpen: boolean; // right summaries/comments rail on layer + files views
   layerView: "files" | "diagrams";
   /** Canvas diff layout: unified rows or side-by-side columns (QALAMIO-51). */
   diffView: "unified" | "split";
+  /** Keyed by fileStateKey(project, path): viewed flags never cross projects. */
   viewedFiles: Record<string, boolean>;
-  /** Collapsed file cards, so the keyboard (h/l) can collapse/expand them. */
+  /** Collapsed file cards, so the keyboard (h/l) can collapse/expand them. Keyed like viewedFiles. */
   collapsedFiles: Record<string, boolean>;
+}
+
+/**
+ * Project-scoped key for per-file UI state. The same path in two projects is
+ * two different files, so viewed/collapsed flags must not be shared.
+ */
+export function fileStateKey(projectID: string, path: string): string {
+  return `${projectID}\u0000${path}`;
+}
+
+/** The viewed flags of one project, keyed by plain file path. */
+export function viewedForProject(
+  viewedFiles: Record<string, boolean>,
+  projectID: string,
+): Record<string, boolean> {
+  const prefix = fileStateKey(projectID, "");
+  const out: Record<string, boolean> = {};
+  for (const [key, value] of Object.entries(viewedFiles)) {
+    if (value && key.startsWith(prefix)) out[key.slice(prefix.length)] = true;
+  }
+  return out;
 }
 
 /** diffView survives reloads (QALAMIO-51 acceptance) via sessionStorage. */
@@ -30,6 +54,7 @@ let state: UiState = {
   sidebarOpen: true,
   sidebarWidth: 260,
   searchOpen: false,
+  shortcutsOpen: false,
   detailRailOpen: false,
   summariesRailOpen: true,
   layerView: "files",
@@ -56,21 +81,32 @@ export function setUi(patch: Partial<UiState>) {
   emit();
 }
 
-export function toggleViewed(path: string) {
+export function toggleViewed(projectID: string, path: string) {
+  const key = fileStateKey(projectID, path);
   state = {
     ...state,
-    viewedFiles: { ...state.viewedFiles, [path]: !state.viewedFiles[path] },
+    viewedFiles: { ...state.viewedFiles, [key]: !state.viewedFiles[key] },
   };
   emit();
 }
 
-export function setFileCollapsed(path: string, collapsed: boolean) {
-  if (!!state.collapsedFiles[path] === collapsed) return;
+export function setFileCollapsed(
+  projectID: string,
+  path: string,
+  collapsed: boolean,
+) {
+  const key = fileStateKey(projectID, path);
+  if (!!state.collapsedFiles[key] === collapsed) return;
   state = {
     ...state,
-    collapsedFiles: { ...state.collapsedFiles, [path]: collapsed },
+    collapsedFiles: { ...state.collapsedFiles, [key]: collapsed },
   };
   emit();
+}
+
+/** Current snapshot outside React (tests, non-hook callers). */
+export function getUi(): UiState {
+  return state;
 }
 
 export function useUi(): UiState {

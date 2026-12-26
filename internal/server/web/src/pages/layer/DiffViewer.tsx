@@ -3,9 +3,9 @@ import type { HunkSummary, Layer, LayerFile, ReviewFinding } from "../../types";
 import { parseUnifiedDiff } from "../files/parseDiff";
 import { CanvasDiffView, scrollToCanvasLine } from "../../components/canvas/DiffCanvas";
 import { buildCanvasRows } from "../../components/canvas/rows";
-import { toggleViewed, setFileCollapsed, useUi } from "../../store";
+import { fileStateKey, toggleViewed, setFileCollapsed, useUi } from "../../store";
 import { useStack } from "../../lib/api";
-import { useStackFile, useStackFiles } from "../../lib/layer-api";
+import { useProjectID } from "../../lib/query";
 import { addComment, closeComposer, openComposer, resolveComment, sendToAgent, useReview } from "../../lib/feedback";
 import { resetSeen, setSeen, summaryKey, useSeen } from "../../lib/seen";
 import {
@@ -14,14 +14,12 @@ import {
   IconChevronDown,
   IconComment,
   IconCopy,
-  IconDiff,
   IconEye,
   IconEyeOff,
   IconFile,
-  IconList,
   IconRefresh,
 } from "../../ui/icons";
-import { Chip, IconBtn, Kbd } from "../../ui/kit";
+import { Chip, IconBtn, ShortcutKbd } from "../../ui/kit";
 import { CommentBlock, FindingBlock, severityTone, type CommentDisplay } from "./blocks";
 
 // ---------- inline comment composer ----------
@@ -29,16 +27,18 @@ import { CommentBlock, FindingBlock, severityTone, type CommentDisplay } from ".
 function CommentComposer({
   filePath,
   anchorLine,
+  endLine = anchorLine,
   fileLevel,
 }: {
   filePath: string;
   anchorLine: number;
+  endLine?: number;
   fileLevel: boolean;
 }) {
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const target = fileLevel ? `this file` : `line ${anchorLine}`;
+  const target = fileLevel ? "this file" : endLine > anchorLine ? `lines ${anchorLine}–${endLine}` : `line ${anchorLine}`;
   const save = async () => {
     if (!draft.trim() || saving) return;
     setSaving(true);
@@ -48,14 +48,14 @@ function CommentComposer({
     if (!ok) setError("Save failed — is the letsreview server still running?");
   };
   return (
-    <div className="mx-2 my-2 overflow-hidden rounded-lg border border-acc-blue/40 bg-[#141c26] shadow-pop">
-      <div className="flex items-center gap-1.5 border-b border-acc-blue/20 px-3 py-2">
-        <span className="flex h-4 w-4 items-center justify-center rounded-full bg-gradient-to-br from-blue-400 to-purple-500 text-[8px] font-bold text-[#0d1117]">
+    <div className="mx-2 my-2 max-w-3xl overflow-hidden rounded-lg border border-ink-500 bg-ink-800 sm:ml-20 focus-within:border-[#cbb6ff]">
+      <div className="flex items-center gap-2 px-3 pt-3">
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#cbb6ff] text-xs font-bold text-ink-950">
           Y
         </span>
-        <span className="text-[11px] font-medium text-txt-hi">you</span>
-        <span className="font-mono text-2xs text-txt-faint">
-          {filePath} · {target}
+        <span className="text-sm font-medium text-txt-hi">You</span>
+        <span title={filePath} className="truncate text-xs text-[#cbb6ff]">
+          {target}
         </span>
       </div>
       <textarea
@@ -68,29 +68,37 @@ function CommentComposer({
         }}
         rows={3}
         placeholder={`What should change on ${target}?`}
-        className="block w-full resize-y bg-transparent px-3 py-2 font-mono text-[13px] leading-relaxed text-txt-hi outline-none placeholder:text-txt-faint"
+        aria-label={`Comment on ${target}`}
+        className="block w-full resize-y bg-transparent px-3 py-3 text-base leading-relaxed text-txt-hi outline-none placeholder:text-txt-mid sm:text-sm"
       />
       {error ? <div className="px-3 pb-1 text-2xs text-crit">{error}</div> : null}
-      <div className="flex items-center gap-1.5 border-t border-acc-blue/20 px-3 py-2">
+      <div className="flex gap-2 overflow-x-auto px-3 pb-2">
+        {["Add tests", "Simplify", "Handle errors", "Explain why", "Check security", "Revert"].map(action =>
+          <button key={action} className="focus-ring shrink-0 rounded-md border border-ink-500 px-2 py-2 text-xs text-txt-mid hover:text-txt-hi"
+            onClick={() => setDraft(text => `${text}${text ? "\n" : ""}${action} for ${target}.`)}>{action}</button>)}
+      </div>
+      <div className="flex flex-row-reverse items-center gap-2 border-t border-ink-500 px-3 py-2">
         <button
           type="button"
           onClick={() => void save()}
           disabled={!draft.trim() || saving}
-          className="focus-ring h-7 rounded-md border border-acc-green/60 px-2.5 text-xs font-medium text-acc-green hover:bg-acc-green/10 disabled:pointer-events-none disabled:opacity-40"
+          className="focus-ring min-h-11 rounded-md bg-[#62dfaa] px-3 text-sm font-semibold text-ink-950 disabled:opacity-50 sm:min-h-9"
         >
-          {saving ? "Saving…" : "Save comment"}
+          <span className="inline-flex items-center gap-2">
+            {saving ? "Saving…" : "Save comment"}
+            <ShortcutKbd id="composer.save" />
+          </span>
         </button>
         <button
           type="button"
           onClick={closeComposer}
-          className="focus-ring h-7 rounded-md border border-ink-500 px-2.5 text-xs text-txt-mid hover:bg-ink-700"
+          className="focus-ring min-h-11 rounded-md px-3 text-sm text-txt-mid hover:bg-ink-700 sm:min-h-9"
         >
-          Cancel
+          <span className="inline-flex items-center gap-2">
+            Cancel
+            <ShortcutKbd id="composer.cancel" />
+          </span>
         </button>
-        <span className="ml-auto flex items-center gap-1 text-2xs text-txt-faint">
-          <Kbd>⌘</Kbd>
-          <Kbd>⏎</Kbd> save · <Kbd>esc</Kbd> cancel
-        </span>
       </div>
       <div className="border-t border-acc-blue/10 bg-[#10161d] px-3 py-1 text-2xs text-txt-faint">
         Sent to the review agent when you submit the review
@@ -204,7 +212,7 @@ export function SummaryItem({
   onToggleCollapse: () => void;
 }) {
   const seen = useSeen();
-  const key = summaryKey(file.path, index);
+  const key = summaryKey(useProjectID() ?? "", file.path, index);
   const isSeen = !!seen[key];
   const s = summary;
   const lines = s.end - s.start + 1;
@@ -295,7 +303,8 @@ function HunkSummaryList({
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const all = file.hunkSummaries ?? [];
   const seen = useSeen();
-  const keyOf = (i: number) => summaryKey(file.path, i);
+  const projectID = useProjectID() ?? "";
+  const keyOf = (i: number) => summaryKey(projectID, file.path, i);
   const counts = useMemo(() => {
     const c: Record<string, number> = { high: 0, medium: 0, low: 0 };
     for (const s of all) c[s.severity] = (c[s.severity] ?? 0) + 1;
@@ -404,9 +413,11 @@ export function FileCard({
 }) {
   // Collapse lives in the shared store so the keyboard (h/l) can fold the
   // cursor's file from anywhere in the diff view.
-  const collapsed = useUi().collapsedFiles[file.path] === true;
+  const projectID = useProjectID() ?? "";
+  const stateKey = fileStateKey(projectID, file.path);
+  const collapsed = useUi().collapsedFiles[stateKey] === true;
   const [showSums, setShowSums] = useState(false);
-  const viewed = useUi().viewedFiles[file.path] === true;
+  const viewed = useUi().viewedFiles[stateKey] === true;
   const didScroll = useRef(false);
   const review = useReview();
 
@@ -440,16 +451,15 @@ export function FileCard({
     const map = new Map<number, CommentDisplay[]>();
     for (const c of fileComments) {
       if (c.startLine === 0) continue;
-      for (let line = c.startLine; line <= Math.max(c.startLine, c.endLine); line++) {
-        map.set(line, [...(map.get(line) ?? []), c]);
-      }
+      const line = Math.max(c.startLine, c.endLine);
+      map.set(line, [...(map.get(line) ?? []), c]);
     }
     return map;
   }, [fileComments]);
 
-  const onCommentLine = (kind: "add" | "del", line: number) => {
+  const onCommentLine = (kind: "add" | "del", line: number, endLine = line) => {
     if (!canComment) return;
-    openComposer(file.path, line, false, kind);
+    openComposer(file.path, line, false, kind, endLine);
   };
 
   const resolve = (id: string) => void resolveComment(id);
@@ -478,20 +488,9 @@ export function FileCard({
   // Line numbers presentable under a rendered row. Findings whose line is
   // collapsed or truncated render once at the top of the card. Visible
   // context lines can anchor findings just like added lines.
-  // The files-overview payload strips per-file diffs (payload size). The
-  // files view bulk-loads every diff in one request; a card that still
-  // arrives without one falls back to its single-file endpoint. Layer pages
-  // already carry diffs and trigger no fetch at all.
-  const needDiff = !file.diff && !file.whitespaceOnly;
-  const bulk = useStackFiles(needDiff);
-  // While the bulk load is in flight, hold the single-file fallback: files
-  // must never be fetched one by one. Once it lands the parent list carries
-  // the diffs; a card still empty then (or a bulk error) falls back to its
-  // single-file endpoint.
-  const fileEntry = useStackFile(needDiff && bulk.status !== "loading" ? file.path : undefined);
-  const renderFile =
-    needDiff && fileEntry.status === "ready" ? { ...file, diff: fileEntry.file.diff } : file;
-  const sections = useMemo(() => parseUnifiedDiff(renderFile.diff), [renderFile.diff]);
+  // Both parents own a single bulk query. A binary or metadata-only change
+  // legitimately has no text rows and must never start a per-file request.
+  const sections = useMemo(() => parseUnifiedDiff(file.diff), [file.diff]);
   const claimable = useMemo(() => {
     const set = new Set<number>();
     for (const sec of sections) {
@@ -538,7 +537,8 @@ export function FileCard({
       ? {
           kind: composer.kind === "del" ? ("del" as const) : ("add" as const),
           line: composer.line,
-          node: <CommentComposer filePath={file.path} anchorLine={composer.line} fileLevel={false} />,
+          endLine: composer.endLine,
+          node: <CommentComposer key={`${composer.line}:${composer.endLine}`} filePath={file.path} anchorLine={composer.line} endLine={composer.endLine} fileLevel={false} />,
         }
       : null;
 
@@ -559,27 +559,25 @@ export function FileCard({
       className="scroll-mt-[52px] overflow-visible rounded-lg border border-ink-700 bg-[#131316]"
     >
       {/* header */}
-      <div className="flex h-10 items-center gap-2 border-b border-ink-700 bg-[#17171a] px-3">
+      <div className="flex min-h-11 flex-wrap items-center gap-x-2 border-b border-ink-700 bg-ink-850 px-2 sm:px-3">
         <button
           type="button"
           aria-label="Toggle file"
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-txt-lo hover:bg-ink-700 hover:text-txt-hi"
-          onClick={() => setFileCollapsed(file.path, !collapsed)}
+          aria-expanded={!collapsed}
+          className="focus-ring flex h-11 w-11 shrink-0 items-center justify-center rounded text-txt-mid hover:bg-ink-700 hover:text-txt-hi sm:w-6"
+          onClick={() => setFileCollapsed(projectID, file.path, !collapsed)}
         >
           <IconChevronDown
             size={14}
             className={`transition-transform ${collapsed ? "-rotate-90" : ""}`}
           />
         </button>
-        <span className="shrink-0 rounded border border-ink-600 px-1 font-mono text-[9px] uppercase text-txt-faint">
-          {file.lang}
-        </span>
         <span
-          className="min-w-0 truncate font-mono text-[13px]"
+          className="flex min-w-0 flex-[1_1_10rem] items-baseline font-mono text-xs sm:text-sm"
           title={file.summary ? `${file.path} — ${file.summary}` : file.path}
         >
-          {dir && <span className="text-txt-faint">{dir}</span>}
-          <span className="text-txt-hi">{base}</span>
+          {dir && <span className="min-w-0 truncate text-txt-mid">{dir}</span>}
+          <span className="max-w-full shrink-0 truncate font-semibold text-txt-hi">{base}</span>
         </span>
         <IconBtn
           label="Copy path"
@@ -590,13 +588,13 @@ export function FileCard({
           <IconCopy size={13} />
         </IconBtn>
 
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+        <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2 text-xs tabular-nums">
           {fileFindings.length > 0 ? (
             <Chip tone={severityTone(maxSeverity).chip}>
               {fileFindings.length} {fileFindings.length === 1 ? "finding" : "findings"}
             </Chip>
           ) : null}
-          {(renderFile.hunkSummaries?.length ?? 0) > 0 ? (
+          {(file.hunkSummaries?.length ?? 0) > 0 ? (
             <button
               type="button"
               onClick={() => setShowSums((v) => !v)}
@@ -607,11 +605,11 @@ export function FileCard({
                   : "border-ink-600 text-txt-mid hover:bg-ink-700"
               }`}
             >
-              Summaries {renderFile.hunkSummaries!.length}
+              Summaries {file.hunkSummaries!.length}
             </button>
           ) : null}
-          {file.added > 0 && <Chip tone="green">+{file.added}</Chip>}
-          {file.deleted > 0 && <Chip tone="red">−{file.deleted}</Chip>}
+          {file.added > 0 && <span className="text-[#62dfaa]">+{file.added}</span>}
+          {file.deleted > 0 && <span className="text-[#ff9797]">−{file.deleted}</span>}
           <IconBtn
             label="Add file comment"
             onClick={() => {
@@ -620,16 +618,11 @@ export function FileCard({
           >
             <IconComment size={14} />
           </IconBtn>
-          <IconBtn label="Outline">
-            <IconList size={14} />
-          </IconBtn>
-          <IconBtn label="Diff settings">
-            <IconDiff size={14} />
-          </IconBtn>
           <button
             type="button"
-            onClick={() => toggleViewed(file.path)}
-            className={`flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors ${
+            onClick={() => toggleViewed(projectID, file.path)}
+            aria-pressed={viewed}
+            className={`focus-ring flex min-h-11 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors sm:min-h-8 ${
               viewed
                 ? "border-acc-green/40 bg-acc-greenDim text-acc-green"
                 : "border-ink-600 text-txt-mid hover:bg-ink-700"
@@ -645,21 +638,16 @@ export function FileCard({
       {!collapsed &&
         (file.whitespaceOnly ? (
           <WhitespaceBody />
-        ) : needDiff && (fileEntry.status === "loading" || bulk.status === "loading") ? (
-          <div className="flex items-center gap-2 rounded-b-lg border border-t-0 border-ink-700 px-3 py-8 text-xs text-txt-faint">
-            <IconDiff size={14} className="animate-pulse" />
-            Loading full diff…
-          </div>
-        ) : needDiff && fileEntry.status === "error" && bulk.status === "error" ? (
-          <div className="rounded-b-lg border border-t-0 border-ink-700 px-3 py-8 text-center text-xs text-crit">
-            Couldn't load this file's diff — is the letsreview server still running?
+        ) : !sections.length ? (
+          <div className="px-3 py-6 text-center text-sm text-txt-mid">
+            {file.binary ? "Binary file" : "No text diff available"}
           </div>
         ) : (
           <div>
             {/* per-hunk change summaries from the layering pass */}
-            {showSums && (renderFile.hunkSummaries?.length ?? 0) > 0 ? (
+            {showSums && (file.hunkSummaries?.length ?? 0) > 0 ? (
               <HunkSummaryList
-                file={renderFile}
+                file={file}
                 sections={sections}
                 canComment={canComment}
               />
@@ -701,7 +689,7 @@ export function FileCard({
 
 export function FilesView({ layer, fileIndex }: { layer: Layer; fileIndex?: number }) {
   return (
-    <div className="flex flex-col gap-3 px-6 pb-16">
+    <div className="flex min-w-0 flex-col gap-3 px-1 pb-[30dvh] sm:px-4 md:pb-[40dvh]">
       {layer.files.map((f, i) => (
         <FileCard key={`${f.path}-${i}`} file={f} target={fileIndex === i} index={i} />
       ))}

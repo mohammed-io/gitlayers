@@ -46,7 +46,11 @@ const memoryPath = ":memory:"
 // pragmaParams are applied by the driver on every new connection
 // (busy_timeout, journal_mode and synchronous would otherwise only cover the
 // one connection that happened to run them).
-const pragmaParams = "_pragma=busy_timeout(5000)" +
+// _txlock=immediate takes the write lock when a transaction begins. A deferred
+// one that reads first fails with SQLITE_BUSY on upgrade, ignoring busy_timeout,
+// which parallel review passes hit.
+const pragmaParams = "_txlock=immediate" +
+	"&_pragma=busy_timeout(5000)" +
 	"&_pragma=journal_mode(WAL)" +
 	"&_pragma=foreign_keys(ON)" +
 	"&_pragma=synchronous(NORMAL)"

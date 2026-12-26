@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"fmt"
 	"regexp"
-	"strings"
 
 	"github.com/mohammed-io/letsreview/internal/changestack"
+	"github.com/mohammed-io/letsreview/internal/gitdiff"
 )
 
 // The primary reviewer reads the staged diff file directly. A repository-wide
@@ -109,35 +109,15 @@ func splitSections(raw []byte) [][]byte {
 	return sections
 }
 
-// sectionPath extracts the new-side path for elision markers: the
-// "+++ b/<path>" line for normal sections, the header's b/ side for pure
-// renames. It never fails: worst case the marker says "(unknown path)".
+// sectionPath returns the new-side path of one section, resolved by the same
+// parser that builds the manifest. Every section-to-file lookup keys on this
+// value, so the two can never disagree (names with spaces, quoted names, and
+// binary or mode-only entries all resolve the way the manifest resolves them).
+// It never fails: worst case the marker says "(unknown path)".
 func sectionPath(sec []byte) string {
-	line := sec
-	for i := 0; i < 25; i++ {
-		var cur []byte
-		j := bytes.IndexByte(line, '\n')
-		if j >= 0 {
-			cur, line = line[:j], line[j+1:]
-		} else {
-			cur = line
-		}
-		if after, ok := bytes.CutPrefix(cur, []byte("+++ b/")); ok {
-			p := strings.TrimSpace(string(after))
-			if p != "/dev/null" && p != "" {
-				return p
-			}
-		}
-		if j < 0 {
-			break
-		}
-	}
-	if bytes.HasPrefix(sec, []byte("diff --git ")) {
-		if i := bytes.IndexByte(sec, '\n'); i > 0 {
-			header := string(sec[:i])
-			if j := strings.LastIndex(header, " b/"); j >= 0 {
-				return strings.TrimSpace(header[j+3:])
-			}
+	for _, f := range gitdiff.ParseUnified(string(sec)) {
+		if f.Path != "" {
+			return f.Path
 		}
 	}
 	return "(unknown path)"

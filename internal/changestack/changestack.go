@@ -39,11 +39,16 @@ type HunkSummary struct {
 // unified diff — the frontend parses, aligns, and highlights it; the server
 // never ships prebuilt row models.
 type File struct {
-	Path           string        `json:"path"`
-	Lang           string        `json:"lang"`
-	Status         string        `json:"status"`
-	Added          int           `json:"added"`
-	Deleted        int           `json:"deleted"`
+	Path    string `json:"path"`
+	Lang    string `json:"lang"`
+	Status  string `json:"status"`
+	Added   int    `json:"added"`
+	Deleted int    `json:"deleted"`
+	// TestAdded/TestDeleted count changed lines covered by the existing
+	// test_file marker (test files or wholly test hunks). Product counts are
+	// Added/Deleted minus these.
+	TestAdded      int           `json:"testAdded"`
+	TestDeleted    int           `json:"testDeleted"`
 	Binary         bool          `json:"binary"`
 	WhitespaceOnly bool          `json:"whitespaceOnly"`
 	Summary        string        `json:"summary,omitempty"`
@@ -86,19 +91,21 @@ type Message struct {
 
 // Layer is one capability-level unit of work.
 type Layer struct {
-	ID          int       `json:"id"`
-	Title       string    `json:"title"`
-	ShortTitle  string    `json:"shortTitle"`
-	Description string    `json:"description"`
-	Findings    int       `json:"findings"`
-	Critical    int       `json:"critical,omitempty"`
-	Major       int       `json:"major,omitempty"`
-	Minor       int       `json:"minor,omitempty"`
-	Trivial     int       `json:"trivial,omitempty"`
-	Additions   int       `json:"additions"`
-	Deletions   int       `json:"deletions"`
-	Files       []File    `json:"files"`
-	Diagrams    []Diagram `json:"diagrams"`
+	ID            int       `json:"id"`
+	Title         string    `json:"title"`
+	ShortTitle    string    `json:"shortTitle"`
+	Description   string    `json:"description"`
+	Findings      int       `json:"findings"`
+	Critical      int       `json:"critical,omitempty"`
+	Major         int       `json:"major,omitempty"`
+	Minor         int       `json:"minor,omitempty"`
+	Trivial       int       `json:"trivial,omitempty"`
+	Additions     int       `json:"additions"`
+	Deletions     int       `json:"deletions"`
+	TestAdditions int       `json:"testAdditions"`
+	TestDeletions int       `json:"testDeletions"`
+	Files         []File    `json:"files"`
+	Diagrams      []Diagram `json:"diagrams"`
 }
 
 // SecurityConcern is a security finding highlighted on the blast-radius page.
@@ -112,6 +119,7 @@ type SecurityConcern struct {
 	LayerID  int      `json:"layerId"`
 	Extra    string   `json:"extra,omitempty"`
 	Evidence []string `json:"evidence"`
+	Question string   `json:"question,omitempty"`
 }
 
 // BlastStat is one counter in the blast-radius header.
@@ -162,6 +170,7 @@ type Finding struct {
 	Status   string   `json:"status"`
 	Labels   []string `json:"labels"`
 	LayerID  int      `json:"layerId"`
+	Question string   `json:"question,omitempty"`
 }
 
 // Chip is a small labeled badge on the summary card.
@@ -238,6 +247,7 @@ type ConcernIn struct {
 	Files    []string `json:"files"`
 	LayerID  int      `json:"layerId"`
 	Evidence []string `json:"evidence"`
+	Question string   `json:"question,omitempty"`
 }
 
 // BlastNodeIn is one graph node from the findings pass.
@@ -552,6 +562,7 @@ func LoadReviewJSONReader(body string) (*ReviewOutput, error) {
 
 type parsedHunk struct {
 	oldStart, oldCount, newStart, newCount int
+	header                                 string
 	rows                                   []parsedRow
 }
 
@@ -562,15 +573,16 @@ type parsedRow struct {
 }
 
 type parsedFile struct {
-	oldPath, path  string
-	lang           string
-	status         string
-	added, deleted int
-	binary         bool
-	whitespaceOnly bool
-	renamed        bool
-	hunks          []parsedHunk
-	rawDiff        string
+	oldPath, path          string
+	lang                   string
+	status                 string
+	added, deleted         int
+	testAdded, testDeleted int
+	binary                 bool
+	whitespaceOnly         bool
+	renamed                bool
+	hunks                  []parsedHunk
+	rawDiff                string
 }
 
 func langOf(path string) string {
@@ -672,7 +684,11 @@ func parseDiff(raw string) []*parsedFile {
 			if m[4] == "" {
 				newCount = 1
 			}
-			h := parsedHunk{oldStart: oldStart, oldCount: oldCount, newStart: newStart, newCount: newCount}
+			h := parsedHunk{
+				oldStart: oldStart, oldCount: oldCount,
+				newStart: newStart, newCount: newCount,
+				header: line,
+			}
 			oldNo, newNo := oldStart, newStart
 			i++
 		hunkRows:
@@ -699,6 +715,16 @@ func parseDiff(raw string) []*parsedFile {
 					break hunkRows
 				}
 				i++
+			}
+			if hunkIsTest(cur.path, h) {
+				for _, row := range h.rows {
+					switch row.kind {
+					case "add":
+						cur.testAdded++
+					case "del":
+						cur.testDeleted++
+					}
+				}
 			}
 			cur.hunks = append(cur.hunks, h)
 			continue
@@ -1180,6 +1206,8 @@ func Build(raw string, layers *LayersJSON, findings *FindingsJSON, meta RepoMeta
 					Status:         status,
 					Added:          p.added,
 					Deleted:        p.deleted,
+					TestAdded:      p.testAdded,
+					TestDeleted:    p.testDeleted,
 					Binary:         p.binary,
 					WhitespaceOnly: p.whitespaceOnly,
 					Summary:        jf.Summary,
@@ -1240,6 +1268,8 @@ func Build(raw string, layers *LayersJSON, findings *FindingsJSON, meta RepoMeta
 				Status:         f.status,
 				Added:          f.added,
 				Deleted:        f.deleted,
+				TestAdded:      f.testAdded,
+				TestDeleted:    f.testDeleted,
 				Binary:         f.binary,
 				WhitespaceOnly: f.whitespaceOnly,
 				Hunks:          hunkRangesOf(f.hunks),
@@ -1436,6 +1466,7 @@ func Build(raw string, layers *LayersJSON, findings *FindingsJSON, meta RepoMeta
 			Files:    c.Files,
 			LayerID:  c.LayerID,
 			Evidence: c.Evidence,
+			Question: c.Question,
 		}
 		if concern.Status == "" {
 			concern.Status = "Observed"
@@ -1478,6 +1509,8 @@ func Build(raw string, layers *LayersJSON, findings *FindingsJSON, meta RepoMeta
 		for _, f := range stack.Layers[i].Files {
 			stack.Layers[i].Additions += f.Added
 			stack.Layers[i].Deletions += f.Deleted
+			stack.Layers[i].TestAdditions += f.TestAdded
+			stack.Layers[i].TestDeletions += f.TestDeleted
 		}
 	}
 	return stack

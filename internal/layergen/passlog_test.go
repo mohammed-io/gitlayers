@@ -130,7 +130,7 @@ func TestPassLogStreamsLiveOutput(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	want := "[fake runner]\nalpha\nbeta\n"
+	want := "[fake runner]\nalpha\nbeta\n\n"
 	if layersLog != want {
 		t.Fatalf("layers log = %q, want %q", layersLog, want)
 	}

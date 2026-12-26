@@ -127,11 +127,6 @@ npm run mcp -- --cli --method tools/call --tool-name get_pending_events \
 runs on another port (e.g. `LETSREVIEW_ADDR=http://127.0.0.1:55599 npm run dev`
 serves vite on :55598, proxying to :55599).
 
-When the API is unreachable, the SPA falls back to the bundled demo stack
-(`web/public/demo.json`) so pages still render for styling work. Regenerate it
-with `make demo-stack` (same Go builder the server uses; inputs are a unified
-diff plus `layers-output.json` / `findings-output.json`).
-
 ## Start UI
 
 ```sh
@@ -196,11 +191,13 @@ Available flags:
     Base ref or range to review (e.g. "main...HEAD") instead of the
     working tree. Applies to the change stack and the live diff.
 
--generate-layers
-    Before serving, generate the layer/describe/security/review JSON with the AI
-    pipeline (same passes as `letsreview layers`, in the background) and
-    load each artifact as its pass lands. The UI shows per-pass generating
-    states meanwhile. Per-pass `--layers-bin`/`--layers-model`,
+-generate-layers (default true; `-generate-layers=false` disables)
+    Generate the layer/describe/security/review JSON with the AI pipeline
+    (same passes as `letsreview layers`, in the background) and load each
+    artifact as its pass lands. Runs at boot for this repo, and for every
+    review opened or joined while this server runs. A branch that already has
+    a run is not generated again automatically (see "Automatic generation").
+    The UI shows per-pass generating states meanwhile. Per-pass `--layers-bin`/`--layers-model`,
     `--describe-bin`/`--describe-model`,
     `--security-bin`/`--security-model`, `--review-bin`/`--review-model`,
     `--diagrams-bin`/`--diagrams-model`
@@ -293,8 +290,8 @@ the complete supplied input set. A failed invocation fails that pass;
 completed sibling passes remain available.
 
 Agents run through their ACP adapters (`opencode acp`, `agy acp`,
-`codex-acp`, and `claude-code-acp`), one session per pass in the run workspace.
-The Claude adapter requires `npm install -g @agentclientprotocol/claude-code-acp`
+`codex-acp`, and `claude-agent-acp`), one session per pass in the run workspace.
+The Claude adapter requires `npm install -g @agentclientprotocol/claude-agent-acp`
 and an authenticated Claude Code installation; the runner returns that setup
 instruction when the adapter is missing.
 The Go ACP client initializes the connection, creates a session, configures
@@ -531,7 +528,7 @@ three layers:
    argv, keeping CODEX_HOME — and auth — untouched).
 2. **Harness facilities.** Supported harnesses run through ACP adapters: `agy acp --sandbox`,
    `opencode acp`, `codex-acp` (defaults to read-only mode), and
-   `claude-code-acp` (install `@agentclientprotocol/claude-code-acp` and
+   `claude-agent-acp` (install `@agentclientprotocol/claude-agent-acp` and
    authenticate Claude Code). The host
    rejects mutating tool-permission requests; prefer agy/codex for
    untrusted diffs.
@@ -828,6 +825,12 @@ timeout   = "30m"
 # name  = "agy"
 # model = "gemini-3.8-flash-low"
 
+# Any of describe, security, review or diagrams can be switched off. A
+# disabled pass never runs and is left out of the pipeline snapshot. Absent
+# means enabled; [harness.layers] cannot be disabled.
+# [harness.review]
+# enabled = false
+
 # Corroborating second-opinion models for the security and review passes.
 # mode: auto runs a second opinion only when a pass warrants corroboration;
 # always forces it on every run. Pairs must be complete or not set at all.
@@ -852,7 +855,8 @@ Key reference:
 | `harness.name` / `harness.model` | all five pipeline passes | Shared harness + model default. Harness must be one the pipeline can sandbox (`agy`, `codex`, `opencode`); anything else fails closed at launch, exactly like an unsupported flag value. |
 | `harness.reasoning` | all five passes | Reasoning effort; empty means the harness default. Validated per harness like `--reasoning`. |
 | `harness.timeout` | all five passes | Per-pass bound as a Go duration (`"30m"`). Invalid durations are rejected. |
-| `harness.layers` / `harness.describe` / `harness.security` / `harness.review` | one pass each | Optional per-pass `name` / `model` overrides of the shared values. A config-set harness shows up in the pass timings, the UI pipeline states, and the generated artifacts. |
+| `harness.layers` / `harness.describe` / `harness.security` / `harness.review` / `harness.diagrams` | one pass each | Optional per-pass `name` / `model` / `reasoning` overrides of the shared values. A config-set harness shows up in the pass timings, the UI pipeline states, and the generated artifacts. |
+| `harness.providers.<id>` | provider defaults | `<id>` is `agy`, `opencode`, `codex` or `claude`. Keys: `model` and `reasoning` (the provider's default), then one key per step (`layers`, `describe`, `security`, `review`, `diagrams`) holding that step's model, with its effort in `<step>_reasoning`. Used when a step names that provider (see Model settings). |
 | `second_opinion.mode` | corroborating passes | `auto` / `always` / `off` (default `off`), same values as `--second-opinion` / `SECOND_OPINION`. `auto` corroborates only when a pass warrants it; `always` forces every run. |
 | `second_opinion.security` / `second_opinion.review` | security / review corroboration | Nested `name` / `model` pairs (same shape as the `harness.<pass>` tables), same pairing rule as the flags: configure both or neither. |
 
@@ -868,6 +872,45 @@ name  = "agy"
 model = "gemini-3.8-flash-low"
 ```
 
+### Model settings
+
+Settings opens over the current page from the bottom-left button and adds
+`/settings/models`, `/settings/providers` or `/settings/shortcuts` to its URL,
+so it can be linked and reloaded, and Back closes it. The model picker lists
+each provider's own models and effort levels; only listed models and levels can be chosen. Starred models are remembered in the browser.
+While settings is open, provider status and model lists are re-read every 30
+seconds, and a provider whose installation changed is asked again at once.
+
+The web settings page (and `GET`/`PUT /api/settings/models`) edits the
+global file only. It maps onto the same keys above: `defaultProvider` is
+`harness.name`, `defaultModel` is `harness.model`, `defaultEffort` is
+`harness.reasoning`; each step is `harness.<step>`; each provider is
+`harness.providers.<id>`. Saving rewrites only those managed keys in place,
+so comments, other keys and the file mode survive. Invalid input (provider
+outside `agy`/`opencode`/`codex`/`claude`, unknown step, values over 200
+characters or with control characters) is rejected and the file is left
+untouched.
+
+Each pipeline run resolves every pass's provider, model and effort
+per field, first non-empty wins:
+
+1. the step's own entry (`harness.<step>`),
+2. the provider's step entry (`harness.providers.<id>.<step>`),
+3. the provider's default (`harness.providers.<id>.model` / `reasoning`),
+4. the global default (`harness.model` / `harness.reasoning`).
+
+The global default applies only when the resolved provider is the default
+provider, so one provider's model never reaches another. CLI flags still
+win over all of this: `--reasoning` beats any effort, and a `--<pass>-bin`
+flag that names a different provider drops the config model and effort
+for that pass.
+
+Effort reaches each harness in its own way: agy `--effort`, codex
+`model_reasoning_effort`, opencode a `#variant` suffix on the model.
+Effort values are checked for the harness when a run starts, not on save.
+Pipeline runs read config per run, so a saved change applies to the next
+run without restarting the server.
+
 ## Multiple Repos
 
 First `letsreview` process starts HTTP server.
@@ -875,8 +918,12 @@ First `letsreview` process starts HTTP server.
 If another `letsreview` process starts with same `-addr`, it does not start a second server. It registers its repo with existing server through:
 
 ```txt
-POST /api/projects
+POST /api/projects        {"repoPath": "<abs path>", "generateLayers": true}
 ```
+
+`generateLayers` is the joining process's `--generate-layers` choice (absent
+means on). The join starts layer generation in the background when the
+branch has no run yet; see "Automatic generation".
 
 Then it prints a project-scoped URL:
 
@@ -906,7 +953,8 @@ while the change stack loads.
 - MCP-owned projects are pinned and never expire (no CLI process backs them).
 - `DELETE /api/projects/{projectID}` closes a project from the UI: its
   sessions and comments are deleted from the store and the owning CLI process
-  exits on its next heartbeat 404.
+  exits on its next heartbeat 404. If the project is a large-PR checkout, its
+  worktree, snapshot and bare clone (when last) are also removed.
 
 ## Live Mode
 
@@ -928,11 +976,13 @@ GET /api/projects/{projectID}/change-stack/files/{path}
 Behavior:
 
 - the overview loads once per project and stays diff-free (payload size);
-  per-layer diffs fetch lazily
+  opening a layer fetches all its files, raw hunks and summaries in one
+  response, cached by project and layer until the revision changes.
+  Session decisions, explanations and questions share one catalog query.
 - the files view bulk-loads every file WITH its full diff in one
   `/change-stack/files` request on open — never one request per file; the
-  single-file endpoint is only a fallback for cards that arrive without a
-  diff
+  overview uses the single-file endpoint for individual context previews.
+  File cards never issue fallback requests.
 - the UI polls the revision every 2 seconds; on change it reloads the stack
   and invalidates cached layers and file diffs
 - with `--layers-json`, files group into capability layers; without it, the
@@ -1029,6 +1079,15 @@ active (2-second polling otherwise — see "Pipeline status stream" below):
   different pass is still running (only the target itself being live
   answers 409). An empty retry resumes the whole tail and still needs
   every pass idle
+- after a restart a named retry rebuilds the project's latest stored run
+  from its persisted snapshot (`<repo>/.git/letsreview/state.json` plus
+  `runs/<runID>/`) and re-runs only that pass; the other passes keep their
+  stored results and no new run row is created. A stored run that cannot
+  be rebuilt (missing or mismatched state, corrupt snapshot, or a latest run
+  that was an empty-scope skip) answers `409` and nothing runs. Only a
+  project with no run at all, or a retry with no pass or `layers`, starts a
+  new run. Passes that were `running` when the process died come back
+  `failed` so they can be retried.
 - the CLI prints the same per-pass timings after `letsreview layers`
 
 API (default and project-scoped forms):
@@ -1041,6 +1100,90 @@ GET  /api/projects/{projectID}/change-stack/pipeline/stream   (Server-Sent Event
 POST /api/projects/{projectID}/change-stack/pipeline/retry
 POST /api/projects/{projectID}/change-stack/pipeline/stop
 ```
+
+### Batches, Continue and Retry
+
+Security analysis and code review send the change in batches, two calls at a
+time. A batch is up to 384 KiB, up to 1024 KiB when the harness reports a
+context window of 500k tokens or more. Each batch is saved when it finishes
+and its findings appear immediately. A pass with a failed batch is `failed`.
+`POST .../pipeline/retry` takes `{"pass": "review", "mode": "continue"}` to
+run only the batches without a successful result, or `"retry"` (the default)
+to discard them and run all. The pass list shows saved batches, such as `3/8`.
+Layering, summaries and diagrams are not batched this way.
+
+### Dependency check
+
+The `deps` step reads changed lockfiles in Go, with no model call, and reports
+unusual package sources, plain HTTP, checksum changes at an unchanged
+version, newly recorded install scripts and major downgrades. Switch it off in
+Settings, or with `enabled = false` under `[harness.deps]`. Lockfile contents
+are not sent to any model step.
+
+### Pass lifecycle (state machine)
+
+Every pass of a run also has an explicit lifecycle, persisted per run in
+`pipeline_pass_states` (migration 0008). Each snapshot pass and each SSE
+pass event carries it next to the unchanged `status`:
+
+```txt
+not_started → starting → completed
+                       ↘ failed
+failed | completed → starting     (a retry re-enters the attempt)
+```
+
+- `state` is one of `not_started`, `starting`, `completed`, `failed`.
+  `status` keeps its values (`pending`, `running`, `done`, `failed`), so the
+  existing UI and MCP clients keep working. Read `state` for the lifecycle.
+- Entry timestamps: `notStartedAt`, `startingAt`, `completedAt`, `failedAt`.
+  `lastProgressHeartbeatAt` is refreshed every 2s while a pass is
+  `starting`. Timestamps are RFC 3339 in JSON. `stalled` (boolean, always
+  present) is true while a `starting` pass's heartbeat is older than 15s.
+- Illegal edges are rejected in the store (`ErrInvalidTransition`), and the
+  row is left as it was. A failed pass records `failureReason`:
+  `error`, `cancelled` (the user stopped the run) or `stalled`.
+- **Retry responses**: `POST .../pipeline/retry` reserves the pass it will
+  run before it answers `202`, so `state` is already `starting` in the
+  response's follow-up snapshot. That covers a named pass (its own pass),
+  an empty retry that resumes the tail (the first unfinished pass), and a
+  fresh Generate (layers). The reservation is ended by the run: a pass that
+  never got to start is failed with the reason the run ended.
+- **Stalls**: a `starting` pass whose heartbeat is older than 15s has no
+  live owner. The snapshot marks it `stalled: true` on its pass entry while
+  that holds. A watchdog (every 2s, also running right after boot) fails a
+  stalled pass with `failureReason: stalled`. The stalled pass is then
+  retried **once, automatically, on its own**: the run's pipeline is
+  rebuilt from storage when no process holds it, and only that pass
+  re-runs. The once-only claim is stored per run and pass, so a second stall
+  of the same pass, including after another restart, stays failed with a
+  message saying it was not retried automatically. A pass the user stopped
+  is never retried automatically, and a run that is no longer the project's
+  latest is not retried.
+- **Shutdown** (SIGTERM): a pass interrupted by shutdown is not recorded as
+  an ordinary failure. Its row stays `starting` with no heartbeat, so the
+  stall path above recovers it after the next boot.
+
+### Automatic generation (open and join)
+
+Layer generation starts by itself when a review is opened or joined; nobody
+has to press Generate. The starts run in the background and never delay the
+open response:
+
+- `POST /api/pulls/open` (after the snapshot is stored) and the large-PR
+  job (after its checkout finishes),
+- `POST /api/projects` (a local repo registering or joining the server),
+- the owning CLI process at boot (`letsreview <repo>`).
+
+An automatic start happens only when the **branch has no run at all**. Any
+earlier run stands: completed, in flight, failed, cancelled, or stale because
+the diff changed since. A failed, cancelled, or stale run is never regenerated
+automatically; the user regenerates explicitly. An empty review scope starts
+nothing and records nothing. Automatic generation is off unless the server
+was started with it (the CLI sets it from `--generate-layers`, default on).
+
+A joining process sends its own `generateLayers` choice with
+`POST /api/projects` (absent means on). With `false`, that join starts
+nothing.
 
 ### Pass logs (CI-style)
 
@@ -1066,11 +1209,33 @@ last output).
 
 **Stop**: `POST .../change-stack/pipeline/stop` gracefully stops the
 project's live run or lone-pass retry (`202 {"status":"stopping"}`;
-`409` when nothing is in flight). The run's contexts cancel and every
-harness process group receives SIGTERM, escalating to SIGKILL after a 3s
-grace; the affected passes fail with the cancellation reason and the run
-lands errored — retryable like any other failure. The Pipeline page shows
-a Stop button above the output box while a pass runs.
+`409` when nothing is in flight). With an empty body every in-flight pass
+stops. With `{"pass": "<name>"}` only that pass stops: its harness process
+group receives SIGTERM (SIGKILL after a 3s grace), while passes running
+beside it continue and keep their results. `409` when that pass is not
+running, `400` for an unknown name. A pass the user stopped records
+`failureReason: cancelled` and is never retried automatically. A stopped
+pass fails the run's final state, so the run lands errored; the stopped
+pass and the run are retryable like any other failure. The Pipeline page
+shows a Stop button above the output box while a pass runs.
+
+### Disabled steps
+
+`describe`, `security`, `review` and `diagrams` can be switched off with
+`enabled = false` in their `[harness.<step>]` table (absent means enabled;
+`layers` cannot be disabled and is rejected at load). The web settings
+carry it as `steps.<step>.disabled` (`GET`/`PUT /api/settings/models`,
+default `false`). Behavior:
+
+- a disabled pass never runs: not in a fresh run, a resumed tail, a retry,
+  an automatic retry, or an automatic start. Its harness is never invoked.
+- it is omitted from the pipeline snapshot's `passes`, and `overall` is
+  `done` once the enabled passes are done. Results stored before the step
+  was disabled are not shown.
+- `POST .../pipeline/retry` for a disabled pass answers `409` and starts
+  nothing.
+- the change applies to the next run without a restart. CLI
+  `--<pass>-bin` flags do not re-enable a disabled pass.
 
 ### Input inspector (per-invocation)
 
@@ -1103,6 +1268,12 @@ answers `404` before any stream byte. The server closes the stream right
 after the terminal event, and a client that sees a non-active snapshot
 (`idle`) closes its side — the stream never idles a run that does not
 exist.
+
+Pass events on the stream (and every pass in the snapshot) carry the
+lifecycle fields described under "Pass lifecycle (state machine)": `state`,
+`notStartedAt`, `startingAt`, `completedAt`, `failedAt`, and
+`lastProgressHeartbeatAt`. A pass event is sent when a pass finishes (done or
+failed); a starting pass shows up in the next snapshot, as `state: starting`.
 
 Event frames carry a monotonic `id`:
 
@@ -1195,16 +1366,11 @@ security findings next to the graph so a finding can be traced to its path.
 
 Behavior:
 
-- header shows Changed / Upstream / Downstream / Potentially Impacted counts,
-  an overall risk badge (Critical / High / Medium / Low), and a working
-  `Expand all` toggle that reveals each layer's file list
-- `Security` toggles highlighting of every component and edge tied to a
-  security finding; picking one finding (left panel or inside a card) focuses
-  its 1-hop path and dims the rest
-- kind filters (`Changed`, `Upstream`, `Downstream`, `Potentially impacted`),
-  edge-label toggle, `Tidy layout` column view (upstream → changed →
-  downstream → impacted), text filter, and Graph / List view (list is sorted
-  by impact score: security × dependents × lines)
+- Use search and kind filters to narrow the graph. The layout orders
+  upstream → changed → downstream → impacted. Relationship labels and
+  evidence live in the inspector to keep links readable.
+- On a phone the list opens first. Use Map, Findings and Details to switch
+  context. Selecting a finding focuses its related path.
 - clicking a card opens the inspector (why it matters, lines / dependents /
   impact score, linked findings, evidence paths with copy, in/out
   relationships, `Open in layer`); clicking an arrow inspects the
@@ -1255,37 +1421,52 @@ Example request:
 }
 ```
 
-Session diffs are snapshots. If files change later, create a new session.
+Session diffs are snapshots. The browser uses `POST /api/projects/{projectID}/sessions`
+with `{"mode":"stack"}` to match the active working-tree or `--base`
+comparison. **Review latest changes** starts a fresh snapshot when the diff
+changes. Decisions carry forward only for identical hunk IDs in the latest
+matching project, branch and comparison. Comments stay on their original review.
+
+### Reviewing a layer
+
+Layers show product additions/deletions separately from test lines. Product
+counts exclude test lines. Expand the layer description for the intended
+outcome and follow a human-review link to inspect sensitive changes. The
+Hunks rail follows the active code and supports questions for the agent.
+In Diagrams, select a numbered step to highlight sender and recipient, zoom
+or fit the drawing, or use **Read as steps** for a phone-friendly transcript.
+
+**Swipe review** opens one layer at a time. Pan code to read long lines,
+then swipe on the bottom strip or press the cross (request changes) or check
+(approve). Use `R`, `A`, or `S` to request changes, approve or skip. A
+left swipe, cross or `R` prompts for a comment before saving. You can also
+reject without a comment. Back and Next (left/right arrows) browse earlier
+hunks without changing decisions. Resume review returns to your place;
+Back also works from the summary. Undo restores the prior
+decision. Exit at the top; Continue review returns to undecided hunks.
+At the end you can start the next layer. Decisions alone do not submit feedback.
 
 ## Diff Rendering
 
 Diffs render on a virtualized `<canvas>` — one per file card — inside the
 files view and layer files view. There is no DOM row renderer anymore.
 
-- only the rows intersecting the visible window are painted; a spacer div
-  sized `rows × 22px` keeps the native scrollbar, so even a 50k-line file
-  scrolls smoothly (first paint of a 50k-row diff lands well under 100ms)
+- only the visible rows are painted; the scroll height accounts for row
+  positions and inline discussions. Extremely tall diffs use scaled offsets.
 - each row shows old + new line numbers and a `+` / `−` / space marker;
-  added/deleted rows carry the green/red tints; no soft wrap and no
-  horizontal scrolling (QALAMIO-63): the canvas and its backing store fill
-  the card body's width and a `ResizeObserver` re-measures + repaints on
-  resize, so the page only ever scrolls vertically — long lines truncate at
-  the column edge (unified: the card's right edge), and code never renders
-  past the first 120 characters (QALAMIO-64): the code column budget is
-  `min(container − gutter, 120 × char cell)`, so a narrow card truncates
-  earlier while a wide card caps at 120ch instead of stretching, and a
-  faint `⋯` continuation marker paints after the last visible char
+  additions and deletions are tinted. Pan long lines horizontally within
+  the file. Subtle semibold text calls attention to possible state writes,
+  credentials, security checks and outgoing data. These are heuristic cues.
 - **side-by-side (split) layout** (QALAMIO-51): the Unified/Split toggle in
   the layer files toolbar (and above the Files page list) switches the
   canvas to two code columns that split the card exactly 50/50 (divider at
   the midpoint) — old left, new right, each side with its own line-number
   gutter and code budget recomputed on every resize. Deleted lines pair
   with their added counterparts (empty filler where one side has no line);
-  context pairs 1:1; collapsed bars span the full width; long lines
-  truncate at the column edge under the same 120-character cap as unified
-  (QALAMIO-64) — token runs past the cut are dropped, never painted as
-  partial glyphs, and both columns cut at the same character (on narrow
-  cards the halved budget can cut earlier). Comments anchor identically in
+  context pairs 1:1; collapsed bars span the full width. Split columns each
+  use half the available width and wrap long lines. On desktop, the panel
+  button beside the project name collapses or expands both sidebars.
+  Comments anchor identically in
   both modes: the right column comments on the new-side line, the left
   column on the deleted line. The choice persists across reloads
   (sessionStorage)
@@ -1355,6 +1536,14 @@ project behind an open tab is closed or expires, the UI bounces to
 - `Enter` — jump to the selected search result
 - `Escape` — close the search modal or comment composer
 - `Cmd+Enter` / `Ctrl+Enter` — save the comment in the composer
+- Hold `Cmd` or `Ctrl` alone for one second — open the searchable shortcut
+  sheet (also under the sidebar menu's "Keyboard shortcuts"). Any other key or
+  a click during the hold makes it a chord and opens nothing. The sheet stays
+  open after release until `Escape` or a click outside.
+
+Desktop buttons with a real shortcut show a trailing key hint. Hints are hidden
+below 768px, where there is no hardware keyboard. Layer swipe review uses `A`
+approve, `R` request changes, `S` skip, and `←` / `→` to move between hunks.
 
 In the files view, vim-style movement over diff rows:
 
@@ -1393,10 +1582,14 @@ Comment behavior:
   `Send selected (n)` — the server stamps each comment with `sentAt` and
   publishes one `feedback_sent` event for the batch; sent comments show a
   blue `Sent to agent ✓` badge until resolved
-- after the agent applies a sent comment it records a note via
-  `mark_feedback_applied`, rendered as `Applied by agent: <note>` under the
-  comment (both comment lists and the diff blocks poll every 2s, so
-  out-of-band agent actions appear without a reload)
+- after the agent applies a sent comment it records a note and optional
+  test evidence via `mark_feedback_applied`, rendered as
+  `Applied by agent: <note>` plus the test evidence under the comment (both
+  comment lists and the diff blocks poll every 2s, so out-of-band agent actions
+  appear without a reload). The comment enters `verification: "pending"`; the
+  reviewer can verify it (`verified`, keeping it resolved) or reopen it
+  (`reopened`, unresolved again and back in the agent's `get_feedback` queue
+  with the previous note/evidence and reviewer note for context)
 - the header shows the unresolved count for the active review
 - when the session's output is stale — the live diff changed since the
   review, or a newer review started for the project — an orange `Stale`
@@ -1415,8 +1608,9 @@ PATCH  /api/projects/{projectID}/sessions/{id}/feedback/{feedbackID}/resolve
 GET    /api/projects/{projectID}/sessions/{id}/agent-payload
 POST   /api/projects/{projectID}/sessions/{id}/feedback/send-to-agent      {commentIds: []}
 GET    /api/projects/{projectID}/sessions/{id}/feedback/pending
-POST   /api/projects/{projectID}/sessions/{id}/feedback/{feedbackID}/applied  {note}
+POST   /api/projects/{projectID}/sessions/{id}/feedback/{feedbackID}/applied  {note, testEvidence?}
 GET    /api/projects/{projectID}/sessions/{id}/feedback/applied
+POST   /api/projects/{projectID}/sessions/{id}/feedback/{feedbackID}/verify   {status: "verified"|"reopened", note?}
 ```
 
 Agent payload includes comment ID and resolved status:
@@ -1439,6 +1633,128 @@ Agent payload includes comment ID and resolved status:
 ```
 
 The `id` field lets agents call `resolve_feedback` after processing each comment.
+
+Feedback wire fields now also include optional `appliedAt`, `appliedNote`,
+`testEvidence`, `verification` (`pending`/`verified`/`reopened`),
+`verificationNote`, and `verifiedAt`. `GET .../feedback/applied` returns each
+applied event with `testEvidence` and the comment's current verification
+fields. `GET .../feedback/pending` (the agent queue) also returns a reopened
+comment's previous `appliedNote`, `testEvidence`, and `verificationNote`.
+
+## Review Canvas (Incremental Hunk Review)
+
+Hunk-by-hunk review for large diffs and phone use. A session's stored diff is
+split deterministically into hunks; each hunk carries a stable content-addressed
+`id` (16 hex chars of sha256 over file path, hunk header, and hunk lines), so an
+unchanged hunk keeps its decision while an edited hunk becomes a new hunk.
+Decisions, questions, answers, feedback evidence, and verification are stored
+in SQLite and survive browser exits and server restarts. The full wire contract
+lives in [REVIEW-API.md](./REVIEW-API.md).
+
+**UI behavior.** The layer view shows a collapsible explanation (layer
+description + a "Needs human review" list of high-attention hunks linked to
+their diff ranges). `Swipe review` advances one hunk at a time with an
+always-visible exit, reject/approve decisions, an optional comment, undo, and
+persistent progress resumed from the session's stored hunks; "Needs review"
+starts with attention-flagged hunks. Each hunk can open a question thread whose
+answers arrive from the agent on the 2s hunks poll. Feedback blocks render
+`Applied by agent: <note>` with separate test evidence and a reviewer
+Verify / Reopen control (with optional verification note).
+
+**Human-only rule.** Hunk decisions and verification are made only through the
+web UI HTTP endpoints below. `get_review_progress` is a read-only MCP view; it
+cannot set a hunk decision, resolve a hunk, or verify/reopen feedback. Agents
+answer questions and report applied changes + test evidence through the
+existing MCP tools.
+
+API:
+
+```txt
+GET    /api/projects/{projectID}/sessions/{id}/hunks
+GET    /api/projects/{projectID}/sessions/{id}/progress
+PUT    /api/projects/{projectID}/sessions/{id}/hunks/{hunkID}/decision   {decision: "approve"|"reject", comment?}
+DELETE /api/projects/{projectID}/sessions/{id}/hunks/{hunkID}/decision
+POST   /api/projects/{projectID}/sessions/{id}/hunks/{hunkID}/questions  {question}
+```
+
+- `hunks` returns `{ sessionId, diffHash, progress, hunks }`. Each hunk has
+  `id`, `filePath`, `header`, old/new start/line counts, `startLine`/`endLine`
+  (new-side anchor; deletion-only hunks collapse to the insertion point),
+  `added`/`deleted`, layer context (`layerId`, `layerTitle`,
+  `layerDescription`), `fileSummary`, `explanation` + `explanationSource`
+  (from matching describe hunk summaries), normalized `risk` (`critical`,
+  `high`, `medium`, `low`, `none`), `requiresAttention`, evidence-backed
+  `risks` (`kind: finding|security|attention`, `severity`, `title`, `detail`,
+  `evidence`, optional `refId` and `question`;
+  `requiresAttention` is true only when a risk carries a `question`, meaning
+  the review could not settle it and a person has to decide), `decision` (or null), `questions`, and
+  overlapping human `feedback`.
+- Risks come only from stored pipeline evidence: findings anchored to the
+  hunk's file/line range, security concerns covering the file/layer, and
+  describe hunk summaries flagged high/medium attention. They are never
+  invented heuristics; explanations remain separate from evidence.
+- `progress` aggregates `totalFiles`, `totalHunks`, `decided`, `approved`,
+  `rejected`, `undecided`, `percent` (nearest round of decided/total, 0 when
+  no hunks), `attentionTotal`/`attentionDecided`, `questionsTotal`/
+  `openQuestions`, `commentsTotal`/`unresolvedComments`/`sentComments`,
+  `appliedFeedback`, `pendingVerification`, `verifiedFeedback`,
+  `reopenedFeedback`, and per-file counts.
+- `PUT .../decision` upserts approve/reject for one hunk. The optional
+  `comment` creates a human feedback comment anchored to the hunk
+  (`startLine..endLine`), or updates the comment previously linked to that
+  decision; later reject updates reuse the same comment instead of duplicating
+  it. `DELETE .../decision` clears the decision (undo) and leaves feedback
+  history intact. Unknown hunks return `404`, invalid decisions `400`. The
+  response carries the decision, optional comment, and updated progress.
+- `POST .../hunks/{hunkID}/questions` stores an explanation request carrying
+  `hunkId` and `question`, publishes the usual `explanation_requested` event,
+  and starts a server-side answer (`201`, `question.answering: true`). The
+  answer comes from the review's describe pass session (see "Hunk question
+  answers" below); the final text is stored as an ordinary explanation row
+  linked by `requestId`/`hunkId`, the question becomes `answered`, and
+  `explanation_submitted` is published. An MCP agent may still answer the same
+  request with `submit_explanation`; whichever answer lands first wins and the
+  other is rejected. The existing `POST .../explain` also accepts optional
+  `hunkId` and `question`, and `POST .../explanations` accepts optional
+  `requestId` to answer a specific open question. Without `requestId`, the
+  oldest open request at the same file/line anchor is answered.
+- Hunk question answers (server-side, ACP): every ACP-backed pipeline pass
+  records its session id, adapter, model, reasoning, and cwd. The describe
+  pass's session for the reviewed diff (`layergen.HashDiff` of the raw diff,
+  table `pass_acp_sessions`, latest run wins) is the one a question forks:
+  `session/fork` on that session under its saved cwd, with a prompt holding the
+  hunk's header and lines plus the question. Read/search/think permissions and
+  scoped file reads are the same as review passes; the original session is not
+  modified. The answer is one ACP turn with a 10-minute timeout and no
+  automatic retry.
+  - If no session was saved for the diff, the adapter does not advertise
+    `sessionCapabilities.fork`, or the fork fails, a fresh session runs in a
+    temporary empty directory (the agent reads no repository files) with the
+    run's hunk and file summaries added. The question records `forked:false`
+    and, when a fork was attempted and failed, the reason is logged.
+  - Question JSON gains `answering` (true while the answer streams),
+    `forked` (the stored answer came from a fork), and `error` (why the
+    server-side answer failed; empty otherwise). Failures leave the question
+    `open`.
+  - `GET .../sessions/{id}/questions/{questionID}/stream` is Server-Sent Events
+    (`text/event-stream`). `delta` `{"text": chunk}` for each chunk, `done`
+    `{"text": full}` once the answer is stored, or `failed` `{"error": msg}`.
+    A reconnect replays the text streamed so far, so `delta` events start from
+    the beginning. A stream opened after the answer settled gets `done` with
+    the stored answer or `failed` with the stored error. Unknown questions and
+    sessions answer `404`.
+- Applied feedback: `POST .../feedback/{feedbackID}/applied` accepts optional
+  `testEvidence` (commands run and observed outcome) with the note. Applying
+  marks the comment resolved, records `appliedAt`/`appliedNote`/`testEvidence`,
+  sets `verification: "pending"`, and publishes `feedback_applied` with the
+  evidence. MCP `mark_feedback_applied` exposes the same optional
+  `testEvidence` argument.
+- Human verification: `POST .../feedback/{feedbackID}/verify` accepts
+  `{status: "verified"|"reopened", note?}`. Only applied feedback can be
+  verified (`409` otherwise). `verified` keeps it resolved and records
+  `verificationNote`/`verifiedAt`; `reopened` reopens it (unresolved, back in
+  `get_feedback` with prior evidence) and clears `verifiedAt`. Both publish a
+  `feedback_verified` event.
 
 ## Submit Review
 
@@ -1470,23 +1786,28 @@ Submitted review includes:
 
 ## Explain Selection
 
-Explanation requests are an API/MCP surface; the current web UI does not
-create them (comments + submit cover the human-to-agent loop). Agents and
-scripts can still use the endpoints:
+Explanation requests are an API/MCP surface. The web UI creates them for
+hunk questions (see [Review Canvas](#review-canvas-incremental-hunk-review)),
+and agents/scripts can also use the range-based endpoints directly:
 
 ```txt
-POST /api/projects/{projectID}/sessions/{id}/explain
+POST /api/projects/{projectID}/sessions/{id}/explain        {filePath, startLine, endLine, hunkId?, question?}
 GET  /api/projects/{projectID}/sessions/{id}/explanation-requests
 GET  /api/projects/{projectID}/sessions/{id}/explanations
-POST /api/projects/{projectID}/sessions/{id}/explanations
+POST /api/projects/{projectID}/sessions/{id}/explanations   {filePath, startLine, endLine, body, requestId?}
 ```
 
 Flow:
 
-1. A client posts an explain request for a line range.
-2. Agent sees the request via MCP (`explanation_requested` event).
-3. Agent submits an explanation (`submit_explanation`).
-4. The explanation is stored on the session and surfaced in events.
+1. A client posts an explain request for a line range (or supplies `hunkId` to
+   anchor to a hunk; optional `question` carries reviewer text).
+2. Agent sees the request via MCP (`explanation_requested` event, with optional
+   `hunkId` and `question` fields).
+3. Agent submits an explanation (`submit_explanation`, optionally with
+   `requestId` to answer a specific question).
+4. The explanation is stored on the session with `hunkId`/`requestId` (when
+   matched to a request) and surfaced in events; the matching request resolves
+   and a hunk question flips to `answered`.
 
 ## MCP Server
 
@@ -1567,9 +1888,12 @@ All review activity is tracked as events. Each event has a monotonically increas
 
 Event types:
 
-- `explanation_requested` — reviewer asked for explanation on code lines
+- `explanation_requested` — reviewer asked for explanation on code lines (hunk questions also carry `hunkId` and `question`)
 - `explanation_submitted` — agent submitted explanation for code lines
 - `review_submitted` — reviewer submitted comments
+- `feedback_sent` — reviewer sent comments to the agent
+- `feedback_applied` — agent closed a sent comment with note and optional test evidence
+- `feedback_verified` — reviewer verified or reopened applied feedback
 
 Events are stored in the `events` table (one replay-safe log per project). Agent reads them via `get_pending_events` (non-blocking poll). Earliest-first per session; seq numbers are global and survive restarts.
 
@@ -1697,7 +2021,9 @@ Output:
         "id": "...",
         "filePath": "main.go",
         "startLine": 12,
-        "endLine": 18
+        "endLine": 18,
+        "hunkId": "8f3c1a2b4d5e6f70",
+        "question": "Why is the guard checked twice?"
       }
     }
   ],
@@ -1708,9 +2034,12 @@ Output:
 
 Event types in `events` array:
 
-- `explanation_requested` — reviewer wants explanation (has `explanationRequest` field)
+- `explanation_requested` — reviewer wants explanation or asked a hunk question (has `explanationRequest` field, including optional `hunkId` and `question`)
 - `explanation_submitted` — agent submitted explanation (has `explanation` field)
 - `review_submitted` — reviewer submitted comments (has `review` field with comments array)
+- `feedback_sent` — reviewer sent comments to the agent
+- `feedback_applied` — agent closed a sent comment
+- `feedback_verified` — reviewer verified or reopened applied feedback
 
 ### `get_review_result`
 
@@ -1745,6 +2074,29 @@ The result also carries the session's staleness verdict:
 - when stale, relay `warning` to the user verbatim and confirm before editing
   code against this review
 
+### `get_review_progress`
+
+Read-only current hunk review state for a session. It calls the existing
+`GET /api/projects/{projectID}/sessions/{id}/hunks` endpoint, so returned
+priorities, decisions, questions, and progress match the web UI.
+
+Input:
+
+```json
+{
+  "sessionId": "...",
+  "filePath": "optional/exact/path.go"
+}
+```
+
+`filePath` is optional and matches exactly; when supplied, only that file's
+hunks are returned. The `progress` object remains session-wide and includes
+decision totals, attention coverage, questions, comments, and per-file counts.
+Each hunk includes its evidence-backed `risk`/`risks`, `requiresAttention`,
+human `decision` (or null), questions, and overlapping feedback. This tool
+does not write decisions or change progress; reviewers make those changes in
+the web UI.
+
 ### `cancel_review`
 
 Input:
@@ -1774,7 +2126,7 @@ Returns `resolved` status. Returns error if session or comment not found.
 
 ### `get_feedback`
 
-Fetch the reviewer comments that were sent to you and are still unresolved — the agent side of the "Send to agent" gate. Comments the reviewer never sent are invisible here, and comments they resolved since are dropped. Call after `get_pending_events` reports a `feedback_sent` event, or whenever the reviewer says they sent comments.
+Fetch the reviewer comments that were sent to you and are still unresolved — the agent side of the "Send to agent" gate. Comments the reviewer never sent are invisible here, and comments they resolved since are dropped. A verified (resolved) comment stays out; a reopened comment returns here with the reviewer's `verificationNote` plus the previous `appliedNote` and `testEvidence` so you can see why it came back. Call after `get_pending_events` reports a `feedback_sent` or `feedback_verified` event, or whenever the reviewer says they sent comments.
 
 Input:
 
@@ -1803,7 +2155,11 @@ Response:
       "body": "Rename this for clarity.",
       "createdAt": "2026-05-15T...",
       "sentAt": "2026-05-15T...",
-      "status": "stale"
+      "status": "stale",
+      "appliedNote": "Renamed value() to count().",
+      "testEvidence": "go test ./... — PASS",
+      "verification": "reopened",
+      "verificationNote": "Edge case still fails."
     }
   ]
 }
@@ -1817,13 +2173,15 @@ Response:
   relay to the user verbatim when stale (absent when fresh)
 - `status` collapses staleness per comment to `fresh` or `stale`; a stale
   anchor means re-check the code around it before editing
+- a reopened comment also carries the previous `appliedNote`/`testEvidence`
+  and the reviewer's `verificationNote` (absent when empty)
 - `summary` is the session's AI summary, for context
 
 After applying a comment's change, close it with `mark_feedback_applied`.
 
 ### `mark_feedback_applied`
 
-Close a comment after you applied the requested change. Resolves the comment (same effect as `resolve_feedback`) and records your note so the reviewer sees `Applied by agent: <note>` in the UI. Only comments the reviewer actually sent to you (i.e. visible via `get_feedback`) can be closed — unknown or unsent comments are rejected with a clean error. The plain `resolve_feedback` tool stays unchanged and still works regardless of the gate.
+Close a comment after you applied the requested change. Resolves the comment (same effect as `resolve_feedback`), records your note and optional test evidence, and sets the comment's human verification to `pending` so the reviewer sees `Applied by agent: <note>` and the evidence in the UI. Only comments the reviewer actually sent to you (i.e. visible via `get_feedback`) can be closed — unknown or unsent comments are rejected with a clean error. The plain `resolve_feedback` tool stays unchanged and still works regardless of the gate. The reviewer verifies or reopens applied feedback in the UI; reopening returns the comment to `get_feedback`.
 
 Input:
 
@@ -1831,15 +2189,20 @@ Input:
 {
   "sessionId": "...",
   "commentId": "abc123",
-  "note": "Renamed value() to count()"
+  "note": "Renamed value() to count()",
+  "testEvidence": "go test ./... — PASS (3 tests)"
 }
 ```
 
-`note` is optional (one line describing the applied change). The note is stored as a `feedback_applied` event; the response echoes `status: "applied"`.
+`note` is optional (one line describing the applied change). `testEvidence`
+is optional: commands run and the observed outcome, shown to the reviewer for
+verification. The note and evidence are stored on the comment and in a
+`feedback_applied` event; the response echoes `status: "applied"` and
+`verification: "pending"`.
 
 ### `submit_explanation`
 
-Submit an explanation for specific code lines. Call when `get_pending_events` returns an `explanation_requested` event.
+Submit an explanation for specific code lines. Call when `get_pending_events` returns an `explanation_requested` event. For hunk questions, `explanationRequest` carries `hunkId` and `question`; pass the same `filePath`/`startLine`/`endLine` and optionally `requestId` (the `explanationRequest` id) to answer that specific question.
 
 Input:
 
@@ -1849,11 +2212,12 @@ Input:
   "filePath": "main.go",
   "startLine": 12,
   "endLine": 18,
-  "explanation": "This changes validation path..."
+  "explanation": "This changes validation path...",
+  "requestId": "optional explanation request id"
 }
 ```
 
-Creates `explanation_submitted` event. Explanation appears inline in reviewer's browser.
+Creates `explanation_submitted` event. Explanation appears inline in reviewer's browser and answers the matched hunk question.
 
 ## Agent Flow
 
@@ -1862,12 +2226,128 @@ Recommended agent flow:
 1. Call `request_code_review` → get `sessionId` + `lastEventSeq`
    - `status: "needs_input"` instead? Relay the question and options to the user, then re-call with their chosen `harness` (and optionally `model`)
 2. Periodically call `get_pending_events` with `sessionId` + `afterSeq`
-3. On `explanation_requested` → call `submit_explanation`
-4. On `review_submitted` → call `get_review_result` to get comments; on `feedback_sent` → call `get_feedback` to get the comments the reviewer sent you
-5. Apply each comment as a code change, then close it: `mark_feedback_applied` with a short note (resolve + record), or plain `resolve_feedback` with the comment `id`
+3. On `explanation_requested` → call `submit_explanation` (pass `requestId` when answering a hunk question; a hunk question is the same event with `hunkId`/`question`)
+4. On `review_submitted` → call `get_review_result` to get comments; on `feedback_sent` or `feedback_verified` → call `get_feedback` to get the comments the reviewer sent you (reopened ones reappear with context)
+5. Apply each comment as a code change, then close it: `mark_feedback_applied` with a short note and `testEvidence` (resolve + record; reviewer verifies or reopens in the UI), or plain `resolve_feedback` with the comment `id`
 6. Update `afterSeq` from `lastSeq` after each poll
 
 ## HTTP API Summary
+
+### Model settings
+
+- `GET /api/settings/models` — the global model settings (`defaultProvider`,
+  `defaultModel`, `defaultEffort`, `steps`, `providers`).
+- `PUT /api/settings/models` — replace those settings; body is the same
+  JSON. Writes the global `~/.letsreview/config.toml` atomically and
+  returns the reloaded settings. Invalid input is `400` with `{"error": …}`.
+  Each `steps.<step>` carries `disabled` (boolean, default `false`) for
+  describe, security, review and diagrams; `disabled: true` on `layers` is
+  `400`. It maps to `[harness.<step>] enabled = false` (the key is removed
+  when enabled) and applies to the next run.
+  Protected by the same Host/Origin guard as every mutating route.
+- `GET /api/settings/models/{provider}` — model suggestions for `agy`,
+  `opencode`, `codex` or `claude` as `{"models": [...]}`. Unknown providers
+  are `404`.
+
+### GitHub reviews
+
+From Projects, enter a repository or pull request URL. Bookmark a list with
+`#/gh/owner/repo/pulls?q=is%3Aopen&page=2`, a stack with
+`#/gh/owner/repo/stacks` or a preview with `#/gh/owner/repo/pull/42`.
+The browser distinguishes confirmed stacks from inferred branch chains.
+Open a pull request to review its snapshot, description, commits and layers
+in a separate project. Local suggestion writes are disabled for snapshots.
+
+- `POST /api/pulls/resolve` — resolve a repository, stack list or PR. A PR list
+  (`{url: …/pulls, state, scope, page, perPage}`) returns each row with
+  `additions`, `deletions`, `comments`, `checks` (`{passed, failed, pending,
+  total, items: [{name, state, detail, url}]}`), `tasksDone`, `tasksTotal`,
+  `stackPosition` and `stackSize` (`0` outside a GitHub stack), plus
+  `counts: {open, closed}`. Rows are enriched with one batched GraphQL query
+  and the counts with one more; a failed enrichment leaves those fields empty
+  and adds a notice, and the list still loads. `scope` is `""` (all, default),
+  `authored`, `assigned`, `involves` or `review-requested` (matched against the
+  token's account, `@me`). A scoped list is read through GitHub search, so
+  counts are search totals and may lag GitHub by a short time. `scope` is
+  rejected on stack URLs (`400 invalid_scope`), and a provider without list
+  support answers `501` for a scoped list.
+- `POST /api/pulls/open` — open an isolated PR review (`{url}` → `200` with the
+  project, session and snapshot metadata). A PR with more than 300 changed files,
+  or one whose single-diff read GitHub refuses with `406`, does not open inline:
+  the request answers `202 {jobId}` and starts a background checkout job (see
+  below). Other PRs are unchanged.
+- `GET /api/pulls/jobs/{id}` — poll a checkout job:
+  `{state: running|done|failed, steps: [{id, label, status: pending|running|done|failed, percent?, detail?}], project?, error?}`.
+  `steps` are `cache`, `fetch`, `worktree`, `diff`, `snapshot`. `percent` (0–100)
+  comes from `git --progress` for the running step. `project` is set when
+  `state` is `done`; `error` is set when `failed` (`cancelled` after a cancel).
+  Unknown ids return `404`.
+- `DELETE /api/pulls/jobs/{id}` — cancel a running job (returns the job view).
+  The job removes the worktree it created; the bare cache clone is kept.
+- `GET /api/pulls/worktrees` — tracked large-PR checkouts:
+  `[{id, repo, number, path, sizeBytes, createdAt, lastUsedAt, projectId}]`.
+  Checkouts live under `<user cache>/letsreview/large-pulls/` (`repos/`
+  bare partial clones, `worktrees/`, `snapshots/`, `registry.json`); nothing
+  is written to user repositories. Checkouts unused for 14 days are removed
+  when the server starts. Network access uses `gh auth git-credential`, so a
+  large PR needs `gh` installed and logged in for github.com; without it the
+  `fetch` step fails. Tokens are never placed in URLs, config or logs.
+- `DELETE /api/pulls/worktrees/{id}` — remove a checkout: its worktree, its
+  snapshot, its project row, and the bare clone when it was the repository's last
+  checkout. `404` if unknown; `409 job_running` while a job for that repository
+  runs; `409 delete_refused` if any path resolves (through symlinks) outside the
+  cache directory, in which case nothing is deleted.
+- `GET /api/pulls/project/{projectID}` — read saved PR metadata.
+- `PATCH /api/pulls/description` — write a PR description to GitHub
+  (`{url, body, expectedBody}` → `{body}`; `409` when GitHub's body no longer
+  equals `expectedBody`).
+- `POST /api/pulls/conversation` — read a PR's issue comments, reviews and
+  inline review comments (`{url}` → `{number, url, comments, reviews,
+  reviewComments, notices?}`). Read-only; loaded only when the PR preview or
+  Overview conversation section is opened. Each inline comment has `resolved`
+  from its review thread. If the thread read fails, every comment shows
+  `resolved: false` and a notice says so.
+- `GET /api/pulls/project/{projectID}/conversation` — the same read for a saved
+  PR project, using its stored target.
+- `POST /api/pulls/detail` — PR metadata (`{url}` → `{title, headSha, baseRef,
+  headRef, state, isDraft, locked, mergeable, mergeState, reviewDecision,
+  requiredApprovals, headBranchExists, mergedBy, mergedAt, mergeCommitSha,
+  mergeCommitUrl, author, reviewers, assignees, labels, milestone, projects,
+  linkedIssues, deployments, participants, checks, commits, forcePushes,
+  comments, approvals, viewerLogin, canWrite, mergeMethods}`). `mergeState` is
+  `clean|unstable|blocked|behind|dirty|draft|unknown`; `reviewDecision` is
+  `approved|changes_requested|review_required` or empty; `requiredApprovals` is
+  `0` when unknown or not readable. List fields are never `null`. Projects come
+  back empty when the token lacks the Projects scope (`read:project`); that is
+  not an error.
+- `POST /api/pulls/options` — `{url}` → assignable `users`, repository `labels`
+  and open `milestones`.
+- `POST /api/pulls/action` — one write to GitHub, then the fresh detail
+  response. Body `{url, action, …}`; actions: `set-reviewers` and
+  `set-assignees` (`logins` is the complete desired set), `request-review-and-assign`
+  (`logins`), `set-labels` (`labels`), `set-title` (`title`, 1–256 characters,
+  single line), `set-milestone` (`number`; `0` clears), `convert-to-draft`,
+  `ready-for-review`, `close`, `reopen`, `lock`, `unlock`, `comment` (`body`,
+  non-blank, at most 65536 characters), `restore-branch` (recreates the head
+  branch at its last known commit; `409` `branch_exists` if it is present),
+  `delete-branch` (only for a merged or closed, same-repo PR; `409`
+  `branch_missing` if already gone), `revert` (opens a revert PR; the response
+  carries `revertUrl`, empty for other actions), and `merge` (`method`
+  `squash|merge|rebase` plus `expectedHeadSha`). `merge` answers `409` with
+  code `head_moved` when the head changed, and sends the SHA to GitHub.
+  Unknown actions or invalid fields are `400` and never reach GitHub. Protected
+  by the same Host/Origin guard as every mutating route. Providers without
+  metadata support answer `501`.
+
+See [Pull requests](PULLS-API.md) for the provider and snapshot contracts.
+
+`POST /api/projects/{projectID}/sessions/{id}/github/pr-comments` publishes
+selected unresolved human comments after confirmation in Comments. Supply
+`pr` (number or URL), optional `commentIds`, `sides` and `transport` (`gh`
+by default, or `api` using `GITHUB_TOKEN` or `GH_TOKEN`). The server checks
+PR coordinates before posting, appends `comment by letsreview`, and records
+deliveries for retries. Local submission does not publish to GitHub.
+See [GitHub delivery](GITHUB-API.md) for request and result examples.
 
 Change-stack endpoints (what the web UI uses):
 
@@ -1883,10 +2363,9 @@ GET /api/projects/{projectID}/change-stack/pipeline/log?pass=<name>  (captured a
 GET /api/projects/{projectID}/change-stack/pipeline/inputs?pass=<name>  (per-invocation inputs: prompt, command line, staged payloads)
 GET /api/projects/{projectID}/change-stack/pipeline/stream   (SSE: pipeline status until terminal)
 POST /api/projects/{projectID}/change-stack/pipeline/retry
-POST /api/projects/{projectID}/change-stack/pipeline/stop  (graceful: SIGTERM to harness process groups, 3s grace)
+POST /api/projects/{projectID}/change-stack/pipeline/stop  (graceful: SIGTERM to harness process groups, 3s grace; body {"pass":"<name>"} stops only that pass, 409 if it is not running)
 POST /api/projects/{projectID}/apply-suggestion    (write a suggested change into the working tree)
 GET /api/projects/{projectID}/reviews              (submitted review history, newest first)
-GET /demo.json                                     (bundled demo stack for static preview)
 ```
 
 `overview` returns the whole stack view model: PR card, stats, summary,
@@ -1904,8 +2383,13 @@ of the owning server process.
 `apply-suggestion` takes `{ filePath, startLine, endLine, code }` and
 replaces lines `startLine..endLine` (1-based, inclusive) of `filePath` in
 the reviewed repo with `code`. It backs the "Apply changes" button on
-suggested-change code blocks in review findings and comments (bodies with
-fenced code blocks). The next stack poll rebuilds from the changed diff, so
+explicit `suggestion` fences in anchored review findings and comments.
+An empty suggestion deletes the selected lines. Ordinary code examples
+never offer an edit. Remote comments and historical suggestions are previews.
+Descriptions, comments, and answers share GitHub-flavored Markdown, highlighted
+code, and local Mermaid and Graphviz rendering. Use Source, Fit and zoom
+to inspect a diagram. Invalid diagrams preserve the source and diagnostic.
+The next stack poll rebuilds from the changed diff, so
 the applied edit appears in the UI immediately and the pipeline card marks
 the previous run's artifacts stale.
 
@@ -1947,8 +2431,18 @@ POST   /api/projects/{projectID}/sessions/{id}/submit-review
 POST   /api/projects/{projectID}/sessions/{id}/explanations
 GET    /api/projects/{projectID}/sessions/{id}/explanations
 GET    /api/projects/{projectID}/sessions/{id}/explanation-requests
+GET    /api/projects/{projectID}/sessions/{id}/hunks
+GET    /api/projects/{projectID}/sessions/{id}/progress
+PUT    /api/projects/{projectID}/sessions/{id}/hunks/{hunkID}/decision
+DELETE /api/projects/{projectID}/sessions/{id}/hunks/{hunkID}/decision
+POST   /api/projects/{projectID}/sessions/{id}/hunks/{hunkID}/questions
+GET    /api/projects/{projectID}/sessions/{id}/questions/{questionID}/stream   (SSE: delta/done/failed)
+POST   /api/projects/{projectID}/sessions/{id}/feedback/{feedbackID}/verify
 GET    /api/projects/{projectID}/sessions/{id}/events?after={seq}   (review events after a sequence; [] when none, 404 off-project)
 ```
+
+The hunk catalog, human decisions, hunk questions, progress, test evidence and
+verification contract is specified in [REVIEW-API.md](./REVIEW-API.md).
 
 ## Context Lines
 
@@ -1969,9 +2463,12 @@ source of truth for the server:
   reviewed diff changes)
 - sessions (including the raw unified diff each was created against)
 - comments (human feedback and submitted agent snapshots, with resolved
-  status)
-- review events (explanation_requested, explanation_submitted,
-  review_submitted) — the replay source after a restart
+  status, agent apply note/test evidence, and human verification state)
+- hunk decisions (human approve/reject per session hunk; human-only writes)
+- hunk questions/answers (explanation requests and explanations carrying
+  `hunkId`/`requestId`) and review events (`explanation_requested`,
+  `explanation_submitted`, `review_submitted`, `feedback_sent`,
+  `feedback_applied`, `feedback_verified`) — the replay source after a restart
 - explanations, explanation requests
 - pipeline runs (state, pid, per-pass records, harness error output)
 - summaries and diagrams imported or recorded per pipeline run
@@ -2023,6 +2520,16 @@ before serving — every `running` row becomes `errored` with
 `error_message = 'interrupted by server restart'`. Seeing that message is
 the expected mark of a crashed run, not a bug: the UI reports the run as
 failed and offers the usual retry.
+
+Passes left `starting` by that process are not failed at boot. The watchdog
+(which starts right after boot) fails each one once its heartbeat is older
+than 15s, with `failureReason: stalled`, and then retries that pass once on
+its own, rebuilding the stored run from its snapshot (see "Stalls"). The
+retry re-runs only that pass; the crashed run's other results stay. A second
+crash during that retry leaves the pass failed.
+
+The database is single-owner (see "Single-owner lock"), so a boot never races
+a live process for these rows.
 
 ### Branch sweep (gone branches)
 

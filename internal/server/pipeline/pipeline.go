@@ -13,9 +13,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/mohammed-io/letsreview/internal/gitdiff"
 	"github.com/mohammed-io/letsreview/internal/layergen"
+	"github.com/mohammed-io/letsreview/internal/runner"
 	"github.com/mohammed-io/letsreview/internal/store"
 )
 
@@ -35,6 +37,9 @@ type Service struct {
 	// LatestRunArtifact returns the project's newest run row carrying the
 	// given artifact kind, with its content.
 	LatestRunArtifact func(projectID, kind string) (store.PipelineRun, []byte, error)
+	// PassStates reads one run row's persisted pass lifecycle. Nil leaves
+	// every pass's state derived from its status.
+	PassStates func(runRowID int64) ([]store.PassStateRecord, error)
 	// Template returns the on-demand pipeline template (harness/model per
 	// pass); pending snapshot shapes render from it.
 	Template func() layergen.Options
@@ -50,8 +55,66 @@ type Service struct {
 
 // Snapshot reconstructs the pipeline status the UI polls: the live-pipe
 // snapshot, else the newest run row, else the persisted state machine,
-// else the pending idle shape.
+// else the pending idle shape. Every pass then carries its lifecycle
+// state (see withLifecycle).
 func (s *Service) Snapshot(projectID string) layergen.PipelineStatus {
+	return s.withLifecycle(projectID, s.snapshot(projectID))
+}
+
+// withLifecycle overlays each pass with its persisted lifecycle from the
+// project's newest run row. A pass without a row (legacy runs, persisted
+// states) derives its state from its status, so every pass reports one.
+func (s *Service) withLifecycle(projectID string, snap layergen.PipelineStatus) layergen.PipelineStatus {
+	var rows []store.PassStateRecord
+	if s.PassStates != nil {
+		if runs, err := s.ListRuns(projectID, 1); err == nil && len(runs) > 0 {
+			rows, _ = s.PassStates(runs[0].ID)
+		}
+	}
+	byName := make(map[string]store.PassStateRecord, len(rows))
+	for _, rec := range rows {
+		byName[rec.Pass] = rec
+	}
+	for i := range snap.Passes {
+		p := &snap.Passes[i]
+		if rec, ok := byName[string(p.Name)]; ok {
+			applyRecord(p, rec)
+			continue
+		}
+		p.State = StateForStatus(p.Status)
+	}
+	return snap
+}
+
+// applyRecord copies a persisted lifecycle onto the wire pass, including
+// whether a starting pass has gone silent (its heartbeat is stale).
+func applyRecord(p *layergen.PassState, rec store.PassStateRecord) {
+	p.State = rec.State
+	p.NotStartedAt = rec.NotStartedAt
+	p.StartingAt = rec.StartingAt
+	p.CompletedAt = rec.CompletedAt
+	p.FailedAt = rec.FailedAt
+	p.LastProgressHeartbeatAt = rec.LastProgressHeartbeatAt
+	p.Stalled = runner.PassStalled(rec, time.Now())
+}
+
+// StateForStatus maps a pass status onto its lifecycle state for passes
+// that have no persisted row: pending/idle are not_started, running is
+// starting, done is completed, failed is failed.
+func StateForStatus(status layergen.PassStatus) string {
+	switch status {
+	case layergen.PassRunning:
+		return store.PassStateStarting
+	case layergen.PassDone:
+		return store.PassStateCompleted
+	case layergen.PassFailed:
+		return store.PassStateFailed
+	default:
+		return store.PassStateNotStarted
+	}
+}
+
+func (s *Service) snapshot(projectID string) layergen.PipelineStatus {
 	pipe := s.Live(projectID)
 	tmpl := s.Template()
 	if pipe != nil {
@@ -173,16 +236,18 @@ func WirePass(p store.PassState) layergen.PassState {
 		title = layergen.PassName(p.Name).Title()
 	}
 	return layergen.PassState{
-		Name:       layergen.PassName(p.Name),
-		Title:      title,
-		Status:     layergen.PassStatus(p.Status),
-		Harness:    p.Harness,
-		Model:      p.Model,
-		Attempt:    p.Attempt,
-		StartedAt:  p.StartedAt,
-		FinishedAt: p.FinishedAt,
-		DurationMs: p.DurationMs,
-		Error:      p.Error,
+		Name:         layergen.PassName(p.Name),
+		Title:        title,
+		Status:       layergen.PassStatus(p.Status),
+		Harness:      p.Harness,
+		Model:        p.Model,
+		Attempt:      p.Attempt,
+		StartedAt:    p.StartedAt,
+		FinishedAt:   p.FinishedAt,
+		DurationMs:   p.DurationMs,
+		Error:        p.Error,
+		BatchesDone:  p.BatchesDone,
+		BatchesTotal: p.BatchesTotal,
 	}
 }
 

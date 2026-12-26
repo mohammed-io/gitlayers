@@ -160,8 +160,15 @@ func verifySnapshotBytes(snap RunSnapshot, raw []byte) error {
 // silently mis-places state there; `git rev-parse --git-path` resolves
 // the per-worktree path. The plain join is only the fallback when git
 // cannot answer. Repos are inspected, never initialized.
+// A directory git cannot resolve (a PR snapshot workspace, for example) has
+// no storage to persist into, so the path is empty and nothing is written.
+// Creating <repo>/.git there would make a fake, unusable git directory.
 func resolveStatePath(repo string) string {
-	return filepath.Join(resolveGitLetsreviewDir(repo), "state.json")
+	dir, ok := gitLetsreviewDir(repo)
+	if !ok {
+		return ""
+	}
+	return filepath.Join(dir, "state.json")
 }
 
 // DefaultRunDir is the private per-run artifact directory:
@@ -175,15 +182,24 @@ func DefaultRunDir(repo, runID string) string {
 // resolveGitLetsreviewDir resolves the repo's letsreview storage dir
 // through git (worktree-safe); <repo>/.git/letsreview is the fallback.
 func resolveGitLetsreviewDir(repo string) string {
-	out, err := runGitPath(repo, "letsreview")
-	if err == nil && out != "" {
-		p := strings.TrimSpace(out)
-		if filepath.IsAbs(p) {
-			return p
-		}
-		return filepath.Join(repo, p)
+	if dir, ok := gitLetsreviewDir(repo); ok {
+		return dir
 	}
 	return filepath.Join(repo, ".git", "letsreview")
+}
+
+// gitLetsreviewDir asks git for the repo's letsreview storage dir. ok is
+// false when git cannot answer for repo.
+func gitLetsreviewDir(repo string) (string, bool) {
+	out, err := runGitPath(repo, "letsreview")
+	if err != nil || out == "" {
+		return "", false
+	}
+	p := strings.TrimSpace(out)
+	if filepath.IsAbs(p) {
+		return p, true
+	}
+	return filepath.Join(repo, p), true
 }
 
 func runGitPath(repo, name string) (string, error) {

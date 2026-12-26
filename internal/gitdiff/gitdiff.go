@@ -264,22 +264,22 @@ func ParseUnified(diff string) []File {
 			flushFile()
 			current = &File{Status: "modified"}
 			currentRaw = []string{raw}
-			parts := strings.Fields(raw)
-			if len(parts) >= 4 {
-				current.OldPath = strings.TrimPrefix(parts[2], "a/")
-				current.Path = strings.TrimPrefix(parts[3], "b/")
-			}
+			oldName, newName := splitHeaderNames(strings.TrimPrefix(raw, "diff --git "))
+			current.OldPath = strings.TrimPrefix(oldName, "a/")
+			current.Path = strings.TrimPrefix(newName, "b/")
 		case current != nil && strings.HasPrefix(raw, "new file mode"):
 			current.Status = "added"
 		case current != nil && strings.HasPrefix(raw, "deleted file mode"):
 			current.Status = "deleted"
 		case current != nil && strings.HasPrefix(raw, "rename from "):
 			current.Status = "renamed"
-			current.OldPath = strings.TrimPrefix(raw, "rename from ")
+			current.OldPath = unquoteGitName(strings.TrimPrefix(raw, "rename from "))
 		case current != nil && strings.HasPrefix(raw, "rename to "):
-			current.Path = strings.TrimPrefix(raw, "rename to ")
-		case current != nil && strings.HasPrefix(raw, "+++ "):
-			path := strings.TrimPrefix(raw, "+++ ")
+			current.Path = unquoteGitName(strings.TrimPrefix(raw, "rename to "))
+		// A "+++ " line inside a hunk is an added line whose text starts
+		// with "++ ", not a file header: only headers may set the path.
+		case current != nil && currentHunk == nil && strings.HasPrefix(raw, "+++ "):
+			path := unquoteGitName(strings.TrimPrefix(raw, "+++ "))
 			if path != "/dev/null" {
 				current.Path = strings.TrimPrefix(path, "b/")
 			}
@@ -289,6 +289,12 @@ func ParseUnified(diff string) []File {
 			oldLine, newLine = parseHunkStart(raw)
 		case current != nil && currentHunk != nil:
 			if raw == `\ No newline at end of file` {
+				continue
+			}
+			// Only ' ', '+', '-' begin hunk lines. Anything else (such as the
+			// [letsreview] budget markers in a bounded diff) is not diff text
+			// and must not become a phantom context line of the last hunk.
+			if raw != "" && !strings.ContainsRune(" +-", rune(raw[0])) {
 				continue
 			}
 			line := Line{Kind: "ctx", Text: raw}
@@ -317,6 +323,38 @@ func ParseUnified(diff string) []File {
 	}
 	flushFile()
 	return files
+}
+
+// unquoteGitName normalizes a name from a header or ---/+++ line. Git appends
+// a tab to ---/+++ names containing spaces and C-quotes names with unusual
+// bytes; both forms resolve to the plain path.
+func unquoteGitName(s string) string {
+	s = strings.TrimSuffix(s, "\t")
+	if strings.HasPrefix(s, `"`) {
+		if u, err := strconv.Unquote(s); err == nil {
+			return u
+		}
+	}
+	return s
+}
+
+// splitHeaderNames splits the text after "diff --git " into the a/ and b/
+// names. Field splitting breaks names containing spaces, so an unquoted pair
+// is split by its structure: git writes the same path twice for non-renames.
+func splitHeaderNames(rest string) (string, string) {
+	if strings.HasPrefix(rest, `"`) {
+		if quoted, err := strconv.QuotedPrefix(rest); err == nil {
+			oldName, _ := strconv.Unquote(quoted)
+			return oldName, unquoteGitName(strings.TrimPrefix(rest[len(quoted):], " "))
+		}
+	}
+	if n := (len(rest) - 5) / 2; n > 0 && len(rest) == 5+2*n && strings.HasPrefix(rest, "a/") && rest[2+n:5+n] == " b/" && rest[2:2+n] == rest[5+n:] {
+		return rest[:2+n], rest[3+n:]
+	}
+	if i := strings.Index(rest, " b/"); i >= 0 {
+		return rest[:i], rest[i+1:]
+	}
+	return "", ""
 }
 
 func diffArgs(req Request) ([]string, error) {

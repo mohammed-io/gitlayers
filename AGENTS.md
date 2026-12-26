@@ -6,8 +6,15 @@ You are working on `letsreview`: Go CLI + local web UI + MCP server for human-in
 
 ## Hard Rules
 
+- Before any UI work, read and follow `DESIGN.md` and `PRODUCT.md`. Keep new surfaces consistent with these rules; confirm intentional design changes with the user.
+
 - Use Go stdlib first. Add deps only with clear need.
 - Never run `git init` in app/runtime code. App inspects existing repos only.
+  Approved exception: large GitHub PR checkouts (`internal/server/pulls_large*.go`)
+  may run `git clone --bare --filter=blob:none`, `fetch` and `worktree add` on
+  bare clones and worktrees under letsreview's own cache dir
+  (`<UserCacheDir>/letsreview/large-pulls`). They never `git init`, never touch a
+  user repository, and never write outside that cache dir.
 - Never overwrite user changes. Check `git status --short` before edits.
 - Prefer small pure funcs, table tests, observable behavior tests.
 - Use `gofmt` on Go changes.
