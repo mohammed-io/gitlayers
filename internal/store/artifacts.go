@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 )
@@ -48,23 +47,25 @@ func (d *DB) GetRunArtifact(runRowID int64, kind string) ([]byte, error) {
 // run has content. Runs are ordered newest-first; errored runs with partial
 // content (layers done, a later pass failed) still serve.
 func (d *DB) LatestRunArtifact(projectID, kind string) (PipelineRun, []byte, error) {
-	var run PipelineRun
-	var content string
-	targets, finish := runScanTargets(&run)
-	err := d.QueryRow(`
+	row, err := selectRow[latestArtifactRow](d.bind(context.Background()), `
 		SELECT `+runColumns+`, a.json
 		FROM pipeline_runs r
 		JOIN pipeline_artifacts a ON a.run_row_id = r.id AND a.kind = ?
 		WHERE r.project_id = ?
 		ORDER BY r.created_at DESC, r.id DESC
 		LIMIT 1
-	`, kind, projectID).Scan(append(targets, &content)...)
-	if errors.Is(err, sql.ErrNoRows) {
-		return PipelineRun{}, nil, ErrNotFound
-	}
+	`, kind, projectID)
 	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return PipelineRun{}, nil, ErrNotFound
+		}
 		return PipelineRun{}, nil, fmt.Errorf("store: latest %s artifact of %s: %w", kind, projectID, err)
 	}
-	finish()
-	return run, []byte(content), nil
+	return row.run(), []byte(row.JSON), nil
+}
+
+// latestArtifactRow is a run row joined with its artifact document.
+type latestArtifactRow struct {
+	runRow
+	JSON string `db:"json"`
 }
