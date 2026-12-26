@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/mohammed-io/letsreview/internal/store/storetest"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -403,7 +404,7 @@ func TestPruneStaleMarksOnlyStaleUnpinned(t *testing.T) {
 	}
 	old := now.Add(-time.Hour).Unix()
 	for _, id := range []string{pinnedID, staleID} {
-		if _, err := app.store.db.Exec(`UPDATE projects SET last_ping = ? WHERE id = ?`, old, id); err != nil {
+		if err := storetest.ExecErr(app.store.db, `UPDATE projects SET last_ping = ? WHERE id = ?`, old, id); err != nil {
 			t.Fatalf("backdate last_ping for %s: %v", id, err)
 		}
 	}

@@ -100,81 +100,39 @@ func (s *Server) buildStatus() statusResponse {
 // statusProjects reads the project rows including the state column the
 // wire Project shape does not carry.
 func (s *Server) statusProjects() ([]statusProject, error) {
-	rows, err := s.store.db.Query(`
-		SELECT id, path, state, created_at, last_ping
-		FROM projects
-		ORDER BY created_at, rowid
-	`)
+	projects, err := s.store.db.ListProjects()
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
-	var out []statusProject
-	for rows.Next() {
-		var p statusProject
-		var created, ping int64
-		if err := rows.Scan(&p.ID, &p.Path, &p.State, &created, &ping); err != nil {
-			return nil, err
-		}
-		p.CreatedAt = time.Unix(created, 0).UTC()
-		p.LastPing = time.Unix(ping, 0).UTC()
-		out = append(out, p)
+	out := make([]statusProject, 0, len(projects))
+	for _, p := range projects {
+		out = append(out, statusProject{
+			ID: p.ID, Path: p.Path, State: p.State,
+			CreatedAt: p.CreatedAt, LastPing: p.LastPing,
+		})
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // statusBranches groups every branch row by project id, ordered by name.
 func (s *Server) statusBranches() (map[string][]statusBranch, error) {
-	rows, err := s.store.db.Query(`
-		SELECT project_id, name, created_at, last_seen_at
-		FROM branches
-		ORDER BY project_id, name
-	`)
+	branches, err := s.store.db.AllBranches()
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
 	out := map[string][]statusBranch{}
-	for rows.Next() {
-		var projectID string
-		var b statusBranch
-		var created, seen int64
-		if err := rows.Scan(&projectID, &b.Name, &created, &seen); err != nil {
-			return nil, err
-		}
-		b.CreatedAt = time.Unix(created, 0).UTC()
-		b.LastSeenAt = time.Unix(seen, 0).UTC()
-		out[projectID] = append(out[projectID], b)
+	for _, b := range branches {
+		out[b.ProjectID] = append(out[b.ProjectID], statusBranch{
+			Name: b.Name, CreatedAt: b.CreatedAt, LastSeenAt: b.LastSeenAt,
+		})
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // statusUnresolvedComments counts resolved = 0 comments per project (the
 // partial index idx_comments_unresolved makes this a cheap scan).
 func (s *Server) statusUnresolvedComments() (map[string]int, error) {
-	rows, err := s.store.db.Query(`
-		SELECT project_id, COUNT(*)
-		FROM comments
-		WHERE resolved = 0
-		GROUP BY project_id
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	out := map[string]int{}
-	for rows.Next() {
-		var id string
-		var n int
-		if err := rows.Scan(&id, &n); err != nil {
-			return nil, err
-		}
-		out[id] = n
-	}
-	return out, rows.Err()
+	return s.store.db.UnresolvedCountByProject()
 }
 
 // statusRunOf converts a store run row into the summary shape: finishedAt

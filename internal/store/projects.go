@@ -137,7 +137,7 @@ func (d *DB) ListProjects() ([]Project, error) {
 	rows, err := selectRows[projectRow](d.bind(context.Background()), `
 		SELECT `+projectColumns+`
 		FROM projects
-		ORDER BY created_at, id
+		ORDER BY created_at, rowid
 	`)
 	if err != nil {
 		return nil, fmt.Errorf("store: list projects: %w", err)

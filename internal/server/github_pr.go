@@ -3,7 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,31 +24,6 @@ import (
 // interactive flow is documented in GITHUB-API.md at the repo root.
 
 const githubPendingStaleAfter = 2 * time.Minute
-
-const githubDeliverySchema = `CREATE TABLE IF NOT EXISTS github_comment_deliveries (
-	dedup_key TEXT PRIMARY KEY,
-	project_id TEXT NOT NULL,
-	session_id TEXT NOT NULL,
-	comment_id TEXT NOT NULL,
-	repo_full_name TEXT NOT NULL,
-	pr_number INTEGER NOT NULL,
-	commit_id TEXT NOT NULL,
-	path TEXT NOT NULL,
-	side TEXT NOT NULL,
-	start_line INTEGER NOT NULL DEFAULT 0,
-	line INTEGER NOT NULL,
-	body TEXT NOT NULL,
-	status TEXT NOT NULL,
-	github_comment_id TEXT NOT NULL DEFAULT '',
-	html_url TEXT NOT NULL DEFAULT '',
-	error TEXT NOT NULL DEFAULT '',
-	attempts INTEGER NOT NULL DEFAULT 0,
-	created_at INTEGER NOT NULL,
-	updated_at INTEGER NOT NULL
-)`
-
-const githubDeliveryIndex = `CREATE INDEX IF NOT EXISTS idx_github_deliveries_session
-	ON github_comment_deliveries(session_id, comment_id)`
 
 // githubBackendFor is the transport factory; tests replace it with a fake
 // so no real gh/API call ever happens in unit tests.
@@ -332,10 +306,6 @@ func (s *Server) projectPostGitHubPRComments(r *web.Request) *web.Response {
 		})
 	}
 
-	if err := ensureGitHubDeliveryTable(s.store.db); err != nil {
-		return writeGitHubSimpleError(http.StatusInternalServerError, "internal_error", "failed to initialize GitHub delivery state")
-	}
-
 	response := githubPRCommentsResponse{
 		Transport: transport,
 		PR: &githubPRInfo{
@@ -552,142 +522,28 @@ func gitOutput(parent context.Context, dir string, args ...string) (string, erro
 // Persistent delivery dedup (SQLite; lazily created so no store migration
 // edits are needed and no secrets are stored).
 
-type githubDeliveryRecord struct {
-	DedupKey        string
-	ProjectID       string
-	SessionID       string
-	CommentID       string
-	RepoFullName    string
-	PRNumber        int
-	CommitID        string
-	Path            string
-	Side            string
-	StartLine       int
-	Line            int
-	Body            string
-	Status          string
-	GitHubCommentID string
-	HTMLURL         string
-	Error           string
-	Attempts        int
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
-}
+// githubDeliveryRecord is one posted inline comment as the store keeps it.
+type githubDeliveryRecord = store.GitHubDelivery
 
-type githubClaim int
+// githubClaim is the outcome of claiming a delivery's dedup key.
+type githubClaim = store.GitHubClaim
 
 const (
-	githubClaimAcquired githubClaim = iota
-	githubClaimAlreadyPosted
-	githubClaimInProgress
+	githubClaimAcquired      = store.GitHubClaimAcquired
+	githubClaimAlreadyPosted = store.GitHubClaimAlreadyPosted
+	githubClaimInProgress    = store.GitHubClaimInProgress
 )
 
-func ensureGitHubDeliveryTable(db *store.DB) error {
-	if _, err := db.Exec(githubDeliverySchema); err != nil {
-		return err
-	}
-	if _, err := db.Exec(githubDeliveryIndex); err != nil {
-		return err
-	}
-	return nil
-}
-
-// claimGitHubDelivery atomically claims a dedup key for a posting attempt.
-// A posted key is never claimed again; a fresh pending claim returns
-// in_progress; failed or stale pending claims are re-claimed.
+// claimGitHubDelivery claims a dedup key for a posting attempt. A pending
+// claim older than githubPendingStaleAfter counts as abandoned.
 func claimGitHubDelivery(db *store.DB, rec githubDeliveryRecord, now time.Time) (githubDeliveryRecord, githubClaim, error) {
-	staleCutoff := now.Add(-githubPendingStaleAfter).Unix()
-	result, err := db.Exec(
-		`INSERT INTO github_comment_deliveries (
-			dedup_key, project_id, session_id, comment_id, repo_full_name, pr_number,
-			commit_id, path, side, start_line, line, body, status, github_comment_id,
-			html_url, error, attempts, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', '', '', 1, ?, ?)
-		ON CONFLICT(dedup_key) DO UPDATE SET
-			project_id = excluded.project_id,
-			session_id = excluded.session_id,
-			comment_id = excluded.comment_id,
-			repo_full_name = excluded.repo_full_name,
-			pr_number = excluded.pr_number,
-			commit_id = excluded.commit_id,
-			path = excluded.path,
-			side = excluded.side,
-			start_line = excluded.start_line,
-			line = excluded.line,
-			body = excluded.body,
-			status = 'pending',
-			error = '',
-			attempts = github_comment_deliveries.attempts + 1,
-			updated_at = excluded.updated_at
-		WHERE github_comment_deliveries.status != 'posted'
-			AND (github_comment_deliveries.status != 'pending' OR github_comment_deliveries.updated_at <= ?)`,
-		rec.DedupKey, rec.ProjectID, rec.SessionID, rec.CommentID, rec.RepoFullName, rec.PRNumber,
-		rec.CommitID, rec.Path, rec.Side, rec.StartLine, rec.Line, rec.Body,
-		rec.CreatedAt.Unix(), rec.UpdatedAt.Unix(), staleCutoff,
-	)
-	if err != nil {
-		return githubDeliveryRecord{}, githubClaimAcquired, err
-	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return githubDeliveryRecord{}, githubClaimAcquired, err
-	}
-	if affected > 0 {
-		return githubDeliveryRecord{}, githubClaimAcquired, nil
-	}
-	existing, found, err := getGitHubDelivery(db, rec.DedupKey)
-	if err != nil {
-		return githubDeliveryRecord{}, githubClaimAcquired, err
-	}
-	if !found {
-		return githubDeliveryRecord{}, githubClaimAcquired, sql.ErrNoRows
-	}
-	if existing.Status == "posted" {
-		return existing, githubClaimAlreadyPosted, nil
-	}
-	return existing, githubClaimInProgress, nil
-}
-
-func getGitHubDelivery(db *store.DB, dedupKey string) (githubDeliveryRecord, bool, error) {
-	var rec githubDeliveryRecord
-	var createdAt, updatedAt int64
-	err := db.QueryRow(
-		`SELECT dedup_key, project_id, session_id, comment_id, repo_full_name, pr_number,
-			commit_id, path, side, start_line, line, body, status, github_comment_id,
-			html_url, error, attempts, created_at, updated_at
-		FROM github_comment_deliveries WHERE dedup_key = ?`, dedupKey,
-	).Scan(
-		&rec.DedupKey, &rec.ProjectID, &rec.SessionID, &rec.CommentID, &rec.RepoFullName, &rec.PRNumber,
-		&rec.CommitID, &rec.Path, &rec.Side, &rec.StartLine, &rec.Line, &rec.Body, &rec.Status,
-		&rec.GitHubCommentID, &rec.HTMLURL, &rec.Error, &rec.Attempts, &createdAt, &updatedAt,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return githubDeliveryRecord{}, false, nil
-	}
-	if err != nil {
-		return githubDeliveryRecord{}, false, err
-	}
-	rec.CreatedAt = time.Unix(createdAt, 0).UTC()
-	rec.UpdatedAt = time.Unix(updatedAt, 0).UTC()
-	return rec, true, nil
+	return db.ClaimGitHubDelivery(rec, now.Add(-githubPendingStaleAfter))
 }
 
 func markGitHubDeliveryPosted(db *store.DB, dedupKey, githubCommentID, htmlURL string, now time.Time) error {
-	_, err := db.Exec(
-		`UPDATE github_comment_deliveries
-		SET status = 'posted', github_comment_id = ?, html_url = ?, error = '', updated_at = ?
-		WHERE dedup_key = ?`,
-		githubCommentID, htmlURL, now.Unix(), dedupKey,
-	)
-	return err
+	return db.MarkGitHubDeliveryPosted(dedupKey, githubCommentID, htmlURL, now)
 }
 
 func markGitHubDeliveryFailed(db *store.DB, dedupKey, message string, now time.Time) error {
-	_, err := db.Exec(
-		`UPDATE github_comment_deliveries
-		SET status = 'failed', error = ?, updated_at = ?
-		WHERE dedup_key = ? AND status = 'pending'`,
-		message, now.Unix(), dedupKey,
-	)
-	return err
+	return db.MarkGitHubDeliveryFailed(dedupKey, message, now)
 }

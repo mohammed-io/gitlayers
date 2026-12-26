@@ -228,19 +228,12 @@ const orphanRunMessage = "interrupted by server restart"
 // and by definition nobody owns these rows anymore. Timestamps and pid=0
 // match the state machine's errored edge.
 func recoverOrphanRuns(db *store.DB) {
-	res, err := db.Exec(`
-		UPDATE pipeline_runs SET
-			state = 'errored',
-			error_message = ?,
-			pid = 0,
-			errored_at = ?
-		WHERE state = 'running'
-	`, orphanRunMessage, time.Now().UTC().Unix())
+	n, err := db.RecoverOrphanRuns(orphanRunMessage, time.Now())
 	if err != nil {
 		Log.Error("recover orphan pipeline runs", "err", err)
 		return
 	}
-	if n, err := res.RowsAffected(); err == nil && n > 0 {
+	if n > 0 {
 		Log.Info("marked interrupted pipeline runs as errored", "count", n)
 	}
 }

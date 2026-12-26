@@ -124,9 +124,7 @@ func (s *Server) sendFeedbackToFor(r *web.Request, projectID string) *web.Respon
 			skipped = append(skipped, id)
 			continue
 		}
-		if _, err := s.store.db.Exec(
-			`UPDATE comments SET sent_at = ? WHERE id = ?`, now.Unix(), id,
-		); err != nil {
+		if err := s.store.db.MarkCommentSent(id, now); err != nil {
 			return errorResponse(http.StatusInternalServerError, err)
 		}
 		sent = append(sent, sentComment{
@@ -243,53 +241,33 @@ func (s *Server) pendingFeedbackFor(r *web.Request, projectID string) *web.Respo
 
 // pendingComments reads the gated queue: sent, unresolved, chronological.
 func pendingComments(db *store.DB, sessionID string) ([]PendingComment, error) {
-	rows, err := db.Query(`
-		SELECT id, file_name, from_line, to_line, body, created_at, sent_at,
-		       applied_note, test_evidence, verification, verification_note
-		FROM comments
-		WHERE session_id = ? AND sent_at IS NOT NULL AND resolved = 0
-		ORDER BY created_at, rowid
-	`, sessionID)
+	rows, err := db.PendingComments(sessionID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
 	out := []PendingComment{}
-	for rows.Next() {
-		var c PendingComment
-		var created, sentAt int64
-		if err := rows.Scan(&c.ID, &c.FilePath, &c.StartLine, &c.EndLine, &c.Body,
-			&created, &sentAt, &c.AppliedNote, &c.TestEvidence, &c.Verification,
-			&c.VerificationNote); err != nil {
-			return nil, err
-		}
-		c.CreatedAt = time.Unix(created, 0).UTC()
-		c.SentAt = time.Unix(sentAt, 0).UTC()
-		out = append(out, c)
+	for _, r := range rows {
+		out = append(out, PendingComment{
+			ID: r.ID, FilePath: r.FilePath, StartLine: r.StartLine, EndLine: r.EndLine,
+			Body: r.Body, CreatedAt: r.CreatedAt, SentAt: r.SentAt,
+			AppliedNote: r.AppliedNote, TestEvidence: r.TestEvidence,
+			Verification: r.Verification, VerificationNote: r.VerificationNote,
+		})
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // sentIDsBySession maps the session's already-gated comment ids.
 func sentIDsBySession(db *store.DB, sessionID string) (map[string]bool, error) {
-	rows, err := db.Query(
-		`SELECT id FROM comments WHERE session_id = ? AND sent_at IS NOT NULL`, sessionID,
-	)
+	sentAt, err := db.SentAtBySession(sessionID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
-	sent := map[string]bool{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
+	sent := make(map[string]bool, len(sentAt))
+	for id := range sentAt {
 		sent[id] = true
 	}
-	return sent, rows.Err()
+	return sent, nil
 }
 
 // stampSentAt decorates the session's wire feedback with gate state, so
@@ -315,24 +293,7 @@ func (s *Server) stampSentAt(feedback []Feedback) {
 
 // sentAtBySession maps comment id -> sent_at for the session's gated rows.
 func sentAtBySession(db *store.DB, sessionID string) (map[string]time.Time, error) {
-	rows, err := db.Query(
-		`SELECT id, sent_at FROM comments WHERE session_id = ? AND sent_at IS NOT NULL`, sessionID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	sent := map[string]time.Time{}
-	for rows.Next() {
-		var id string
-		var at int64
-		if err := rows.Scan(&id, &at); err != nil {
-			return nil, err
-		}
-		sent[id] = time.Unix(at, 0).UTC()
-	}
-	return sent, rows.Err()
+	return db.SentAtBySession(sessionID)
 }
 
 // feedbackAppliedPayload is the JSON stored in a feedback_applied

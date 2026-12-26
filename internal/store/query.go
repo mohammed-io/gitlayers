@@ -55,3 +55,9 @@ func execInsertID(ctx context.Context, query string, args ...any) (int64, error)
 	}
 	return res.LastInsertId()
 }
+
+// Context returns ctx carrying the store's connection, for code that runs
+// Laravel's db functions against the store (tests seeding rows).
+func (d *DB) Context(ctx context.Context) context.Context {
+	return d.bind(ctx)
+}

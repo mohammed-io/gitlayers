@@ -393,8 +393,8 @@ func (s *Store) GetEventsAfter(sessionID string, afterSeq int64) []ReviewEvent {
 }
 
 func (s *Store) LastEventSeq() int64 {
-	var seq int64
-	if err := s.db.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM events`).Scan(&seq); err != nil {
+	seq, err := s.db.MaxEventSeq()
+	if err != nil {
 		return 0
 	}
 	return seq
@@ -477,32 +477,14 @@ func (s *Store) RegisterProject(project Project) {
 // tiebreak keeps same-second registrations in true registration order
 // (projects.id is an opaque md5 hex, not an orderable counter).
 func (s *Store) ListProjects() []Project {
-	rows, err := s.db.Query(`
-		SELECT id, path, state, created_at, last_ping
-		FROM projects
-		ORDER BY created_at, rowid
-	`)
+	projects, err := s.db.ListProjects()
 	if err != nil {
 		Log.Error("list projects", "err", err)
 		return nil
 	}
-	defer rows.Close()
-
 	list := []Project{}
-	for rows.Next() {
-		var row store.Project
-		var created, ping int64
-		if err := rows.Scan(&row.ID, &row.Path, &row.State, &created, &ping); err != nil {
-			Log.Error("list projects: scan", "err", err)
-			return nil
-		}
-		row.CreatedAt = time.Unix(created, 0).UTC()
-		row.LastPing = time.Unix(ping, 0).UTC()
-		list = append(list, storeProject(row))
-	}
-	if err := rows.Err(); err != nil {
-		Log.Error("list projects", "err", err)
-		return nil
+	for _, p := range projects {
+		list = append(list, storeProject(p))
 	}
 	return list
 }
@@ -511,16 +493,12 @@ func (s *Store) ListProjects() []Project {
 // every branch, session, run, and review row anchored to it. Reports
 // whether the project existed.
 func (s *Store) RemoveProject(projectID string) bool {
-	res, err := s.db.Exec(`DELETE FROM projects WHERE id = ?`, projectID)
+	removed, err := s.db.DeleteProject(projectID)
 	if err != nil {
 		Log.Error("remove project", "project", projectID, "err", err)
 		return false
 	}
-	removed, err := res.RowsAffected()
-	if err != nil {
-		return false
-	}
-	return removed > 0
+	return removed
 }
 
 func (s *Store) AddExplanation(projectID string, sessionID string, explanation Explanation) {
@@ -583,8 +561,8 @@ func (s *Store) GetExplanationRequests(sessionID string) []ExplanationRequest {
 }
 
 func (s *Store) FindProjectForSession(sessionID string) string {
-	var projectID string
-	if err := s.db.QueryRow(`SELECT project_id FROM sessions WHERE id = ?`, sessionID).Scan(&projectID); err != nil {
+	projectID, err := s.db.SessionProjectID(sessionID)
+	if err != nil {
 		return ""
 	}
 	return projectID
@@ -850,9 +828,9 @@ func (s *Server) Store() *Store {
 //
 // The handle is deliberately kept (never nil-ed): pipeline callbacks can
 // still be in flight — Close does not wait for them — and a closed
-// *sql.DB just rejects their writes with errors the writers already log.
+// closed store just rejects their writes with errors the writers already log.
 // Nil-ing here would race those readers AND hand them a nil pointer to
-// panic on. sql.DB.Close is idempotent, so repeated Closes are no-ops.
+// panic on. Closing the store's pool is idempotent, so repeated Closes are no-ops.
 func (s *Server) Close() error {
 	s.reaperDone.Do(func() { close(s.reaperStop) })
 	if s.Runner != nil {
@@ -1163,32 +1141,17 @@ func (s *Server) heartbeatProject(r *web.Request) *web.Response {
 
 func (s *Server) listProjects(r *web.Request) *web.Response {
 	// Stale rows stay in the database for history but are dead to the UI —
-	// the pre-SQLite server removed them from this list entirely. The rowid
-	// tiebreak keeps same-second registrations in registration order
-	// (projects.id is an opaque md5 hex, not an orderable counter).
-	rows, err := s.store.db.Query(`
-		SELECT id, path, state, created_at, last_ping
-		FROM projects
-		WHERE state <> ?
-		ORDER BY created_at, rowid
-	`, store.ProjectStale)
+	// the pre-SQLite server removed them from this list entirely.
+	projects, err := s.store.db.ListProjects()
 	if err != nil {
 		return errorResponse(http.StatusInternalServerError, err)
 	}
-	defer rows.Close()
-	list := make([]Project, 0, 4)
-	for rows.Next() {
-		var row store.Project
-		var created, ping int64
-		if err := rows.Scan(&row.ID, &row.Path, &row.State, &created, &ping); err != nil {
-			return errorResponse(http.StatusInternalServerError, err)
+	list := make([]Project, 0, len(projects))
+	for _, p := range projects {
+		if p.State == store.ProjectStale {
+			continue
 		}
-		row.CreatedAt = time.Unix(created, 0).UTC()
-		row.LastPing = time.Unix(ping, 0).UTC()
-		list = append(list, storeProject(row))
-	}
-	if err := rows.Err(); err != nil {
-		return errorResponse(http.StatusInternalServerError, err)
+		list = append(list, storeProject(p))
 	}
 	return jsonResponse(http.StatusOK, list)
 }

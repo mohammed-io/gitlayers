@@ -224,3 +224,20 @@ func (d *DB) SetMeta(key, value string) error {
 	`, key, value)
 	return err
 }
+
+// AllBranches lists every branch row, ordered by project id and name.
+func (d *DB) AllBranches() ([]Branch, error) {
+	rows, err := selectRows[branchRow](d.bind(context.Background()), `
+		SELECT id, project_id, name, created_at, last_seen_at
+		FROM branches
+		ORDER BY project_id, name
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("store: list all branches: %w", err)
+	}
+	out := make([]Branch, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, r.branch())
+	}
+	return out, nil
+}

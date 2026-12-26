@@ -775,7 +775,7 @@ func runPrune(stdout io.Writer, dbPath string, live bool, keep, days int, vacuum
 		fmt.Fprintf(stdout, "%d run(s) would be pruned; rerun with --live to delete\n", total)
 	case vacuum:
 		checkpointWAL(db)
-		if _, err := db.Exec(`VACUUM`); err != nil {
+		if err := db.Vacuum(); err != nil {
 			return fmt.Errorf("vacuum review store: %w", err)
 		}
 		checkpointWAL(db)
@@ -788,7 +788,7 @@ func runPrune(stdout io.Writer, dbPath string, live bool, keep, days int, vacuum
 // checkpointWAL folds the write-ahead log back into the database file so a
 // size measurement reflects real content instead of pending WAL pages.
 func checkpointWAL(db *store.DB) {
-	_, _ = db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
+	_ = db.Checkpoint()
 }
 
 // dbFileSize reports the database file's size in bytes, or -1 when it

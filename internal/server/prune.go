@@ -77,59 +77,28 @@ func (r PruneResult) String() string {
 		r.ProjectPath, r.Pruned, r.Runs, r.Kept)
 }
 
-// pruneCandidateWhere selects the runs of one project that are neither
-// among its newest Keep (created_at DESC, id DESC — the same ordering
-// ListRuns reports) nor created within the age window.
-const pruneCandidateWhere = `
-WHERE project_id = ?
-  AND created_at < ?
-  AND id NOT IN (
-	SELECT id FROM pipeline_runs
-	WHERE project_id = ?
-	ORDER BY created_at DESC, id DESC
-	LIMIT ?
-  )`
-
 // PrunePipelineRuns applies the retention policy to every project. Each
 // project is counted and (in live mode) deleted inside one transaction, so
 // the reported counts always describe exactly what went. A failing project
 // is logged and skipped so one bad row cannot block the rest; the first
 // failure is returned after the pass.
 func PrunePipelineRuns(db *store.DB, opts PruneOptions) ([]PruneResult, error) {
-	rows, err := db.Query(`SELECT id, path FROM projects ORDER BY path`)
+	projects, err := db.ProjectPaths()
 	if err != nil {
 		return nil, fmt.Errorf("prune: list projects: %w", err)
 	}
-	type projectRow struct {
-		id   string
-		path string
-	}
-	var projects []projectRow
-	for rows.Next() {
-		var p projectRow
-		if err := rows.Scan(&p.id, &p.path); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("prune: scan project row: %w", err)
-		}
-		projects = append(projects, p)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("prune: list projects: %w", err)
-	}
-
 	var results []PruneResult
 	var firstErr error
 	for _, p := range projects {
-		result, err := PruneProjectRuns(db, p.id, opts)
+		result, err := PruneProjectRuns(db, p.ID, opts)
 		if err != nil {
-			Log.Error("prune runs", "project", p.path, "err", err)
+			Log.Error("prune runs", "project", p.Path, "err", err)
 			if firstErr == nil {
-				firstErr = fmt.Errorf("prune runs of %s: %w", p.path, err)
+				firstErr = fmt.Errorf("prune runs of %s: %w", p.Path, err)
 			}
 			continue
 		}
-		result.ProjectPath = p.path
+		result.ProjectPath = p.Path
 		results = append(results, result)
 	}
 	return results, firstErr
@@ -148,31 +117,13 @@ func PruneProjectRuns(db *store.DB, projectID string, opts PruneOptions) (PruneR
 	cutoff := now.UTC().AddDate(0, 0, -policy.Days).Unix()
 
 	result := PruneResult{ProjectID: projectID}
-	tx, err := db.Begin()
+	counts, err := db.PruneRuns(projectID, cutoff, policy.Keep, opts.Live)
 	if err != nil {
-		return result, fmt.Errorf("begin: %w", err)
+		return result, err
 	}
-	defer tx.Rollback() // no-op after Commit
-
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM pipeline_runs WHERE project_id = ?`, projectID).
-		Scan(&result.Runs); err != nil {
-		return result, fmt.Errorf("count runs: %w", err)
-	}
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM pipeline_runs `+pruneCandidateWhere,
-		projectID, cutoff, projectID, policy.Keep).Scan(&result.Pruned); err != nil {
-		return result, fmt.Errorf("count prune candidates: %w", err)
-	}
-	result.Kept = result.Runs - result.Pruned
-	if !opts.Live {
-		return result, nil
-	}
-	if _, err := tx.Exec(`DELETE FROM pipeline_runs `+pruneCandidateWhere,
-		projectID, cutoff, projectID, policy.Keep); err != nil {
-		return result, fmt.Errorf("delete pruned runs: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return result, fmt.Errorf("commit prune: %w", err)
-	}
+	result.Runs = counts.Runs
+	result.Pruned = counts.Pruned
+	result.Kept = counts.Runs - counts.Pruned
 	return result, nil
 }
 
@@ -219,9 +170,7 @@ func pruneRunsAtBoot(db *store.DB) {
 		}
 	}
 	if debugPipeline {
-		var total, projects int64
-		_ = db.QueryRow(`SELECT COUNT(*) FROM pipeline_runs`).Scan(&total)
-		_ = db.QueryRow(`SELECT COUNT(*) FROM projects`).Scan(&projects)
+		total, projects, _ := db.Counts()
 		size := int64(-1)
 		if st, err := os.Stat(db.Path()); err == nil {
 			size = st.Size()

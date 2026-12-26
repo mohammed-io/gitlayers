@@ -9,6 +9,7 @@ package server
 import (
 	"errors"
 	"fmt"
+	"github.com/mohammed-io/letsreview/internal/store/storetest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -223,7 +224,7 @@ func TestPruneCascadesSummariesDiagramsKeepsComments(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("add summary: %v", err)
 	}
-	if _, err := db.Exec(`INSERT INTO diagrams (pipeline_run_id, layer_id, title) VALUES (?, 1, 'flow')`, doomed); err != nil {
+	if err := storetest.ExecErr(db, `INSERT INTO diagrams (pipeline_run_id, layer_id, title) VALUES (?, 1, 'flow')`, doomed); err != nil {
 		t.Fatalf("insert diagram: %v", err)
 	}
 	comment, err := db.AddComment(store.Comment{
@@ -458,7 +459,7 @@ func TestBootPruneKeepsNewestAndRecent(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("add summary: %v", err)
 	}
-	if _, err := st.db.Exec(`INSERT INTO diagrams (pipeline_run_id, layer_id, title) VALUES (?, 0, 'doomed flow')`, doomed); err != nil {
+	if err := storetest.ExecErr(st.db, `INSERT INTO diagrams (pipeline_run_id, layer_id, title) VALUES (?, 0, 'doomed flow')`, doomed); err != nil {
 		t.Fatalf("insert diagram: %v", err)
 	}
 	comment, err := st.db.AddComment(store.Comment{

@@ -8,6 +8,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"github.com/mohammed-io/letsreview/internal/store/storetest"
 	"io"
 	"net"
 	"net/http"
@@ -197,10 +198,7 @@ func TestDoctorLockedDatabaseNamesHolderPID(t *testing.T) {
 	}
 
 	// The refused doctor never disturbed the owner's data.
-	var runs int
-	if err := owner.QueryRow(`SELECT COUNT(*) FROM pipeline_runs`).Scan(&runs); err != nil {
-		t.Fatalf("count runs via owner: %v", err)
-	}
+	runs := storetest.Count(t, owner, `SELECT COUNT(*) FROM pipeline_runs`)
 	if runs != 1 {
 		t.Fatalf("doctor must not touch a locked database: %d runs, want 1", runs)
 	}

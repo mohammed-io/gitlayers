@@ -58,55 +58,32 @@ const gitProbeTimeout = 10 * time.Second
 // survives via the schema's ON DELETE SET NULL plus the branch_name
 // snapshot.
 //
-// This is raw SQL through the embedded *sql.DB, the established seam for
-// operations the store's state machines don't own (see recoverOrphanRuns
-// and RemoveProject). Each swept branch is deleted in its own transaction
+// The reads and the delete go through the store's typed methods (see
+// store.BranchRefs, CountBranchDependents and DeleteBranch), for operations
+// the store's state machines don't own. Each swept branch is deleted in its own transaction
 // after its counts are captured for the log line. A failed branch is
 // logged and skipped so one bad row cannot block the rest; the first
 // failure is returned.
 func SweepBranches(db *store.DB, opts SweepOptions) ([]SweepResult, error) {
-	rows, err := db.Query(`
-		SELECT b.id, b.name, p.path
-		FROM branches b
-		JOIN projects p ON p.id = b.project_id
-		ORDER BY p.path, b.name
-	`)
+	candidates, err := db.BranchRefs()
 	if err != nil {
-		return nil, fmt.Errorf("sweep: list branches: %w", err)
-	}
-	type branchRow struct {
-		id   int64
-		name string
-		path string
-	}
-	var candidates []branchRow
-	for rows.Next() {
-		var row branchRow
-		if err := rows.Scan(&row.id, &row.name, &row.path); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("sweep: scan branch row: %w", err)
-		}
-		candidates = append(candidates, row)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("sweep: list branches: %w", err)
 	}
 
 	var swept []SweepResult
 	var firstErr error
 	for _, row := range candidates {
-		if row.name == "" {
+		if row.Name == "" {
 			continue // defensive: empty names are never swept
 		}
-		if !shouldSweep(context.Background(), row.path, row.name, opts.IncludeMerged) {
+		if !shouldSweep(context.Background(), row.Path, row.Name, opts.IncludeMerged) {
 			continue
 		}
-		result, err := sweepBranchRow(db, row.id, row.path, row.name, opts.Live)
+		result, err := sweepBranchRow(db, row.ID, row.Path, row.Name, opts.Live)
 		if err != nil {
-			Log.Error("sweep branch", "project", row.path, "branch", row.name, "err", err)
+			Log.Error("sweep branch", "project", row.Path, "branch", row.Name, "err", err)
 			if firstErr == nil {
-				firstErr = fmt.Errorf("sweep branch %q of %s: %w", row.name, row.path, err)
+				firstErr = fmt.Errorf("sweep branch %q of %s: %w", row.Name, row.Path, err)
 			}
 			continue
 		}
@@ -143,32 +120,18 @@ func shouldSweep(ctx context.Context, repoPath, name string, includeMerged bool)
 // its runs. Dry runs return the counts untouched.
 func sweepBranchRow(db *store.DB, branchID int64, path, name string, live bool) (SweepResult, error) {
 	result := SweepResult{ProjectPath: path, Branch: name}
-	err := db.QueryRow(`
-		SELECT
-			(SELECT COUNT(*) FROM pipeline_runs WHERE branch_id = ?),
-			(SELECT COUNT(*) FROM sessions WHERE branch_id = ?),
-			(SELECT COUNT(*) FROM comments
-			 WHERE branch_id = ?
-			    OR session_id IN (SELECT id FROM sessions WHERE branch_id = ?)
-			    OR pipeline_run_id IN (SELECT id FROM pipeline_runs WHERE branch_id = ?))
-	`, branchID, branchID, branchID, branchID, branchID).
-		Scan(&result.Runs, &result.Sessions, &result.CommentsKept)
+	dependents, err := db.CountBranchDependents(branchID)
 	if err != nil {
-		return SweepResult{}, fmt.Errorf("count rows: %w", err)
+		return SweepResult{}, err
 	}
+	result.Runs = dependents.Runs
+	result.Sessions = dependents.Sessions
+	result.CommentsKept = dependents.CommentsKept
 	if !live {
 		return result, nil
 	}
-	tx, err := db.Begin()
-	if err != nil {
-		return SweepResult{}, fmt.Errorf("begin: %w", err)
-	}
-	if _, err := tx.Exec(`DELETE FROM branches WHERE id = ?`, branchID); err != nil {
-		tx.Rollback()
-		return SweepResult{}, fmt.Errorf("delete branch row: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return SweepResult{}, fmt.Errorf("commit branch delete: %w", err)
+	if err := db.DeleteBranch(branchID); err != nil {
+		return SweepResult{}, err
 	}
 	return result, nil
 }
