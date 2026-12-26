@@ -2714,11 +2714,16 @@ transaction together with its `migrations` row, so a failure leaves no
 partial schema behind. Re-opening an
 already-migrated database applies nothing.
 
-Databases written by the previous migration runner (versioned scripts with
-their own `migrations(version, name, applied_at)` table) are **not**
-upgraded in place. Open refuses them with a `store: migrate …` error that
-names the cause, and the file is left unchanged. Point `--db` or
-`LETSREVIEW_DB` at a new file to start a fresh database.
+The default database is `~/.letsreview/letsreview-v2.db`, so a fresh
+install never opens the older `~/.letsreview/letsreview.db`. That file is
+left untouched and nothing in this version reads or upgrades it. Its
+history is not carried over; to keep reviewing from an old database, point
+`--db` or `LETSREVIEW_DB` at it, and Open refuses it with a `store: migrate
+…` error, leaving the file unchanged.
+
+Connections run with `synchronous=NORMAL` in WAL mode: commits survive a
+crash of the application, and only a power loss can drop the most recent
+commits.
 
 Read the applied migrations with:
 
