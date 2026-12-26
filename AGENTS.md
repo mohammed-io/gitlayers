@@ -47,6 +47,7 @@ GOCACHE=/private/tmp/letsreview-gocache go build .
 
 - Root package: user CLI, starts/join local web server, and `mcp` subcommand for stdio server mode.
 - `internal/gitdiff`: Git diff command + unified diff parser.
+- `internal/framework`: Laravel for Go router wiring; serves the server's routes with no framework middleware.
 - `internal/server`: HTTP API, adapters over `internal/store` (SQLite) and `internal/config`.
 - `internal/server/web`: embedded browser UI.
 

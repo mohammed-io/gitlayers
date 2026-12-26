@@ -220,7 +220,7 @@ Available flags:
 -version
     Print the release version plus the stamped commit and Go toolchain,
     then exit — e.g. "letsreview version v0.1.0 (commit abc1234, go
-    go1.25.5)". Release builds stamp the commit via -ldflags; plain source
+    go1.27.5)". Release builds stamp the commit via -ldflags; plain source
     builds show only the version and Go version.
 ```
 
@@ -692,11 +692,9 @@ Checks, in order:
   `letsreview init -g`); a missing project config is only a note.
 - **database** — opens the resolved store (`--db` > config `[db].path` >
   `LETSREVIEW_DB` > `~/.letsreview/letsreview.db`) and closes it again.
-  Reports the schema version (a successful open proves this binary accepts
-  the schema; a database written by a *newer* letsreview fails with
-  "upgrade the binary"), the single-owner lock state (a database held by a
-  running server fails with the holder's pid and the join hint), the
-  pre-migration backups on disk, and the file size.
+  A successful open means the schema is migrated; the check also reports
+  the single-owner lock state (a database held by a running server fails
+  with the holder's pid and the join hint) and the file size.
 - **harness `agy`/`codex`/…** — one line per distinct harness the
   configuration can put on a pass, including second-opinion pairs
   (labeled `second opinion`): `exec.LookPath` plus, when the binary
@@ -2505,7 +2503,8 @@ The server resolves the database file in this order:
 4. default: `~/.letsreview/letsreview.db`
 
 The directory is created with `0700` and the file kept `0600`. The schema is
-created by versioned migrations (`internal/store/migrations`); re-opening an
+created by one migration, `0001_init`, which runs the complete schema script
+`internal/store/schema.sql` through Laravel's migrator; re-opening an
 already-migrated database applies nothing.
 
 ### Restart behavior
@@ -2650,15 +2649,8 @@ order (details in [Database location](#database-location)):
 3. `LETSREVIEW_DB` environment variable
 4. default: `~/.letsreview/letsreview.db`
 
-**Automatic pre-migration snapshots.** When a binary with new migrations
-opens a database that still has migrations pending, it first snapshots the
-file with `VACUUM INTO` as `<db>.backup-<schema-version>-<unix-ts>` (for
-example `~/.letsreview/letsreview.db.backup-1-1758880800`), then rotates
-old snapshots so the newest **3** survive. Snapshots are plain SQLite
-database files, kept `0600` next to the database, and a failed snapshot
-aborts the open — the database is never migrated without one. No other
-backups are taken automatically: the snapshots protect against a bad
-migration, not against disk loss.
+**No automatic snapshots.** The binary does not write backup files. Keep
+your own copies of the database if you need one.
 
 **Manual backup.** Stop the server first (`letsreview stop` or SIGINT) —
 the single-owner lock below keeps other letsreview processes out anyway,
@@ -2676,8 +2668,7 @@ recent commits can sit in the `-wal` sidecar and never reach the copy.
 sidecars (they belong to the old write-ahead log and must not be paired
 with the restored file), put the backup in place, start again. The
 `.lock` sidecar needs no attention — its lock died with the stopped
-server. A pre-migration snapshot restores by exactly this procedure.
-Optional sanity check before starting:
+server. Optional sanity check before starting:
 
 ```sh
 sqlite3 /path/to/restored.db "PRAGMA integrity_check;"
@@ -2717,31 +2708,24 @@ left behind in the sidecar may name a dead process — that is harmless.
 
 ### Upgrade path
 
-Migrations are embedded in the binary and applied automatically by the
-same `Open` that starts the server (or runs `sweep`/`prune`/`doctor`).
-Before anything is written the binary snapshots the database (see
-[Backup](#backup-and-restore)), then applies each pending script in its
-own transaction together with its `migrations` row — a failing script
-rolls back both its schema changes and its version row, leaving the
-database on the old schema with the snapshot as the rollback point.
-Re-opening an already-migrated database applies nothing.
+The schema is one migration, `0001_init`, applied by the same `Open` that
+starts the server (or runs `sweep`/`prune`/`doctor`). It runs in a single
+transaction together with its `migrations` row, so a failure leaves no
+partial schema behind. Re-opening an
+already-migrated database applies nothing.
 
-Downgrades are refused, not guessed: a database written by a **newer**
-letsreview fails to open with `database written by a newer letsreview`
-(`store.ErrNewerSchema`), naming the binary's and the database's schema
-versions, before anything is written. The fix is to upgrade the binary —
-an older binary must never guess at a schema it cannot know. `letsreview
-doctor` surfaces this as a failed database check with the same hint.
+Databases written by the previous migration runner (versioned scripts with
+their own `migrations(version, name, applied_at)` table) are **not**
+upgraded in place. Open refuses them with a `store: migrate …` error that
+names the cause, and the file is left unchanged. Point `--db` or
+`LETSREVIEW_DB` at a new file to start a fresh database.
 
-Read the applied migration versions with:
+Read the applied migrations with:
 
 ```sh
 sqlite3 ~/.letsreview/letsreview.db \
-  "SELECT version, name, datetime(applied_at, 'unixepoch') FROM migrations ORDER BY version;"
+  "SELECT migration, batch FROM migrations ORDER BY id;"
 ```
-
-A successful `doctor` database check reports the same version as
-`schema v<N> (accepted by this binary)`.
 
 ### Data management at a glance
 

@@ -21,6 +21,8 @@ The chat pane in your IDE would achieve the same outcome as this one — if you 
 
 ## Install
 
+Requires Go 1.27 or later.
+
 ```sh
 go install github.com/mohammed-io/letsreview@latest
 ```
