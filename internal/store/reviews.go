@@ -8,7 +8,7 @@ package store
 // server adapter can marshal store rows directly.
 
 import (
-	"database/sql"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -179,12 +179,6 @@ type ReviewSubmission struct {
 	Comments []Comment
 }
 
-// execer is satisfied by both *sql.DB and *sql.Tx, so the comment/event
-// insert helpers serve standalone statements and transactions alike.
-type execer interface {
-	Exec(query string, args ...any) (sql.Result, error)
-}
-
 // stampTS normalizes a timestamp for storage: UTC, whole seconds. A zero
 // time becomes the current time.
 func stampTS(ts time.Time) time.Time {
@@ -202,12 +196,68 @@ func nullableText(s string) any {
 	return s
 }
 
+// unixOrNil stores a nullable timestamp as Unix seconds, or NULL.
+func unixOrNil(ts *time.Time) any {
+	if ts == nil {
+		return nil
+	}
+	return ts.UTC().Truncate(time.Second).Unix()
+}
+
+// nullableInt maps a zero id to SQL NULL.
+func nullableInt(v int64) any {
+	if v == 0 {
+		return nil
+	}
+	return v
+}
+
+// timeOrNil converts a nullable Unix-seconds column to a UTC time pointer.
+func timeOrNil(v *int64) *time.Time {
+	if v == nil {
+		return nil
+	}
+	t := time.Unix(*v, 0).UTC()
+	return &t
+}
+
 // ---------------------------------------------------------------------------
 // Sessions
 // ---------------------------------------------------------------------------
 
 const sessionColumns = `id, project_id, branch_id, title, mode, base_ref,` +
 	` head_ref, diff, summary, stats, meta, created_at`
+
+// sessionRow scans a sessions row; stats and meta are JSON objects.
+type sessionRow struct {
+	ID        string `db:"id"`
+	ProjectID string `db:"project_id"`
+	BranchID  int64  `db:"branch_id"`
+	Title     string `db:"title"`
+	Mode      string `db:"mode"`
+	BaseRef   string `db:"base_ref"`
+	HeadRef   string `db:"head_ref"`
+	Diff      string `db:"diff"`
+	Summary   string `db:"summary"`
+	Stats     string `db:"stats"`
+	Meta      string `db:"meta"`
+	CreatedAt int64  `db:"created_at"`
+}
+
+func (r sessionRow) session() (Session, error) {
+	s := Session{
+		ID: r.ID, ProjectID: r.ProjectID, BranchID: r.BranchID, Title: r.Title,
+		Mode: r.Mode, BaseRef: r.BaseRef, HeadRef: r.HeadRef, Diff: r.Diff,
+		Summary: r.Summary, CreatedAt: time.Unix(r.CreatedAt, 0).UTC(),
+	}
+	if err := json.Unmarshal([]byte(r.Stats), &s.Stats); err != nil {
+		return Session{}, fmt.Errorf("store: scan session stats: %w", err)
+	}
+	if err := json.Unmarshal([]byte(r.Meta), &s.Meta); err != nil {
+		return Session{}, fmt.Errorf("store: scan session meta: %w", err)
+	}
+	return s, nil
+}
 
 // CreateSession inserts s and returns it with store-side defaults applied
 // (mode working, empty stats/meta objects, created_at now). The caller
@@ -241,25 +291,23 @@ func (d *DB) CreateSessionWithHunks(s Session, hunkIDs []string) (Session, error
 	if err != nil {
 		return Session{}, fmt.Errorf("store: create session %s: meta: %w", s.ID, err)
 	}
-	tx, err := d.Begin()
-	if err != nil {
-		return Session{}, err
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`
-		INSERT INTO sessions (`+sessionColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, s.ID, s.ProjectID, s.BranchID, s.Title, s.Mode, s.BaseRef,
-		s.HeadRef, s.Diff, s.Summary, string(stats), string(meta), s.CreatedAt.Unix(),
-	); err != nil {
-		return Session{}, fmt.Errorf("store: create session %s: %w", s.ID, err)
-	}
-	if len(hunkIDs) > 0 {
+	err = d.inTx(func(ctx context.Context) error {
+		if _, err := execRows(ctx, `
+			INSERT INTO sessions (`+sessionColumns+`)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, s.ID, s.ProjectID, s.BranchID, s.Title, s.Mode, s.BaseRef,
+			s.HeadRef, s.Diff, s.Summary, string(stats), string(meta), s.CreatedAt.Unix(),
+		); err != nil {
+			return fmt.Errorf("store: create session %s: %w", s.ID, err)
+		}
+		if len(hunkIDs) == 0 {
+			return nil
+		}
 		ids, err := json.Marshal(hunkIDs)
 		if err != nil {
-			return Session{}, err
+			return err
 		}
-		_, err = tx.Exec(`
+		if _, err := execRows(ctx, `
 			INSERT INTO hunk_decisions(session_id,hunk_id,decision,created_at,updated_at)
 			SELECT ?,hunk_id,decision,created_at,updated_at FROM hunk_decisions
 			WHERE session_id = (
@@ -267,33 +315,36 @@ func (d *DB) CreateSessionWithHunks(s Session, hunkIDs []string) (Session, error
 				AND base_ref=? AND head_ref=? AND id<>?
 				ORDER BY created_at DESC, rowid DESC LIMIT 1
 			) AND hunk_id IN (SELECT value FROM json_each(?))`,
-			s.ID, s.ProjectID, s.BranchID, s.Mode, s.BaseRef, s.HeadRef, s.ID, string(ids))
-		if err != nil {
-			return Session{}, fmt.Errorf("carry review decisions: %w", err)
+			s.ID, s.ProjectID, s.BranchID, s.Mode, s.BaseRef, s.HeadRef, s.ID, string(ids)); err != nil {
+			return fmt.Errorf("carry review decisions: %w", err)
 		}
+		return nil
+	})
+	if err != nil {
+		return Session{}, err
 	}
-	return s, tx.Commit()
+	return s, nil
 }
 
 // GetSession returns the session with id, or ErrNotFound.
 func (d *DB) GetSession(id string) (Session, error) {
-	s, err := scanSession(d.QueryRow(`
+	row, err := selectRow[sessionRow](d.bind(context.Background()), `
 		SELECT `+sessionColumns+`
 		FROM sessions WHERE id = ?
-	`, id).Scan)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return Session{}, fmt.Errorf("store: session %s: %w", id, ErrNotFound)
-	case err != nil:
+	`, id)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return Session{}, fmt.Errorf("store: session %s: %w", id, ErrNotFound)
+		}
 		return Session{}, fmt.Errorf("store: get session %s: %w", id, err)
 	}
-	return s, nil
+	return row.session()
 }
 
 // ListSessions returns the project's sessions newest-first (created_at
 // DESC, insertion order as the same-second tiebreak).
 func (d *DB) ListSessions(projectID string) ([]Session, error) {
-	rows, err := d.Query(`
+	rows, err := selectRows[sessionRow](d.bind(context.Background()), `
 		SELECT `+sessionColumns+`
 		FROM sessions
 		WHERE project_id = ?
@@ -302,17 +353,15 @@ func (d *DB) ListSessions(projectID string) ([]Session, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: list sessions of %s: %w", projectID, err)
 	}
-	defer rows.Close()
-
-	var out []Session
-	for rows.Next() {
-		s, err := scanSession(rows.Scan)
+	out := make([]Session, 0, len(rows))
+	for _, r := range rows {
+		s, err := r.session()
 		if err != nil {
 			return nil, fmt.Errorf("store: list sessions of %s: %w", projectID, err)
 		}
 		out = append(out, s)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // UpdateSessionDiff replaces a session's diff identity: the raw unified
@@ -332,28 +381,6 @@ func (d *DB) DeleteSession(id string) error {
 	return deleteOne(d, "delete session", `DELETE FROM sessions WHERE id = ?`, id)
 }
 
-func scanSession(scan func(...any) error) (Session, error) {
-	var s Session
-	var created int64
-	var stats, meta string
-	err := scan(&s.ID, &s.ProjectID, &s.BranchID, &s.Title, &s.Mode, &s.BaseRef,
-		&s.HeadRef, &s.Diff, &s.Summary, &stats, &meta, &created)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return Session{}, err // caller wraps as ErrNotFound
-	case err != nil:
-		return Session{}, fmt.Errorf("store: scan session: %w", err)
-	}
-	if err := json.Unmarshal([]byte(stats), &s.Stats); err != nil {
-		return Session{}, fmt.Errorf("store: scan session stats: %w", err)
-	}
-	if err := json.Unmarshal([]byte(meta), &s.Meta); err != nil {
-		return Session{}, fmt.Errorf("store: scan session meta: %w", err)
-	}
-	s.CreatedAt = time.Unix(created, 0).UTC()
-	return s, nil
-}
-
 // ---------------------------------------------------------------------------
 // Comments
 // ---------------------------------------------------------------------------
@@ -363,20 +390,77 @@ const commentColumns = `id, session_id, branch_id, branch_name, pipeline_run_id,
 	` resolved, resolved_at, applied_at, applied_note, test_evidence,` +
 	` verification, verification_note, verified_at`
 
+// commentRow scans a comments row. Optional links and timestamps are nil
+// while NULL.
+type commentRow struct {
+	ID               string  `db:"id"`
+	SessionID        *string `db:"session_id"`
+	BranchID         *int64  `db:"branch_id"`
+	BranchName       string  `db:"branch_name"`
+	PipelineRunID    *int64  `db:"pipeline_run_id"`
+	ProjectID        string  `db:"project_id"`
+	FilePath         string  `db:"file_name"`
+	StartLine        int     `db:"from_line"`
+	EndLine          int     `db:"to_line"`
+	Body             string  `db:"body"`
+	Source           string  `db:"source"`
+	CreatedAt        int64   `db:"created_at"`
+	Resolved         int64   `db:"resolved"`
+	ResolvedAt       *int64  `db:"resolved_at"`
+	AppliedAt        *int64  `db:"applied_at"`
+	AppliedNote      string  `db:"applied_note"`
+	TestEvidence     string  `db:"test_evidence"`
+	Verification     string  `db:"verification"`
+	VerificationNote string  `db:"verification_note"`
+	VerifiedAt       *int64  `db:"verified_at"`
+}
+
+func (r commentRow) comment() Comment {
+	c := Comment{
+		ID:               r.ID,
+		BranchName:       r.BranchName,
+		ProjectID:        r.ProjectID,
+		FilePath:         r.FilePath,
+		StartLine:        r.StartLine,
+		EndLine:          r.EndLine,
+		Body:             r.Body,
+		Source:           r.Source,
+		CreatedAt:        time.Unix(r.CreatedAt, 0).UTC(),
+		Resolved:         r.Resolved != 0,
+		ResolvedAt:       timeOrNil(r.ResolvedAt),
+		AppliedAt:        timeOrNil(r.AppliedAt),
+		AppliedNote:      r.AppliedNote,
+		TestEvidence:     r.TestEvidence,
+		Verification:     r.Verification,
+		VerificationNote: r.VerificationNote,
+		VerifiedAt:       timeOrNil(r.VerifiedAt),
+	}
+	if r.SessionID != nil {
+		c.SessionID = *r.SessionID
+	}
+	if r.BranchID != nil {
+		c.BranchID = *r.BranchID
+	}
+	if r.PipelineRunID != nil {
+		c.PipelineRunID = *r.PipelineRunID
+	}
+	return c
+}
+
 // AddComment inserts one comment row and returns it with store-side defaults
 // applied (source human, created_at now). The caller supplies the id and any
 // anchoring context; a zero BranchID/PipelineRunID or empty SessionID stores
 // NULL for that link. Unknown sessions, branches, runs, or projects violate
 // foreign keys and error.
 func (d *DB) AddComment(c Comment) (Comment, error) {
-	stored, err := insertComment(d, c)
+	stored, err := insertComment(d.bind(context.Background()), c)
 	if err != nil {
 		return Comment{}, fmt.Errorf("store: add comment: %w", err)
 	}
 	return stored, nil
 }
 
-func insertComment(e execer, c Comment) (Comment, error) {
+func insertComment(ctx context.Context, c Comment) (Comment, error) {
 	if c.ID == "" {
 		return Comment{}, errors.New("comment id required")
 	}
@@ -384,29 +468,14 @@ func insertComment(e execer, c Comment) (Comment, error) {
 		c.Source = CommentSourceHuman
 	}
 	c.CreatedAt = stampTS(c.CreatedAt)
-	var branchID, runID, resolvedAt, appliedAt, verifiedAt any
-	if c.BranchID != 0 {
-		branchID = c.BranchID
-	}
-	if c.PipelineRunID != 0 {
-		runID = c.PipelineRunID
-	}
-	if c.ResolvedAt != nil {
-		resolvedAt = c.ResolvedAt.UTC().Truncate(time.Second).Unix()
-	}
-	if c.AppliedAt != nil {
-		appliedAt = c.AppliedAt.UTC().Truncate(time.Second).Unix()
-	}
-	if c.VerifiedAt != nil {
-		verifiedAt = c.VerifiedAt.UTC().Truncate(time.Second).Unix()
-	}
-	if _, err := e.Exec(`
+	if _, err := execRows(ctx, `
 		INSERT INTO comments (`+commentColumns+`)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, c.ID, nullableText(c.SessionID), branchID, c.BranchName, runID, c.ProjectID,
+	`, c.ID, nullableText(c.SessionID), nullableInt(c.BranchID), c.BranchName,
+		nullableInt(c.PipelineRunID), c.ProjectID,
 		c.FilePath, c.StartLine, c.EndLine, c.Body, c.Source, c.CreatedAt.Unix(),
-		c.Resolved, resolvedAt, appliedAt, c.AppliedNote, c.TestEvidence,
-		c.Verification, c.VerificationNote, verifiedAt,
+		c.Resolved, unixOrNil(c.ResolvedAt), unixOrNil(c.AppliedAt), c.AppliedNote, c.TestEvidence,
+		c.Verification, c.VerificationNote, unixOrNil(c.VerifiedAt),
 	); err != nil {
 		return Comment{}, err
 	}
@@ -415,17 +484,17 @@ func insertComment(e execer, c Comment) (Comment, error) {
 
 // GetComment returns the comment with id, or ErrNotFound.
 func (d *DB) GetComment(id string) (Comment, error) {
-	c, err := scanComment(d.QueryRow(`
+	row, err := selectRow[commentRow](d.bind(context.Background()), `
 		SELECT `+commentColumns+`
 		FROM comments WHERE id = ?
-	`, id).Scan)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return Comment{}, fmt.Errorf("store: comment %s: %w", id, ErrNotFound)
-	case err != nil:
+	`, id)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return Comment{}, fmt.Errorf("store: comment %s: %w", id, ErrNotFound)
+		}
 		return Comment{}, fmt.Errorf("store: get comment %s: %w", id, err)
 	}
-	return c, nil
+	return row.comment(), nil
 }
 
 // ListComments returns the session's comments chronologically (created_at
@@ -463,21 +532,15 @@ func (d *DB) ListCommentsByProject(projectID string) ([]Comment, error) {
 }
 
 func (d *DB) listComments(query string, args ...any) ([]Comment, error) {
-	rows, err := d.Query(query, args...)
+	rows, err := selectRows[commentRow](d.bind(context.Background()), query, args...)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
-	var out []Comment
-	for rows.Next() {
-		c, err := scanComment(rows.Scan)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, c)
+	out := make([]Comment, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, r.comment())
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // ResolveComment marks the comment resolved and stamps resolved_at with ts
@@ -491,42 +554,6 @@ func (d *DB) ResolveComment(id string, ts time.Time) error {
 // DeleteComment removes the comment row. Unknown comments are ErrNotFound.
 func (d *DB) DeleteComment(id string) error {
 	return deleteOne(d, "delete comment", `DELETE FROM comments WHERE id = ?`, id)
-}
-
-func scanComment(scan func(...any) error) (Comment, error) {
-	var c Comment
-	var created int64
-	var resolved int64
-	var sessionID sql.NullString
-	var branchID, runID, resolvedAt, appliedAt, verifiedAt sql.NullInt64
-	err := scan(&c.ID, &sessionID, &branchID, &c.BranchName, &runID, &c.ProjectID,
-		&c.FilePath, &c.StartLine, &c.EndLine, &c.Body, &c.Source, &created,
-		&resolved, &resolvedAt, &appliedAt, &c.AppliedNote, &c.TestEvidence,
-		&c.Verification, &c.VerificationNote, &verifiedAt)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return Comment{}, err // caller wraps as ErrNotFound
-	case err != nil:
-		return Comment{}, fmt.Errorf("store: scan comment: %w", err)
-	}
-	c.SessionID = sessionID.String
-	c.BranchID = branchID.Int64
-	c.PipelineRunID = runID.Int64
-	c.CreatedAt = time.Unix(created, 0).UTC()
-	c.Resolved = resolved != 0
-	if resolvedAt.Valid {
-		t := time.Unix(resolvedAt.Int64, 0).UTC()
-		c.ResolvedAt = &t
-	}
-	if appliedAt.Valid {
-		t := time.Unix(appliedAt.Int64, 0).UTC()
-		c.AppliedAt = &t
-	}
-	if verifiedAt.Valid {
-		t := time.Unix(verifiedAt.Int64, 0).UTC()
-		c.VerifiedAt = &t
-	}
-	return c, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -546,7 +573,7 @@ func (d *DB) AddSummary(s Summary) (Summary, error) {
 		s.Kind = SummaryKindHunk
 	}
 	s.CreatedAt = stampTS(s.CreatedAt)
-	res, err := d.Exec(`
+	id, err := execInsertID(d.bind(context.Background()), `
 		INSERT INTO summaries
 			(pipeline_run_id, project_id, file_name, from_line, to_line,
 			 severity, text, kind, created_at)
@@ -557,11 +584,31 @@ func (d *DB) AddSummary(s Summary) (Summary, error) {
 	if err != nil {
 		return Summary{}, fmt.Errorf("store: add summary: %w", err)
 	}
-	s.ID, err = res.LastInsertId()
-	if err != nil {
-		return Summary{}, fmt.Errorf("store: add summary: row id: %w", err)
-	}
+	s.ID = id
 	return s, nil
+}
+
+// summaryRow scans a summaries row.
+type summaryRow struct {
+	ID            int64  `db:"id"`
+	PipelineRunID int64  `db:"pipeline_run_id"`
+	ProjectID     string `db:"project_id"`
+	FileName      string `db:"file_name"`
+	FromLine      int    `db:"from_line"`
+	ToLine        int    `db:"to_line"`
+	Severity      string `db:"severity"`
+	Text          string `db:"text"`
+	Kind          string `db:"kind"`
+	CreatedAt     int64  `db:"created_at"`
+}
+
+func (r summaryRow) summary() Summary {
+	return Summary{
+		ID: r.ID, PipelineRunID: r.PipelineRunID, ProjectID: r.ProjectID,
+		FileName: r.FileName, FromLine: r.FromLine, ToLine: r.ToLine,
+		Severity: r.Severity, Text: r.Text, Kind: r.Kind,
+		CreatedAt: time.Unix(r.CreatedAt, 0).UTC(),
+	}
 }
 
 // ListSummariesByRun returns the run's summaries in generation order (row
@@ -589,25 +636,15 @@ func (d *DB) ListSummariesByProject(projectID string) ([]Summary, error) {
 }
 
 func (d *DB) listSummaries(query string, arg any) ([]Summary, error) {
-	rows, err := d.Query(query, arg)
+	rows, err := selectRows[summaryRow](d.bind(context.Background()), query, arg)
 	if err != nil {
 		return nil, fmt.Errorf("store: list summaries: %w", err)
 	}
-	defer rows.Close()
-
-	var out []Summary
-	for rows.Next() {
-		var s Summary
-		var created int64
-		if err := rows.Scan(&s.ID, &s.PipelineRunID, &s.ProjectID, &s.FileName,
-			&s.FromLine, &s.ToLine, &s.Severity, &s.Text, &s.Kind, &created,
-		); err != nil {
-			return nil, fmt.Errorf("store: scan summary: %w", err)
-		}
-		s.CreatedAt = time.Unix(created, 0).UTC()
-		out = append(out, s)
+	out := make([]Summary, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, r.summary())
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -622,7 +659,7 @@ func (d *DB) AddExplanation(e Explanation) (Explanation, error) {
 		return Explanation{}, errors.New("store: add explanation: id required")
 	}
 	e.CreatedAt = stampTS(e.CreatedAt)
-	if _, err := d.Exec(`
+	if _, err := execRows(d.bind(context.Background()), `
 		INSERT INTO explanations
 			(id, session_id, file_name, from_line, to_line, body, hunk_id, request_id, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -634,10 +671,23 @@ func (d *DB) AddExplanation(e Explanation) (Explanation, error) {
 	return e, nil
 }
 
+// explanationRow scans an explanations row.
+type explanationRow struct {
+	ID        string `db:"id"`
+	SessionID string `db:"session_id"`
+	FilePath  string `db:"file_name"`
+	StartLine int    `db:"from_line"`
+	EndLine   int    `db:"to_line"`
+	Body      string `db:"body"`
+	HunkID    string `db:"hunk_id"`
+	RequestID string `db:"request_id"`
+	CreatedAt int64  `db:"created_at"`
+}
+
 // ListExplanations returns the session's explanations chronologically
 // (created_at ASC, insertion order as the same-second tiebreak).
 func (d *DB) ListExplanations(sessionID string) ([]Explanation, error) {
-	rows, err := d.Query(`
+	rows, err := selectRows[explanationRow](d.bind(context.Background()), `
 		SELECT id, session_id, file_name, from_line, to_line, body, hunk_id, request_id, created_at
 		FROM explanations
 		WHERE session_id = ?
@@ -646,21 +696,16 @@ func (d *DB) ListExplanations(sessionID string) ([]Explanation, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: list explanations of %s: %w", sessionID, err)
 	}
-	defer rows.Close()
-
-	var out []Explanation
-	for rows.Next() {
-		var e Explanation
-		var created int64
-		if err := rows.Scan(&e.ID, &e.SessionID, &e.FilePath, &e.StartLine,
-			&e.EndLine, &e.Body, &e.HunkID, &e.RequestID, &created,
-		); err != nil {
-			return nil, fmt.Errorf("store: scan explanation: %w", err)
-		}
-		e.CreatedAt = time.Unix(created, 0).UTC()
-		out = append(out, e)
+	out := make([]Explanation, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, Explanation{
+			ID: r.ID, SessionID: r.SessionID, FilePath: r.FilePath,
+			StartLine: r.StartLine, EndLine: r.EndLine, Body: r.Body,
+			HunkID: r.HunkID, RequestID: r.RequestID,
+			CreatedAt: time.Unix(r.CreatedAt, 0).UTC(),
+		})
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -675,7 +720,7 @@ func (d *DB) AddExplanationRequest(r ExplanationRequest) (ExplanationRequest, er
 		return ExplanationRequest{}, errors.New("store: add explanation request: id required")
 	}
 	r.CreatedAt = stampTS(r.CreatedAt)
-	if _, err := d.Exec(`
+	if _, err := execRows(d.bind(context.Background()), `
 		INSERT INTO explanation_requests
 			(id, session_id, file_name, from_line, to_line, resolved, hunk_id, question, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -687,11 +732,24 @@ func (d *DB) AddExplanationRequest(r ExplanationRequest) (ExplanationRequest, er
 	return r, nil
 }
 
+// explanationRequestRow scans an explanation_requests row.
+type explanationRequestRow struct {
+	ID        string `db:"id"`
+	SessionID string `db:"session_id"`
+	FilePath  string `db:"file_name"`
+	StartLine int    `db:"from_line"`
+	EndLine   int    `db:"to_line"`
+	Resolved  int64  `db:"resolved"`
+	HunkID    string `db:"hunk_id"`
+	Question  string `db:"question"`
+	CreatedAt int64  `db:"created_at"`
+}
+
 // ListExplanationRequests returns the session's explanation requests
 // chronologically (created_at ASC, insertion order as the same-second
 // tiebreak).
 func (d *DB) ListExplanationRequests(sessionID string) ([]ExplanationRequest, error) {
-	rows, err := d.Query(`
+	rows, err := selectRows[explanationRequestRow](d.bind(context.Background()), `
 		SELECT id, session_id, file_name, from_line, to_line, resolved, hunk_id, question, created_at
 		FROM explanation_requests
 		WHERE session_id = ?
@@ -700,22 +758,16 @@ func (d *DB) ListExplanationRequests(sessionID string) ([]ExplanationRequest, er
 	if err != nil {
 		return nil, fmt.Errorf("store: list explanation requests of %s: %w", sessionID, err)
 	}
-	defer rows.Close()
-
-	var out []ExplanationRequest
-	for rows.Next() {
-		var r ExplanationRequest
-		var created, resolved int64
-		if err := rows.Scan(&r.ID, &r.SessionID, &r.FilePath, &r.StartLine,
-			&r.EndLine, &resolved, &r.HunkID, &r.Question, &created,
-		); err != nil {
-			return nil, fmt.Errorf("store: scan explanation request: %w", err)
-		}
-		r.CreatedAt = time.Unix(created, 0).UTC()
-		r.Resolved = resolved != 0
-		out = append(out, r)
+	out := make([]ExplanationRequest, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, ExplanationRequest{
+			ID: r.ID, SessionID: r.SessionID, FilePath: r.FilePath,
+			StartLine: r.StartLine, EndLine: r.EndLine, HunkID: r.HunkID,
+			Question: r.Question, CreatedAt: time.Unix(r.CreatedAt, 0).UTC(),
+			Resolved: r.Resolved != 0,
+		})
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // ResolveExplanationRequest marks the request resolved. The schema has no
@@ -741,7 +793,7 @@ func (d *DB) PublishEvent(eventType, projectID, sessionID string, payload json.R
 	if err != nil {
 		return 0, fmt.Errorf("store: publish event: %w", err)
 	}
-	seq, _, err := insertEvent(d, eventType, projectID, sessionID, payload, time.Time{})
+	seq, err := insertEvent(d.bind(context.Background()), eventType, projectID, sessionID, payload, time.Time{})
 	if err != nil {
 		return 0, fmt.Errorf("store: publish event %s: %w", eventType, err)
 	}
@@ -771,44 +823,38 @@ func (d *DB) ListEventsBySession(sessionID string, afterSeq int64) ([]ReviewEven
 	`, sessionID, afterSeq)
 }
 
+// eventRow scans an events row.
+type eventRow struct {
+	Seq       int64  `db:"seq"`
+	Type      string `db:"type"`
+	ProjectID string `db:"project_id"`
+	SessionID string `db:"session_id"`
+	Payload   string `db:"payload"`
+	CreatedAt int64  `db:"created_at"`
+}
+
 func (d *DB) listEvents(query string, args ...any) ([]ReviewEvent, error) {
-	rows, err := d.Query(query, args...)
+	rows, err := selectRows[eventRow](d.bind(context.Background()), query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: list events: %w", err)
 	}
-	defer rows.Close()
-
-	var out []ReviewEvent
-	for rows.Next() {
-		var e ReviewEvent
-		var payload string
-		var created int64
-		if err := rows.Scan(&e.Seq, &e.Type, &e.ProjectID, &e.SessionID,
-			&payload, &created,
-		); err != nil {
-			return nil, fmt.Errorf("store: scan event: %w", err)
-		}
-		e.Payload = json.RawMessage(payload)
-		e.CreatedAt = time.Unix(created, 0).UTC()
-		out = append(out, e)
+	out := make([]ReviewEvent, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, ReviewEvent{
+			Seq: r.Seq, Type: r.Type, ProjectID: r.ProjectID, SessionID: r.SessionID,
+			Payload:   json.RawMessage(r.Payload),
+			CreatedAt: time.Unix(r.CreatedAt, 0).UTC(),
+		})
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
-func insertEvent(e execer, eventType, projectID, sessionID string, payload json.RawMessage, ts time.Time) (int64, time.Time, error) {
+func insertEvent(ctx context.Context, eventType, projectID, sessionID string, payload json.RawMessage, ts time.Time) (int64, error) {
 	ts = stampTS(ts)
-	res, err := e.Exec(`
+	return execInsertID(ctx, `
 		INSERT INTO events (type, project_id, session_id, payload, created_at)
 		VALUES (?, ?, ?, ?, ?)
 	`, eventType, projectID, sessionID, string(payload), ts.Unix())
-	if err != nil {
-		return 0, time.Time{}, err
-	}
-	seq, err := res.LastInsertId()
-	if err != nil {
-		return 0, time.Time{}, fmt.Errorf("row id: %w", err)
-	}
-	return seq, ts, nil
 }
 
 // normalizePayload applies the payload column's JSON contract: empty
@@ -841,30 +887,29 @@ func (d *DB) SubmitReview(sub ReviewSubmission) (int64, error) {
 		return 0, fmt.Errorf("store: submit review: %w", err)
 	}
 
-	tx, err := d.Begin()
-	if err != nil {
-		return 0, fmt.Errorf("store: submit review: begin: %w", err)
-	}
-	defer tx.Rollback() // no-op after Commit
-
-	now := time.Now().UTC().Truncate(time.Second)
-	for _, c := range sub.Comments {
-		c.SessionID = sub.SessionID
-		c.ProjectID = sub.ProjectID
-		c.Source = CommentSourceAgent
-		if c.CreatedAt.IsZero() {
-			c.CreatedAt = now
+	var seq int64
+	err = d.inTx(func(ctx context.Context) error {
+		now := time.Now().UTC().Truncate(time.Second)
+		for _, c := range sub.Comments {
+			c.SessionID = sub.SessionID
+			c.ProjectID = sub.ProjectID
+			c.Source = CommentSourceAgent
+			if c.CreatedAt.IsZero() {
+				c.CreatedAt = now
+			}
+			if _, err := insertComment(ctx, c); err != nil {
+				return fmt.Errorf("store: submit review: comment %s: %w", c.ID, err)
+			}
 		}
-		if _, err := insertComment(tx, c); err != nil {
-			return 0, fmt.Errorf("store: submit review: comment %s: %w", c.ID, err)
+		id, err := insertEvent(ctx, sub.EventType, sub.ProjectID, sub.SessionID, payload, now)
+		if err != nil {
+			return fmt.Errorf("store: submit review: event: %w", err)
 		}
-	}
-	seq, _, err := insertEvent(tx, sub.EventType, sub.ProjectID, sub.SessionID, payload, now)
+		seq = id
+		return nil
+	})
 	if err != nil {
-		return 0, fmt.Errorf("store: submit review: event: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("store: submit review: commit: %w", err)
+		return 0, err
 	}
 	return seq, nil
 }
@@ -872,11 +917,11 @@ func (d *DB) SubmitReview(sub ReviewSubmission) (int64, error) {
 // deleteOne runs a single-row DELETE and maps an affected-rows count of
 // zero to ErrNotFound.
 func deleteOne(d *DB, what, query string, args ...any) error {
-	res, err := d.Exec(query, args...)
+	n, err := execRows(d.bind(context.Background()), query, args...)
 	if err != nil {
 		return fmt.Errorf("store: %s: %w", what, err)
 	}
-	if n, err := res.RowsAffected(); err == nil && n == 0 {
+	if n == 0 {
 		return fmt.Errorf("store: %s: %w", what, ErrNotFound)
 	}
 	return nil
