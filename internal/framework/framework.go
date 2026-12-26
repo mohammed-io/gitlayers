@@ -9,6 +9,7 @@ package framework
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -32,8 +33,12 @@ var unlimited = web.Limits{Body: web.NoLimit, Uploads: web.NoLimit, Fields: web.
 //
 // The environment is supplied in code, not read from a .env file, so a
 // project's own .env never configures the review server.
-func New(routes Routes) (http.Handler, error) {
+func New(logger *slog.Logger, routes Routes) (http.Handler, error) {
 	app, err := laravel.New(laravel.Options{
+		// The application logs through the process logger, so framework
+		// entries share its handler (stderr, level, JSON) and carry the
+		// request attributes web.LogHandler adds.
+		Logger: slog.New(web.LogHandler(logger.Handler())),
 		Env: config.NewEnv(map[string]string{
 			"APP_ENV":   "production",
 			"APP_DEBUG": "false",

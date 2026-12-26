@@ -914,7 +914,7 @@ func (s *Server) guardedHandler(ln net.Listener) http.Handler {
 // error (conflicting or malformed pattern), so it panics the way
 // http.ServeMux does.
 func (s *Server) routes() {
-	handler, err := framework.New(func(route *routing.Router) {
+	handler, err := framework.New(Log, func(route *routing.Router) {
 		s.mux = routeTable{route: route}
 		s.registerRoutes()
 	})

@@ -1,7 +1,9 @@
 package framework
 
 import (
+	"bytes"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -16,7 +18,7 @@ import (
 // method-restricted route, the two shapes the server registers.
 func newTestApp(t *testing.T) http.Handler {
 	t.Helper()
-	handler, err := New(func(route *routing.Router) {
+	handler, err := New(slog.Default(), func(route *routing.Router) {
 		route.Handle("GET /api/items/{id}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			io.WriteString(w, "id="+r.PathValue("id"))
 		}))
@@ -83,7 +85,7 @@ func TestAddsNoFrameworkHeadersToHandlerResponses(t *testing.T) {
 }
 
 func TestRouteConflictFailsToBuild(t *testing.T) {
-	_, err := New(func(route *routing.Router) {
+	_, err := New(slog.Default(), func(route *routing.Router) {
 		route.Handle("GET /dup", http.NotFoundHandler())
 		route.Handle("GET /dup", http.NotFoundHandler())
 	})
@@ -95,7 +97,7 @@ func TestRouteConflictFailsToBuild(t *testing.T) {
 // Bodies larger than Laravel's 2 MiB default reach the handler whole: the
 // handlers decide their own limits, as they did under net/http.
 func TestRequestBodiesAreNotCutShort(t *testing.T) {
-	handler, err := New(func(route *routing.Router) {
+	handler, err := New(slog.Default(), func(route *routing.Router) {
 		route.Handle("POST /api/upload", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			body, err := io.ReadAll(r.Body)
 			if err != nil {
@@ -119,7 +121,7 @@ func TestRequestBodiesAreNotCutShort(t *testing.T) {
 // A panicking API handler answers with the JSON 500 the UI renders; a
 // panicking page route is not turned into JSON.
 func TestPanicsOnAPIRoutesAnswerJSON(t *testing.T) {
-	handler, err := New(func(route *routing.Router) {
+	handler, err := New(slog.Default(), func(route *routing.Router) {
 		route.Get("/api/boom", func(*web.Request) *web.Response { panic("boom") })
 	})
 	if err != nil {
@@ -131,5 +133,22 @@ func TestPanicsOnAPIRoutesAnswerJSON(t *testing.T) {
 	}
 	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
 		t.Fatalf("panic Content-Type = %q, want application/json", ct)
+	}
+}
+
+// The framework logs through the logger it is given, so a panic it recovers
+// is recorded in the process's log rather than on another stream.
+func TestFrameworkLogsThroughTheGivenLogger(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	handler, err := New(logger, func(route *routing.Router) {
+		route.Get("/api/boom", func(*web.Request) *web.Response { panic("boom") })
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	serve(handler, http.MethodGet, "/api/boom")
+	if !strings.Contains(logs.String(), "boom") {
+		t.Fatalf("recovered panic missing from the given logger: %q", logs.String())
 	}
 }
