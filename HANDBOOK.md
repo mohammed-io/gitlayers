@@ -166,7 +166,8 @@ Available flags:
     Allow binding a non-loopback address (e.g. 0.0.0.0:55492). The local
     server has no authentication, so the root command refuses non-loopback
     binds at startup unless this flag is passed — and then prints a
-    warning. Host/Origin pinning still applies to every request; see the
+    warning. Host/Origin pinning still applies to every request (it is the
+    first middleware in the server's stack, ahead of routing); see the
     Security model section under Operations.
 
 -db string
@@ -747,6 +748,11 @@ shipped as-is:
 Verbosity: `--log-level debug|info|warn|error` (valid on every
 subcommand), falling back to the `LETSREVIEW_LOG` environment variable; an
 explicit flag wins, and the default is `info`.
+
+The server's Laravel application logs through this same handler (framework
+entries such as recovered panics carry the request attributes), so there is
+one stream and one format. Nothing is written to stdout for logging, which
+keeps `letsreview mcp` stdio output to protocol messages only.
 
 Scope: the server's diagnostics (boot repairs such as orphan-run recovery,
 branch sweep and run retention; store write failures; panic recovery)
