@@ -20,11 +20,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mohammed-io/letsreview/internal/framework"
 	"github.com/mohammed-io/letsreview/internal/gitdiff"
 	"github.com/mohammed-io/letsreview/internal/layergen"
 	"github.com/mohammed-io/letsreview/internal/runner"
 	"github.com/mohammed-io/letsreview/internal/server/pipeline"
 	"github.com/mohammed-io/letsreview/internal/store"
+	"go.laravel.com/routing"
 )
 
 // The committed placeholder keeps the server bootable before the first
@@ -49,9 +51,12 @@ const (
 )
 
 type Server struct {
-	mux    *http.ServeMux
-	store  *Store
-	static fs.FS
+	// mux registers the HTTP routes on the Laravel router (see routes).
+	mux router
+	// handler is the Laravel application that serves mux's routes.
+	handler http.Handler
+	store   *Store
+	static  fs.FS
 	// ownsDB is true when this Server opened its own *store.DB (New): the
 	// database then closes with the server. Stores handed in via
 	// NewWithStore stay owned by their caller.
@@ -726,7 +731,6 @@ func New(repoPath string, opts ...Option) (*Server, error) {
 // NewWithStore receives one.
 func newServer(static fs.FS) *Server {
 	return &Server{
-		mux:           http.NewServeMux(),
 		static:        static,
 		staleAfter:    defaultStaleAfter,
 		sweepInterval: defaultSweepInterval,
@@ -905,10 +909,11 @@ func (s *Server) ServeWithShutdown(ctx context.Context, listener net.Listener) e
 	}
 }
 
-// Handler returns the fully wrapped HTTP handler: routing plus the panic
-// recovery middleware (JSON 500 on /api/*, net/http default elsewhere).
+// Handler returns the fully wrapped HTTP handler: the Laravel application
+// that routes requests, plus the panic recovery middleware (JSON 500 on
+// /api/*, net/http default elsewhere).
 func (s *Server) Handler() http.Handler {
-	return withRecover(s.mux)
+	return withRecover(s.handler)
 }
 
 // guardedHandler pins the Host/Origin checks to the address the listener
@@ -925,7 +930,22 @@ func (s *Server) guardedHandler(ln net.Listener) http.Handler {
 	return withRequestGuards(host, port, s.Handler())
 }
 
+// routes builds the Laravel application with every HTTP route registered
+// through its router. A route that fails to register is a programming
+// error (conflicting or malformed pattern), so it panics the way
+// http.ServeMux does.
 func (s *Server) routes() {
+	handler, err := framework.New(func(route *routing.Router) {
+		s.mux = routeTable{route: route}
+		s.registerRoutes()
+	})
+	if err != nil {
+		panic(fmt.Sprintf("server: build HTTP routes: %v", err))
+	}
+	s.handler = handler
+}
+
+func (s *Server) registerRoutes() {
 	s.registerPullRoutes()
 	s.mux.HandleFunc("GET /api/health", s.health)
 	s.mux.HandleFunc("GET /api/status", s.status)
@@ -987,7 +1007,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/projects/{projectID}/change-stack/pipeline/stop", s.projectPipelineStop)
 	s.mux.HandleFunc("GET /api/projects/{projectID}/change-stack/pipeline/stream", s.projectPipelineStream)
 
-	s.mux.Handle("/", s.spaHandler())
+	// The SPA catch-all is written as a wildcard. Laravel's router answers a
+	// bare "/" pattern ahead of the 405 for a path another method owns, so
+	// "/" would turn unknown API paths into 405s instead of the SPA's 404s.
+	s.mux.Handle("/{path...}", s.spaHandler())
 }
 
 func WebStaticFS() (fs.FS, error) {
