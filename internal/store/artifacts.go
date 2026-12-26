@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -19,7 +20,7 @@ func (d *DB) SetRunArtifact(runRowID int64, kind string, content []byte) error {
 	if kind != ArtifactLayers && kind != ArtifactFindings {
 		return fmt.Errorf("store: unknown artifact kind %q", kind)
 	}
-	_, err := d.Exec(`
+	_, err := execRows(d.bind(context.Background()), `
 		INSERT INTO pipeline_artifacts (run_row_id, kind, json) VALUES (?, ?, ?)
 		ON CONFLICT(run_row_id, kind) DO UPDATE SET json = excluded.json, updated_at = unixepoch()
 	`, runRowID, kind, string(content))
@@ -32,14 +33,10 @@ func (d *DB) SetRunArtifact(runRowID int64, kind string, content []byte) error {
 // GetRunArtifact returns the stored artifact document for one run row, or
 // ErrNotFound.
 func (d *DB) GetRunArtifact(runRowID int64, kind string) ([]byte, error) {
-	var content string
-	err := d.QueryRow(
+	content, err := selectRow[string](d.bind(context.Background()),
 		`SELECT json FROM pipeline_artifacts WHERE run_row_id = ? AND kind = ?`,
 		runRowID, kind,
-	).Scan(&content)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
+	)
 	if err != nil {
 		return nil, fmt.Errorf("store: get %s artifact of run %d: %w", kind, runRowID, err)
 	}
