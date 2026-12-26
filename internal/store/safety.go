@@ -19,15 +19,6 @@ var ErrDatabaseLocked = errors.New("database in use")
 // database file; older ones are deleted after a successful snapshot.
 const maxSchemaBackups = 3
 
-// vacuumInto runs the VACUUM INTO snapshot statement. Package variable for
-// tests only (same injection pattern as migrationsFS): a failing snapshot
-// must abort the open, and tests need to simulate that without tampering
-// with filesystem permissions that would also break the driver's pragmas.
-var vacuumInto = func(d *DB, target string) error {
-	_, err := d.DB.Exec(`VACUUM INTO ?`, target)
-	return err
-}
-
 // lockPath is the single-owner lock sidecar of a database file.
 func lockPath(dbPath string) string { return dbPath + ".lock" }
 

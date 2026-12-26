@@ -22,7 +22,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -40,15 +39,13 @@ const EnvDB = "LETSREVIEW_DB"
 // single connection for it, so every query sees the same data.
 const memoryPath = ":memory:"
 
-// DB is a handle to the letsreview SQLite database. It embeds *sql.DB, so the
-// full database/sql surface (Query, Exec, Begin, ...) is available directly.
-// The pool is Laravel's (see Open): transactions take the write lock up front
-// and every connection enforces foreign keys with a busy timeout.
+// DB is a handle to the letsreview SQLite database. Its pool is Laravel's
+// (see Open): transactions take the write lock up front and every connection
+// enforces foreign keys with a busy timeout.
 //
 // A file-backed DB also holds the single-owner flock acquired by Open in
 // lock; Close releases it. In-memory DBs keep lock nil.
 type DB struct {
-	*sql.DB
 	conn   *db.DB
 	path   string
 	memory bool
@@ -92,7 +89,6 @@ func Open(path string) (*DB, error) {
 		return nil, fmt.Errorf("store: open %s: %w", resolved, err)
 	}
 	d.conn = conn
-	d.DB = conn.Pool()
 	if err := d.migrate(); err != nil {
 		d.Close()
 		return nil, err

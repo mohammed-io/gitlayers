@@ -283,3 +283,27 @@ CREATE UNIQUE INDEX idx_projects_path_branch ON projects(path, branch);
 
 CREATE INDEX idx_projects_path ON projects(path);
 
+-- GitHub inline review comments posted from a session: one row per dedup key.
+CREATE TABLE IF NOT EXISTS github_comment_deliveries (
+	dedup_key TEXT PRIMARY KEY,
+	project_id TEXT NOT NULL,
+	session_id TEXT NOT NULL,
+	comment_id TEXT NOT NULL,
+	repo_full_name TEXT NOT NULL,
+	pr_number INTEGER NOT NULL,
+	commit_id TEXT NOT NULL,
+	path TEXT NOT NULL,
+	side TEXT NOT NULL,
+	start_line INTEGER NOT NULL DEFAULT 0,
+	line INTEGER NOT NULL,
+	body TEXT NOT NULL,
+	status TEXT NOT NULL,
+	github_comment_id TEXT NOT NULL DEFAULT '',
+	html_url TEXT NOT NULL DEFAULT '',
+	error TEXT NOT NULL DEFAULT '',
+	attempts INTEGER NOT NULL DEFAULT 0,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_github_deliveries_session
+	ON github_comment_deliveries(session_id, comment_id);
