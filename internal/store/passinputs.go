@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -50,13 +51,15 @@ func (d *DB) AppendPassInputs(runRowID int64, pass string, inv PassInputs) error
 	if err != nil {
 		return fmt.Errorf("%s: encode args: %w", op, err)
 	}
-	tx, err := d.Begin()
-	if err != nil {
-		return fmt.Errorf("%s: %w", op, err)
-	}
-	defer tx.Rollback()
+	return d.inTx(func(ctx context.Context) error {
+		return appendPassInputs(ctx, op, runRowID, pass, inv, argsJSON)
+	})
+}
 
-	_, err = tx.Exec(`
+// appendPassInputs writes one capture inside the transaction ctx carries.
+func appendPassInputs(ctx context.Context, op string, runRowID int64, pass string, inv PassInputs, argsJSON []byte) error {
+	var err error
+	_, err = execRows(ctx, `
 		INSERT INTO pipeline_pass_inputs (run_row_id, pass, invocation, prompt, bin, args, dir, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (run_row_id, pass, invocation) DO UPDATE SET
@@ -77,14 +80,14 @@ func (d *DB) AppendPassInputs(runRowID int64, pass string, inv PassInputs) error
 		}
 		sum := sha256.Sum256([]byte(content))
 		sha := hex.EncodeToString(sum[:])
-		if _, err := tx.Exec(`
+		if _, err := execRows(ctx, `
 			INSERT INTO pipeline_input_blobs (run_row_id, sha256, content)
 			VALUES (?, ?, ?)
 			ON CONFLICT (run_row_id, sha256) DO NOTHING
 		`, runRowID, sha, content); err != nil {
 			return fmt.Errorf("%s: blob %s: %w", op, f.Name, err)
 		}
-		if _, err := tx.Exec(`
+		if _, err := execRows(ctx, `
 			INSERT INTO pipeline_pass_input_files (run_row_id, pass, invocation, name, size, truncated, sha256)
 			VALUES (?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (run_row_id, pass, invocation, name) DO UPDATE SET
@@ -95,9 +98,6 @@ func (d *DB) AppendPassInputs(runRowID int64, pass string, inv PassInputs) error
 			return fmt.Errorf("%s: file %s: %w", op, f.Name, err)
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("%s: %w", op, err)
-	}
 	return nil
 }
 
@@ -107,7 +107,8 @@ func (d *DB) AppendPassInputs(runRowID int64, pass string, inv PassInputs) error
 // dedupe.
 func (d *DB) GetPassInputs(runRowID int64, pass string) ([]PassInputs, error) {
 	const op = "store: get pass inputs"
-	rows, err := d.Query(`
+	ctx := d.bind(context.Background())
+	rows, err := selectRows[passInputRow](ctx, `
 		SELECT invocation, bin, args, dir, prompt
 		FROM pipeline_pass_inputs
 		WHERE run_row_id = ? AND pass = ?
@@ -116,17 +117,10 @@ func (d *DB) GetPassInputs(runRowID int64, pass string) ([]PassInputs, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}
-	defer rows.Close()
-
 	var out []PassInputs
-	for rows.Next() {
-		var inv PassInputs
-		var argsJSON string
-		if err := rows.Scan(&inv.Invocation, &inv.Bin, &argsJSON, &inv.Dir, &inv.Prompt); err != nil {
-			return nil, fmt.Errorf("%s: %w", op, err)
-		}
-		inv.Args = []string{}
-		if err := json.Unmarshal([]byte(argsJSON), &inv.Args); err != nil {
+	for _, r := range rows {
+		inv := PassInputs{Invocation: r.Invocation, Bin: r.Bin, Dir: r.Dir, Prompt: r.Prompt, Args: []string{}}
+		if err := json.Unmarshal([]byte(r.Args), &inv.Args); err != nil {
 			return nil, fmt.Errorf("%s: decode args: %w", op, err)
 		}
 		files, err := d.passInputFiles(runRowID, pass, inv.Invocation)
@@ -135,9 +129,6 @@ func (d *DB) GetPassInputs(runRowID int64, pass string) ([]PassInputs, error) {
 		}
 		inv.Files = files
 		out = append(out, inv)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("%s: %w", op, err)
 	}
 	if len(out) == 0 {
 		return nil, ErrNotFound
@@ -149,8 +140,8 @@ func (d *DB) GetPassInputs(runRowID int64, pass string) ([]PassInputs, error) {
 // deduped content, in staging order.
 func (d *DB) passInputFiles(runRowID int64, pass string, invocation int) ([]PassInputFile, error) {
 	const op = "store: get pass input files"
-	rows, err := d.Query(`
-		SELECT f.name, f.size, f.truncated, COALESCE(b.content, '')
+	rows, err := selectRows[passInputFileRow](d.bind(context.Background()), `
+		SELECT f.name, f.size, f.truncated, COALESCE(b.content, '') AS content
 		FROM pipeline_pass_input_files f
 		LEFT JOIN pipeline_input_blobs b
 		       ON b.run_row_id = f.run_row_id AND b.sha256 = f.sha256
@@ -160,23 +151,26 @@ func (d *DB) passInputFiles(runRowID int64, pass string, invocation int) ([]Pass
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}
-	defer rows.Close()
-
-	var files []PassInputFile
-	for rows.Next() {
-		var f PassInputFile
-		var truncated int
-		if err := rows.Scan(&f.Name, &f.Size, &truncated, &f.Content); err != nil {
-			return nil, fmt.Errorf("%s: %w", op, err)
-		}
-		f.Truncated = truncated != 0
-		files = append(files, f)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("%s: %w", op, err)
-	}
-	if files == nil {
-		files = []PassInputFile{}
+	files := make([]PassInputFile, 0, len(rows))
+	for _, r := range rows {
+		files = append(files, PassInputFile{Name: r.Name, Size: r.Size, Truncated: r.Truncated != 0, Content: r.Content})
 	}
 	return files, nil
+}
+
+// passInputRow scans a pipeline_pass_inputs row.
+type passInputRow struct {
+	Invocation int    `db:"invocation"`
+	Bin        string `db:"bin"`
+	Args       string `db:"args"`
+	Dir        string `db:"dir"`
+	Prompt     string `db:"prompt"`
+}
+
+// passInputFileRow scans one payload file joined with its deduped content.
+type passInputFileRow struct {
+	Name      string `db:"name"`
+	Size      int    `db:"size"`
+	Truncated int    `db:"truncated"`
+	Content   string `db:"content"`
 }
