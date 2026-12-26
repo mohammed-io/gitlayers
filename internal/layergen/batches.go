@@ -124,6 +124,12 @@ func (p *Pipeline) runBatches(ctx context.Context, runner AgentRunner, pass Pass
 	}
 	count()
 
+	// A lone batch has no sibling to collide with, so it keeps the runner
+	// itself and its live output stream. Concurrent batches each get a fork.
+	callRunner := runner
+	if len(queued) > 1 {
+		callRunner = forkRunner(runner)
+	}
 	slots := make(chan struct{}, batchLaunchSlots)
 	var wg sync.WaitGroup
 	for _, i := range queued {
@@ -139,7 +145,7 @@ func (p *Pipeline) runBatches(ctx context.Context, runner AgentRunner, pass Pass
 			defer func() { <-slots }()
 			task := tasks[i]
 			say(fmt.Sprintf("%s batch %s", pass, task.Label))
-			result, err := p.runBatch(ctx, forkRunner(runner), task, prompts[i])
+			result, err := p.runBatch(ctx, callRunner, task, prompts[i])
 			rec := BatchRecord{Key: keys[i], Label: task.Label, Status: batchDone, Result: result}
 			if err != nil {
 				rec = BatchRecord{Key: keys[i], Label: task.Label, Status: batchFailed, Error: err.Error()}

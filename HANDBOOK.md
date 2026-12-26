@@ -1110,7 +1110,25 @@ and its findings appear immediately. A pass with a failed batch is `failed`.
 `POST .../pipeline/retry` takes `{"pass": "review", "mode": "continue"}` to
 run only the batches without a successful result, or `"retry"` (the default)
 to discard them and run all. The pass list shows saved batches, such as `3/8`.
-Layering, summaries and diagrams are not batched this way.
+Every model step runs its calls through the same batch runner, which saves
+each batch under a key of its prompt, harness and model. A changed prompt,
+model or harness is a new batch, never a reused one.
+
+- **Security and code review** send one call per packed group of layers, up
+  to the window-sized budget. Several small layers share a call. Findings
+  from each finished batch are published at once, with IDs derived from the
+  finding's identity, so a re-publish updates rather than duplicates.
+- **Diagrams** send one call per layer part (agy: one call for all parts).
+- **Summaries (describe)** and **layering** are effectively single-batch: the
+  summaries merge against one grouping and overview, and the grouping is a
+  partition of the whole change, so neither can be split without losing that.
+  They still save their answer, so Continue reuses it.
+- **Dependency check (deps)** makes no model call and has no batches.
+
+A pass with some failed batches is `failed`, with the answered batches kept
+and counted (`batchesDone`/`batchesTotal` per pass in the snapshot). Continue
+is offered for it. Automatic recovery from a stalled pass continues rather
+than discards.
 
 ### Dependency check
 

@@ -47,18 +47,29 @@ func (LayeringPass) Run(ctx context.Context, env passEnv) error {
 	if err != nil {
 		return p.failPass(PassLayers, fmt.Errorf("stage layering index: %w", err))
 	}
-	prompt := renderRunPrompt(runner, st, layeringPrompt, map[string]string{
-		"__FILE_INDEX__": indexVal,
-	}, promptReadFiles(runner, indexVal)...)
-	prompt = withFileRefNotice(runner, prompt)
-	out, err := runner.Run(ctx, prompt)
-	if err != nil {
+	// Layering is one batch by design: the grouping is a partition of the
+	// whole change, so it cannot be split. It still runs through the batch
+	// runner, so a finished grouping is saved and a Continue reuses it.
+	results := p.runBatches(ctx, runner, PassLayers, []batchTask{{
+		Label: "whole change",
+		Prompt: func() (string, error) {
+			prompt := renderRunPrompt(runner, st, layeringPrompt, map[string]string{
+				"__FILE_INDEX__": indexVal,
+			}, promptReadFiles(runner, indexVal)...)
+			return withFileRefNotice(runner, prompt), nil
+		},
+		Decode: func(out string) (string, error) {
+			body, err := extractJSON(out)
+			if err != nil {
+				return "", err
+			}
+			return string(body), nil
+		},
+	}}, func(string) {})
+	if err := results[0].Err; err != nil {
 		return p.failPass(PassLayers, fmt.Errorf("%s pass: %w", PassLayers, err))
 	}
-	raw, err := extractJSON(out)
-	if err != nil {
-		return p.failPass(PassLayers, fmt.Errorf("%s pass: %w", PassLayers, err))
-	}
+	raw := []byte(results[0].Result)
 	grouping, err := DecodeGrouping(raw)
 	if err != nil {
 		return p.failPass(PassLayers, fmt.Errorf("layering pass produced invalid grouping output: %w", err))

@@ -55,22 +55,37 @@ func (DescribePass) Run(ctx context.Context, env passEnv) error {
 		return p.failPass(PassDescribe, fmt.Errorf("staged layers invalid: %w", err))
 	}
 	descJSON, describeWith, describeElided := describeContextJSON(string(bounded), p.manifest, hydrated)
-	payload, err := p.promptPayload(PassDescribe, runner, st, "describe-context.json", descJSON)
-	if err != nil {
-		return p.failPass(PassDescribe, fmt.Errorf("stage describe context: %w", err))
-	}
-	prompt := withFileRefNotice(runner, renderRunPrompt(runner, st, describePrompt, map[string]string{
-		"__DESCRIBE_CONTEXT__": payload,
-	}, promptReadFiles(runner, payload)...))
-	out, err := runner.Run(ctx, prompt)
+	// Describe is one batch by design: its summaries merge against the whole
+	// grouping and the run overview, so the change cannot be split without
+	// losing that. It still runs through the batch runner, so a finished
+	// answer is saved and a Continue reuses it.
+	results := p.runBatches(ctx, runner, PassDescribe, []batchTask{{
+		Label: "whole change",
+		Prompt: func() (string, error) {
+			payload, err := p.promptPayload(PassDescribe, runner, st, "describe-context.json", descJSON)
+			if err != nil {
+				return "", fmt.Errorf("stage describe context: %w", err)
+			}
+			return withFileRefNotice(runner, renderRunPrompt(runner, st, describePrompt, map[string]string{
+				"__DESCRIBE_CONTEXT__": payload,
+			}, promptReadFiles(runner, payload)...)), nil
+		},
+		Decode: func(out string) (string, error) {
+			body, err := extractJSON(out)
+			if err != nil {
+				return "", err
+			}
+			if _, err := DecodeDescribe(body); err != nil {
+				return "", fmt.Errorf("describe pass produced invalid output: %w", err)
+			}
+			return string(body), nil
+		},
+	}}, func(string) {})
 	p.emitCoverage(PassDescribe, describeWith, describeElided)
-	if err != nil {
+	if err := results[0].Err; err != nil {
 		return p.failPass(PassDescribe, fmt.Errorf("%s pass: %w", PassDescribe, err))
 	}
-	raw, err := extractJSON(out)
-	if err != nil {
-		return p.failPass(PassDescribe, fmt.Errorf("%s pass: %w", PassDescribe, err))
-	}
+	raw := []byte(results[0].Result)
 	described, err := DecodeDescribe(raw)
 	if err != nil {
 		return p.failPass(PassDescribe, fmt.Errorf("describe pass produced invalid output: %w", err))

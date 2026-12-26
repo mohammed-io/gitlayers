@@ -109,6 +109,34 @@ func mustBatches(t *testing.T, db *store.DB, runRow int64) []store.BatchRow {
 	return rows
 }
 
+// A single-batch step (describe) saves its one answer: a Continue after a
+// reopen calls nothing, and a Retry calls the harness again.
+func TestSingleBatchStepContinuesWithoutCallingAgain(t *testing.T) {
+	e := newRestartEnv(t)
+	seedFinishedRun(t, e)
+	if got := e.calls.of(layergen.PassDescribe); got != 1 {
+		t.Fatalf("describe after seed = %d, want 1", got)
+	}
+
+	db := e.open(t)
+	m := e.manager(db, e.template(nil))
+	if err := m.RetryPassMode(context.Background(), e.pid, layergen.PassDescribe, RetryContinue); err != nil {
+		t.Fatalf("continue: %v", err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if got := e.calls.of(layergen.PassDescribe); got != 1 {
+		t.Fatalf("describe after continue = %d, want still 1 (saved answer reused)", got)
+	}
+
+	if err := m.RetryPassMode(context.Background(), e.pid, layergen.PassDescribe, RetryFresh); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	waitFor(t, 10*time.Second, "describe invoked by retry", func() bool {
+		return e.calls.of(layergen.PassDescribe) == 2
+	})
+	m.CancelAllAndWait(10 * time.Second)
+}
+
 func TestRetryModeParsesContinueRetryAndDefault(t *testing.T) {
 	cases := map[string]RetryMode{"": RetryFresh, "retry": RetryFresh, "continue": RetryContinue}
 	for in, want := range cases {
