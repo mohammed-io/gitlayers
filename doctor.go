@@ -233,10 +233,9 @@ func doctorEffectivePasses(cmd *cobra.Command, cfg *config.Config) []doctorPass 
 }
 
 // doctorCheckDatabase opens the review store at the resolved tiers and
-// reports schema version, lock state, backups and file size, closing it
-// before returning. store.Open doubles as the version-match proof: a
-// database written by a newer letsreview is refused (ErrNewerSchema) and a
-// database owned by a running server fails fast (ErrDatabaseLocked).
+// reports migration state, lock state and file size, closing it
+// before returning. A database owned by a running server fails fast
+// (ErrDatabaseLocked).
 func doctorCheckDatabase(rep *doctorReport, cmd *cobra.Command, cfg config.Config) {
 	// Same tiers as the sweep/prune/mcp commands: --db > config [db].path >
 	// LETSREVIEW_DB > the store default (~/.letsreview/letsreview.db).
@@ -256,12 +255,6 @@ func doctorCheckDatabase(rep *doctorReport, cmd *cobra.Command, cfg config.Confi
 	db, err := store.Open(dbPath)
 	if err != nil {
 		switch {
-		case errors.Is(err, store.ErrNewerSchema):
-			rep.add(doctorCheck{
-				name:   "database",
-				detail: fmt.Sprintf("%s was written by a newer letsreview: %v", dbPath, err),
-				hint:   "upgrade the letsreview binary (an older binary must never guess at a newer schema)",
-			})
 		case errors.Is(err, store.ErrDatabaseLocked):
 			detail := fmt.Sprintf("%s is in use: %v", dbPath, err)
 			if pid, ok := lockHolderPID(dbPath); ok {
@@ -283,25 +276,12 @@ func doctorCheckDatabase(rep *doctorReport, cmd *cobra.Command, cfg config.Confi
 	}
 	defer db.Close()
 
-	detail := ""
-	ver, err := db.Version()
-	if err != nil {
-		detail = fmt.Sprintf("schema version unreadable (%v)", err)
-	} else {
-		// A successful Open IS the version match: guardSchema refuses any
-		// database whose schema outruns this binary's migration set.
-		detail = fmt.Sprintf("schema v%d (accepted by this binary)", ver)
-	}
+	// A successful Open means the pending migrations applied cleanly.
+	detail := "schema migrated"
 	if db.InMemory() {
 		detail += ", in-memory database"
 	} else {
 		detail += ", lock acquired (no other holder)"
-	}
-	backups, _ := filepath.Glob(dbPath + ".backup-*")
-	if len(backups) > 0 {
-		detail += fmt.Sprintf(", %d pre-migration backup(s) (newest %s)", len(backups), filepath.Base(backups[len(backups)-1]))
-	} else {
-		detail += ", no backups yet (written automatically before each migration)"
 	}
 	detail += fmt.Sprintf(", size on disk %s", formatBytes(dbFileSize(dbPath)))
 	rep.add(doctorCheck{name: "database", ok: true, detail: detail})

@@ -45,7 +45,7 @@ func addComment(t *testing.T, db *DB, id, sessionID, projectID, body string, cre
 }
 
 func TestReviewRefreshKeepsOnlyUnchangedHunks(t *testing.T) {
-	db := openAt(t, ":memory:", nil)
+	db := openAt(t, ":memory:")
 	pid, bid := seedProjectBranch(t, db, "/repos/sessions", "main")
 	createSession(t, db, pid, bid, "before")
 	for _, h := range []string{"unchanged", "modified"} {
@@ -69,7 +69,7 @@ func TestReviewRefreshKeepsOnlyUnchangedHunks(t *testing.T) {
 }
 
 func TestSessionRoundTripDefaultsAndDiffUpdate(t *testing.T) {
-	db := openAt(t, ":memory:", nil)
+	db := openAt(t, ":memory:")
 	pid, bid := seedProjectBranch(t, db, "/repos/sessions", "main")
 
 	want := Session{
@@ -167,7 +167,7 @@ func TestSessionRoundTripDefaultsAndDiffUpdate(t *testing.T) {
 }
 
 func TestCreateSessionRejectsEmptyID(t *testing.T) {
-	db := openAt(t, ":memory:", nil)
+	db := openAt(t, ":memory:")
 	pid, bid := seedProjectBranch(t, db, "/repos/sess-id", "main")
 	if _, err := db.CreateSession(Session{ProjectID: pid, BranchID: bid}); err == nil {
 		t.Fatal("CreateSession with empty id succeeded, want error")
@@ -175,7 +175,7 @@ func TestCreateSessionRejectsEmptyID(t *testing.T) {
 }
 
 func TestCommentsLifecycleOrderingAndResolve(t *testing.T) {
-	db := openAt(t, ":memory:", nil)
+	db := openAt(t, ":memory:")
 	pid, bid := seedProjectBranch(t, db, "/repos/comments", "main")
 	sid := createSession(t, db, pid, bid, "sess-c")
 
@@ -267,7 +267,7 @@ func TestCommentsLifecycleOrderingAndResolve(t *testing.T) {
 }
 
 func TestListCommentsByProjectNewestFirst(t *testing.T) {
-	db := openAt(t, ":memory:", nil)
+	db := openAt(t, ":memory:")
 	pid, bid := seedProjectBranch(t, db, "/repos/history", "main")
 	s1 := createSession(t, db, pid, bid, "sess-1")
 	s2 := createSession(t, db, pid, bid, "sess-2")
@@ -294,7 +294,7 @@ func TestListCommentsByProjectNewestFirst(t *testing.T) {
 }
 
 func TestSummariesAnchorsAndDefaults(t *testing.T) {
-	db := openAt(t, ":memory:", nil)
+	db := openAt(t, ":memory:")
 	pid, bid := seedProjectBranch(t, db, "/repos/summaries", "main")
 	runRow := seedRun(t, db, pid, bid, "cccc0001", base)
 
@@ -357,7 +357,7 @@ func TestSummariesAnchorsAndDefaults(t *testing.T) {
 }
 
 func TestExplanationsAndRequests(t *testing.T) {
-	db := openAt(t, ":memory:", nil)
+	db := openAt(t, ":memory:")
 	pid, bid := seedProjectBranch(t, db, "/repos/expl", "main")
 	sid := createSession(t, db, pid, bid, "sess-e")
 
@@ -450,7 +450,7 @@ func TestExplanationsAndRequests(t *testing.T) {
 }
 
 func TestReviewWireJSONMatchesServerShapes(t *testing.T) {
-	db := openAt(t, ":memory:", nil)
+	db := openAt(t, ":memory:")
 	pid, bid := seedProjectBranch(t, db, "/repos/wire", "main")
 	sid := createSession(t, db, pid, bid, "sess-w")
 
@@ -486,7 +486,8 @@ func TestReviewWireJSONMatchesServerShapes(t *testing.T) {
 }
 
 func TestEventsReplayAfterRestart(t *testing.T) {
-	db := openAt(t, ":memory:", nil)
+	path := filepath.Join(t.TempDir(), "events.db")
+	db := openAt(t, path)
 	pid, bid := seedProjectBranch(t, db, "/repos/events", "main")
 	sid := createSession(t, db, pid, bid, "sess-ev")
 
@@ -508,10 +509,12 @@ func TestEventsReplayAfterRestart(t *testing.T) {
 		}
 	}
 
-	// Simulated restart: a second handle onto the same shared-cache memory
-	// database reads the persisted rows exactly as a reopened process
-	// would.
-	restarted, err := Open(":memory:")
+	// Simulated restart: close the database and reopen the same file, which
+	// reads the persisted rows exactly as a restarted process would.
+	if err := db.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	restarted, err := Open(path)
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
@@ -556,17 +559,17 @@ func TestEventsReplayAfterRestart(t *testing.T) {
 	}
 
 	// Empty payload defaults to the empty object; junk is rejected.
-	seq, err := db.PublishEvent(EventReview, pid, sid, nil)
+	seq, err := restarted.PublishEvent(EventReview, pid, sid, nil)
 	if err != nil {
 		t.Fatalf("publish empty payload: %v", err)
 	}
-	if _, err := db.PublishEvent(EventReview, pid, sid, json.RawMessage("{oops")); err == nil {
+	if _, err := restarted.PublishEvent(EventReview, pid, sid, json.RawMessage("{oops")); err == nil {
 		t.Fatal("publish invalid payload succeeded, want error")
 	}
-	if _, err := db.PublishEvent("", pid, sid, nil); err == nil {
+	if _, err := restarted.PublishEvent("", pid, sid, nil); err == nil {
 		t.Fatal("publish without type succeeded, want error")
 	}
-	last, err := db.ListEvents(pid, seq-1)
+	last, err := restarted.ListEvents(pid, seq-1)
 	if err != nil {
 		t.Fatalf("get last event: %v", err)
 	}
@@ -576,7 +579,7 @@ func TestEventsReplayAfterRestart(t *testing.T) {
 }
 
 func TestSubmitReviewAtomicAndPartialFailure(t *testing.T) {
-	db := openAt(t, ":memory:", nil)
+	db := openAt(t, ":memory:")
 	pid, bid := seedProjectBranch(t, db, "/repos/submit", "main")
 	sid := createSession(t, db, pid, bid, "sess-sub")
 
@@ -690,7 +693,7 @@ func TestResolvedSurvivesReopen(t *testing.T) {
 }
 
 func TestBranchDeletionSurvival(t *testing.T) {
-	db := openAt(t, ":memory:", nil)
+	db := openAt(t, ":memory:")
 	pid, bid := seedProjectBranch(t, db, "/repos/branch-delete", "feature")
 	runRow := seedRun(t, db, pid, bid, "dddd0001", base)
 	sid := createSession(t, db, pid, bid, "sess-b")
@@ -774,7 +777,7 @@ func TestReviewNotFoundSentinels(t *testing.T) {
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			db := openAt(t, ":memory:", nil)
+			db := openAt(t, ":memory:")
 			if err := tt.call(db); !errors.Is(err, ErrNotFound) {
 				t.Fatalf("%s = %v, want ErrNotFound", tt.name, err)
 			}
@@ -817,7 +820,7 @@ func TestReviewCheckConstraints(t *testing.T) {
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			db := openAt(t, ":memory:", nil)
+			db := openAt(t, ":memory:")
 			err := tt.exec(db)
 			if err == nil {
 				t.Fatalf("%s: CHECK constraint not enforced", tt.name)

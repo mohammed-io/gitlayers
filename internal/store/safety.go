@@ -4,21 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
-	"time"
-
-	"github.com/mohammed-io/letsreview/internal/version"
 )
-
-// ErrNewerSchema is returned by Open when the database on disk was written
-// by a newer letsreview: MAX(migrations.version) exceeds the newest version
-// in the binary's embedded migration set. Opening is refused before anything
-// is applied — an older binary must never guess at a schema it cannot know.
-// Callers (doctor, the CLI) match it with errors.Is.
-var ErrNewerSchema = errors.New("database written by a newer letsreview")
 
 // ErrDatabaseLocked is returned by Open when another letsreview process
 // still holds the database's single-owner lock (the server that opened it
@@ -96,113 +84,4 @@ func readOwnerPID(f *os.File) (int, bool) {
 		return 0, false
 	}
 	return pid, true
-}
-
-// guardSchema refuses to open a database written by a newer letsreview and
-// snapshots the database before pending migrations run. Both checks are
-// skipped for the in-memory database (always fresh, never shared between
-// processes). current is the on-disk MAX(migrations.version) (0 on a fresh
-// database), known the newest version in the embedded migration set.
-func guardSchema(d *DB, current, known int64) error {
-	if d.memory {
-		return nil
-	}
-	if current > known {
-		return fmt.Errorf("store: %w: database was written by a newer letsreview (binary %s knows schema %d, database is at schema %d); upgrade the binary",
-			ErrNewerSchema, version.Version, known, current)
-	}
-	if current > 0 && current < known {
-		return d.backupBeforeUpgrade(current)
-	}
-	return nil
-}
-
-// backupBeforeUpgrade snapshots the database with VACUUM INTO before any
-// pending migration runs, then rotates old snapshots. A failure here is
-// fatal for Open: never migrate without the snapshot.
-func (d *DB) backupBeforeUpgrade(current int64) error {
-	target := freeBackupTarget(d.path, current)
-	if err := vacuumInto(d, target); err != nil {
-		return fmt.Errorf("store: pre-migration backup %s: %w (refusing to migrate without a snapshot)", target, err)
-	}
-	// VACUUM INTO creates the file with the driver's default mode; keep
-	// snapshots as restrictive as the database file itself.
-	if err := os.Chmod(target, 0o600); err != nil {
-		return fmt.Errorf("store: pre-migration backup %s: %w", target, err)
-	}
-	pruneSchemaBackups(d.path, maxSchemaBackups)
-	return nil
-}
-
-// freeBackupTarget returns the first unused <db>.backup-<version>-<ts>
-// name, walking the timestamp forward on a same-second collision so
-// VACUUM INTO (which refuses existing targets) always gets a free path.
-func freeBackupTarget(dbPath string, schemaVersion int64) string {
-	ts := time.Now().Unix()
-	for {
-		target := fmt.Sprintf("%s.backup-%d-%d", dbPath, schemaVersion, ts)
-		if _, err := os.Stat(target); os.IsNotExist(err) {
-			return target
-		}
-		ts++
-	}
-}
-
-// pruneSchemaBackups keeps the newest keep files matching
-// <db>.backup-<version>-<timestamp> and deletes the rest. Anything else in
-// the directory — including files that merely start with the prefix — is
-// never touched.
-func pruneSchemaBackups(dbPath string, keep int) {
-	matches, err := filepath.Glob(dbPath + ".backup-*")
-	if err != nil {
-		return
-	}
-	prefix := dbPath + ".backup-"
-	type backup struct {
-		path    string
-		version int64
-		ts      int64
-	}
-	var found []backup
-	for _, m := range matches {
-		version, ts, ok := parseBackupName(prefix, m)
-		if !ok {
-			continue
-		}
-		found = append(found, backup{path: m, version: version, ts: ts})
-	}
-	// Newest first: timestamp, then schema version (a higher version is
-	// always snapshotted later, which settles same-second ties).
-	sort.Slice(found, func(i, j int) bool {
-		if found[i].ts != found[j].ts {
-			return found[i].ts > found[j].ts
-		}
-		return found[i].version > found[j].version
-	})
-	if len(found) <= keep {
-		return
-	}
-	for _, b := range found[keep:] {
-		_ = os.Remove(b.path)
-	}
-}
-
-// parseBackupName splits a backup name <prefix><version>-<timestamp> into
-// its numeric parts, validating both so unrelated files sharing the prefix
-// are never deleted.
-func parseBackupName(prefix, path string) (version, ts int64, ok bool) {
-	rest := strings.TrimPrefix(path, prefix)
-	dash := strings.LastIndex(rest, "-")
-	if dash < 0 {
-		return 0, 0, false
-	}
-	ts, err := strconv.ParseInt(rest[dash+1:], 10, 64)
-	if err != nil {
-		return 0, 0, false
-	}
-	version, err = strconv.ParseInt(rest[:dash], 10, 64)
-	if err != nil {
-		return 0, 0, false
-	}
-	return version, ts, true
 }

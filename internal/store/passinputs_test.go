@@ -11,7 +11,7 @@ import (
 // content per run by sha256, replace a re-captured invocation (retry), and
 // cascade away with their run row.
 func TestPassInputsRoundTripDedupeAndCascade(t *testing.T) {
-	db := openFile(t, nil)
+	db := openFile(t)
 	projectID, branchID := seedProjectBranch(t, db, t.TempDir(), "main")
 	rowID := seedRun(t, db, projectID, branchID, "runinputs1", time.Now())
 

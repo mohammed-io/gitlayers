@@ -25,8 +25,8 @@ func openStores(t *testing.T) []struct {
 		name string
 		db   *DB
 	}{
-		{"memory", openAt(t, ":memory:", nil)},
-		{"file", openFile(t, nil)},
+		{"memory", openAt(t, ":memory:")},
+		{"file", openFile(t)},
 	}
 }
 
@@ -71,31 +71,9 @@ func seedRunWithState(t *testing.T, db *DB, projectID string, branchID int64, ru
 	return id
 }
 
-func TestSchemaAppliedFromEmbeddedFS(t *testing.T) {
-	db := openAt(t, ":memory:", nil)
+func TestSchemaObjectsCreatedFromEmbeddedScript(t *testing.T) {
+	db := openAt(t, ":memory:")
 
-	if got := mustVersion(t, db); got != 11 {
-		t.Fatalf("Version() = %d, want 11 (0001 + v2 ensure + v3 pass logs + v4 run content + v5 identity + v6 pass inputs + v7 review canvas + v8 pass states + v10 question answers + v11 pipeline batches)", got)
-	}
-	var name string
-	if err := db.QueryRow(`SELECT name FROM migrations WHERE version = 1`).Scan(&name); err != nil {
-		t.Fatalf("read migrations row: %v", err)
-	}
-	if name != "0001_init.sql" {
-		t.Fatalf("migrations.name = %q, want 0001_init.sql", name)
-	}
-	if err := db.QueryRow(`SELECT name FROM migrations WHERE version = 2`).Scan(&name); err != nil {
-		t.Fatalf("read v2 migrations row: %v", err)
-	}
-	if name != "0002_go" {
-		t.Fatalf("migrations.name = %q, want 0002_go", name)
-	}
-	if err := db.QueryRow(`SELECT name FROM migrations WHERE version = 3`).Scan(&name); err != nil {
-		t.Fatalf("read v3 migrations row: %v", err)
-	}
-	if name != "0003_pass_logs.sql" {
-		t.Fatalf("migrations.name = %q, want 0003_pass_logs.sql", name)
-	}
 	for _, obj := range []struct{ kind, name string }{
 		{"table", "projects"},
 		{"table", "branches"},
@@ -173,7 +151,7 @@ func TestForeignKeyCascades(t *testing.T) {
 }
 
 func TestCheckConstraints(t *testing.T) {
-	db := openAt(t, ":memory:", nil)
+	db := openAt(t, ":memory:")
 
 	tests := []struct {
 		name string
@@ -289,7 +267,7 @@ func TestUpdatePipelineRunState(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db := openAt(t, ":memory:", nil)
+			db := openAt(t, ":memory:")
 			pid, bid := seedProjectBranch(t, db, "/repos/state", "main")
 			rowID := seedRunWithState(t, db, pid, bid, "dddd0001", tt.from, tt.fromPID)
 
@@ -344,7 +322,7 @@ func TestUpdatePipelineRunState(t *testing.T) {
 	}
 
 	t.Run("missing row is ErrNotFound", func(t *testing.T) {
-		db := openAt(t, ":memory:", nil)
+		db := openAt(t, ":memory:")
 		err := db.UpdatePipelineRunState(424242, RunSuccessful)
 		if !errors.Is(err, ErrNotFound) {
 			t.Fatalf("error = %v, want ErrNotFound", err)
@@ -543,7 +521,7 @@ func TestUpsertBranchIdempotent(t *testing.T) {
 }
 
 func TestProjectTouchAndState(t *testing.T) {
-	db := openAt(t, ":memory:", nil)
+	db := openAt(t, ":memory:")
 
 	p1, _, err := db.UpsertProject("/repos/a", "main", ProjectActive)
 	if err != nil {
@@ -602,7 +580,7 @@ func TestProjectTouchAndState(t *testing.T) {
 }
 
 func TestCreateRunDefaultsAndRoundTrip(t *testing.T) {
-	db := openAt(t, ":memory:", nil)
+	db := openAt(t, ":memory:")
 	pid, bid := seedProjectBranch(t, db, "/repos/runs", "main")
 
 	rowID, err := db.CreatePipelineRun(PipelineRun{
@@ -727,7 +705,7 @@ func TestCreateRunDefaultsAndRoundTrip(t *testing.T) {
 // API only — output capture, then running → errored — exactly as the
 // harness adapter will.
 func TestTransitionFromLiveSQLite(t *testing.T) {
-	db := openFile(t, nil)
+	db := openFile(t)
 	pid, bid := seedProjectBranch(t, db, "/repos/live", "main")
 	rowID := seedRun(t, db, pid, bid, "aaaa0002", base)
 

@@ -186,3 +186,10 @@ func scanProjectRow(row *sql.Rows) (Project, error) {
 	p.LastPing = time.Unix(ping, 0).UTC()
 	return p, nil
 }
+
+// projectIdentity hashes the identity tuple. NUL cannot appear in a
+// filesystem path, so the derivation is unambiguous.
+func projectIdentity(path, branch string) string {
+	sum := md5.Sum([]byte(path + "\x00" + branch))
+	return hex.EncodeToString(sum[:])
+}

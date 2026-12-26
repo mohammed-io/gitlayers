@@ -636,7 +636,7 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 		Long: "Check the local letsreview setup and print one PASS/FAIL line per check\n" +
 			"with a fix hint for every failure. Checks: config files (global + project\n" +
 			"when <repo> is given, with the effective harness/model per pass), the\n" +
-			"review database (schema version, single-owner lock, backups, size), the\n" +
+			"review database (migration state, single-owner lock, size), the\n" +
 			"pass harnesses on PATH, the running server (/api/health), and the\n" +
 			"environment (git, ~/.letsreview permissions). Exits 0 only when every\n" +
 			"check passes.\n\n" +

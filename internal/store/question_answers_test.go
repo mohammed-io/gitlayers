@@ -7,7 +7,7 @@ import (
 // The describe pass's ACP session must round-trip per (project, diff, pass),
 // a later run on the same diff replaces it, and an unknown diff finds nothing.
 func TestPassACPSessionUpsertAndLookup(t *testing.T) {
-	db := openFile(t, nil)
+	db := openFile(t)
 	projectID, _ := seedProjectBranch(t, db, t.TempDir(), "main")
 
 	if _, ok, err := db.GetPassACPSession(projectID, "diff-1", "describe"); err != nil || ok {
@@ -43,7 +43,7 @@ func TestPassACPSessionUpsertAndLookup(t *testing.T) {
 // The answer outcome persists per explanation request: forked flag and
 // failure message survive a re-read, and a later write replaces them.
 func TestHunkQuestionOutcomeRoundTrip(t *testing.T) {
-	db := openFile(t, nil)
+	db := openFile(t)
 	if _, ok, err := db.GetHunkQuestionOutcome("req-1"); err != nil || ok {
 		t.Fatalf("empty lookup: ok=%v err=%v", ok, err)
 	}

@@ -7,7 +7,7 @@ import (
 )
 
 func TestHunkDecisionLifecycleAndCascade(t *testing.T) {
-	db := openAt(t, ":memory:", nil)
+	db := openAt(t, ":memory:")
 	pid, bid := seedProjectBranch(t, db, "/repos/decisions", "main")
 	sid := createSession(t, db, pid, bid, "sess-decisions")
 	linked, err := db.AddComment(Comment{
@@ -79,7 +79,7 @@ func TestHunkDecisionLifecycleAndCascade(t *testing.T) {
 }
 
 func TestCommentAppliedAndVerification(t *testing.T) {
-	db := openAt(t, ":memory:", nil)
+	db := openAt(t, ":memory:")
 	pid, bid := seedProjectBranch(t, db, "/repos/verify", "main")
 	sid := createSession(t, db, pid, bid, "sess-verify")
 
@@ -147,7 +147,7 @@ func TestCommentAppliedAndVerification(t *testing.T) {
 }
 
 func TestExplanationHunkFieldsRoundTrip(t *testing.T) {
-	db := openAt(t, ":memory:", nil)
+	db := openAt(t, ":memory:")
 	pid, bid := seedProjectBranch(t, db, "/repos/questions", "main")
 	sid := createSession(t, db, pid, bid, "sess-q")
 

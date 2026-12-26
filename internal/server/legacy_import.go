@@ -69,9 +69,6 @@ func importLegacyRepo(db *store.DB, repoPath string, explicitFindings string) {
 	if len(projects) > 0 {
 		return // not an empty database: nothing to import
 	}
-	if version, err := db.Version(); err != nil || version < 1 {
-		return // schema not ready (or unreadable): skip silently
-	}
 	projectID, err := store.ProjectID(repoPath, gitdiff.Branch(context.Background(), repoPath))
 	if err != nil {
 		return
