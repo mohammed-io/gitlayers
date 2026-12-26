@@ -57,7 +57,7 @@ GOCACHE=/private/tmp/letsreview-gocache go build .
 - First CLI process owns HTTP server.
 - Later CLI processes register extra repos with same server and heartbeat.
 - UI shows live working tree diff; pipeline status streams via SSE with 2s polling fallback.
-- All state persists in SQLite at `~/.letsreview/letsreview.db` (`--db`/config/`LETSREVIEW_DB` override): projects, branches, pipeline runs, sessions, summaries, comments, explanations, events. Deleting a branch cascades its pipeline data; comment history survives (session/branch linkage NULLed, branch_name snapshot kept).
+- All state persists in SQLite at `~/.letsreview/letsreview-v2.db` (`--db`/config/`LETSREVIEW_DB` override): projects, branches, pipeline runs, sessions, summaries, comments, explanations, events. Deleting a branch cascades its pipeline data; comment history survives (session/branch linkage NULLed, branch_name snapshot kept).
 - Submit review sends only unresolved comments to MCP agent.
 - Agent reads approved comments via `get_feedback` and closes them via `mark_feedback_applied`; feedback goes stale on diff change or a newer review.
 

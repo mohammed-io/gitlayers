@@ -238,7 +238,7 @@ func doctorEffectivePasses(cmd *cobra.Command, cfg *config.Config) []doctorPass 
 // (ErrDatabaseLocked).
 func doctorCheckDatabase(rep *doctorReport, cmd *cobra.Command, cfg config.Config) {
 	// Same tiers as the sweep/prune/mcp commands: --db > config [db].path >
-	// LETSREVIEW_DB > the store default (~/.letsreview/letsreview.db).
+	// LETSREVIEW_DB > the store default (~/.letsreview/letsreview-v2.db).
 	dbPath := flagString(cmd, "db")
 	if dbPath == "" {
 		dbPath = cfg.DB.Path

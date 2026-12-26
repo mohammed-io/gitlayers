@@ -960,7 +960,7 @@ func TestInitEndToEnd(t *testing.T) {
 		t.Fatalf("config.Load on written config: %v", err)
 	}
 	if cfg.Server.Addr != "127.0.0.1:55492" ||
-		cfg.DB.Path != filepath.Join(home, ".letsreview", "letsreview.db") ||
+		cfg.DB.Path != filepath.Join(home, ".letsreview", "letsreview-v2.db") ||
 		cfg.Harness.Name != "agy" || cfg.Harness.Model != "gemini-3.8-flash-low" ||
 		cfg.Harness.Timeout != "30m" || cfg.SecondOpinion.Mode != "off" {
 		t.Errorf("loaded config = %+v, want the documented defaults", cfg)

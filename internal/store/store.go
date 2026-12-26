@@ -8,7 +8,7 @@
 //
 // Open resolves its argument in this order: an explicit path wins; otherwise
 // the LETSREVIEW_DB environment variable; otherwise the default
-// ~/.letsreview/letsreview.db. The directory is created 0700 when missing and
+// ~/.letsreview/letsreview-v2.db. The directory is created 0700 when missing and
 // the database file is kept 0600. The special path ":memory:" (or
 // LETSREVIEW_DB=:memory:) opens a shared-cache in-memory database capped to a
 // single pooled connection, which is useful for ephemeral stores and tests.
@@ -60,7 +60,7 @@ type DB struct {
 // database applies nothing.
 //
 // An empty path falls back to EnvDB and then to
-// ~/.letsreview/letsreview.db. ":memory:" opens an in-memory database.
+// ~/.letsreview/letsreview-v2.db. ":memory:" opens an in-memory database.
 //
 // File-backed databases take an exclusive non-blocking flock on
 // "<db path>.lock" and hold it until Close. A second opener fails fast with an
@@ -107,12 +107,15 @@ func Open(path string) (*DB, error) {
 }
 
 // sqliteURL maps a resolved path to a Laravel SQLite URL. Absolute paths
-// become sqlite:///abs/path; memoryPath becomes sqlite::memory:.
+// become sqlite:///abs/path; memoryPath becomes sqlite::memory:. Every
+// connection runs with synchronous=NORMAL: in WAL mode it stays durable
+// across application crashes and only a power loss can drop the last commits.
 func sqliteURL(path string) string {
+	const params = "?_pragma=synchronous(NORMAL)"
 	if path == memoryPath {
-		return "sqlite::memory:"
+		return "sqlite::memory:" + params
 	}
-	return "sqlite://" + path
+	return "sqlite://" + path + params
 }
 
 // Close closes the database and releases the single-owner lock.
@@ -138,7 +141,7 @@ func (d *DB) Path() string { return d.path }
 func (d *DB) InMemory() bool { return d.memory }
 
 // resolvePath maps an empty path to EnvDB and then to the default
-// ~/.letsreview/letsreview.db. Non-empty paths are returned unchanged.
+// ~/.letsreview/letsreview-v2.db. Non-empty paths are returned unchanged.
 func resolvePath(path string) (string, error) {
 	if path != "" {
 		return path, nil
@@ -150,7 +153,7 @@ func resolvePath(path string) (string, error) {
 	if err != nil || strings.TrimSpace(home) == "" {
 		return "", fmt.Errorf("store: no database path (set %s or pass a path): %w", EnvDB, err)
 	}
-	return filepath.Join(home, ".letsreview", "letsreview.db"), nil
+	return filepath.Join(home, ".letsreview", "letsreview-v2.db"), nil
 }
 
 // prepareFile creates the database parent directory (0700) when missing and

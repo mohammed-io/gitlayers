@@ -68,7 +68,7 @@ func tableExists(t *testing.T, db *DB, name string) bool {
 }
 
 func TestOpenFreshFile(t *testing.T) {
-	db := openFile(t, "nested", "letsreview.db")
+	db := openFile(t, "nested", "letsreview-v2.db")
 	path := db.Path()
 
 	assertFileMode(t, path, 0o600)
@@ -106,6 +106,7 @@ func TestPragmasAppliedOnOpen(t *testing.T) {
 		{"journal_mode", "wal"},
 		{"busy_timeout", "5000"},
 		{"foreign_keys", "1"},
+		{"synchronous", "1"}, // NORMAL
 	}
 	for _, tt := range tests {
 		t.Run(tt.pragma, func(t *testing.T) {
@@ -237,7 +238,7 @@ func TestResolvePath(t *testing.T) {
 		},
 		{
 			name: "default under home",
-			path: "", home: home, env: "", want: filepath.Join(home, ".letsreview", "letsreview.db"),
+			path: "", home: home, env: "", want: filepath.Join(home, ".letsreview", "letsreview-v2.db"),
 		},
 		{
 			name: "no path, no env, no home",

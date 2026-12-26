@@ -171,7 +171,7 @@ Available flags:
 
 -db string
     SQLite database file for the review store. Precedence: --db, then the
-    config [db].path, then LETSREVIEW_DB, then ~/.letsreview/letsreview.db.
+    config [db].path, then LETSREVIEW_DB, then ~/.letsreview/letsreview-v2.db.
     ":memory:" opens an ephemeral in-memory database.
 
 -open
@@ -630,7 +630,7 @@ Examples:
 Deletes review data for branches that no longer exist in their repos (see
 [Branch sweep](#branch-sweep-gone-branches) for the full semantics). The
 database is resolved like `mcp`: `--db`, then config `[db].path`, then
-`LETSREVIEW_DB`, then `~/.letsreview/letsreview.db`.
+`LETSREVIEW_DB`, then `~/.letsreview/letsreview-v2.db`.
 
 ```sh
 letsreview sweep                        # dry run: lists candidates, deletes nothing
@@ -648,7 +648,7 @@ are fully merged into their base (`main`, else `master`).
 Applies the pipeline-run retention policy (see
 [Run retention](#run-retention-prune) for the full semantics). The database
 is resolved exactly like `sweep`: `--db`, then config `[db].path`, then
-`LETSREVIEW_DB`, then `~/.letsreview/letsreview.db`.
+`LETSREVIEW_DB`, then `~/.letsreview/letsreview-v2.db`.
 
 ```sh
 letsreview prune                        # dry run: per-project candidate counts, deletes nothing
@@ -691,7 +691,7 @@ Checks, in order:
   compiled default. A missing global config fails the check (run
   `letsreview init -g`); a missing project config is only a note.
 - **database** — opens the resolved store (`--db` > config `[db].path` >
-  `LETSREVIEW_DB` > `~/.letsreview/letsreview.db`) and closes it again.
+  `LETSREVIEW_DB` > `~/.letsreview/letsreview-v2.db`) and closes it again.
   A successful open means the schema is migrated; the check also reports
   the single-owner lock state (a database held by a running server fails
   with the holder's pid and the join hint) and the file size.
@@ -789,7 +789,7 @@ verbatim):
 addr = "127.0.0.1:55492"          # host:port the web UI listens on
 
 [db]
-path = "~/.letsreview/letsreview.db"  # ~ expands; ":memory:" = ephemeral
+path = "~/.letsreview/letsreview-v2.db"  # ~ expands; ":memory:" = ephemeral
 
 # Shared defaults for every pipeline pass (layers, describe, security,
 # review).
@@ -849,7 +849,7 @@ Key reference:
 | Key | Applies to | Meaning |
 | --- | --- | --- |
 | `server.addr` | `letsreview <repo>`, `mcp`, `findings`, `comments` | Listen/connect address. Empty keeps `127.0.0.1:55492`. A `--addr` flag wins. |
-| `db.path` | review store | SQLite file; `~` expands, `:memory:` gives an ephemeral database. The server opens it at startup — `--db` outranks this key; an empty value defers to `LETSREVIEW_DB`, then `~/.letsreview/letsreview.db`. |
+| `db.path` | review store | SQLite file; `~` expands, `:memory:` gives an ephemeral database. The server opens it at startup — `--db` outranks this key; an empty value defers to `LETSREVIEW_DB`, then `~/.letsreview/letsreview-v2.db`. |
 | `harness.name` / `harness.model` | all five pipeline passes | Shared harness + model default. Harness must be one the pipeline can sandbox (`agy`, `codex`, `opencode`); anything else fails closed at launch, exactly like an unsupported flag value. |
 | `harness.reasoning` | all five passes | Reasoning effort; empty means the harness default. Validated per harness like `--reasoning`. |
 | `harness.timeout` | all five passes | Per-pass bound as a Go duration (`"30m"`). Invalid durations are rejected. |
@@ -1868,7 +1868,7 @@ discipline for SQLite). What happens on `-a` depends on the address:
 - If nothing listens, the MCP server starts an embedded HTTP server on the
   address, UI included. That embedded server owns the configured review
   database — `--db` > config `[db].path` > `LETSREVIEW_DB` >
-  `~/.letsreview/letsreview.db` — so sessions and reviews written in this
+  `~/.letsreview/letsreview-v2.db` — so sessions and reviews written in this
   mode survive restarts like any server-owned data. An explicit path that
   cannot be opened is a hard error, never a silent fallback.
 
@@ -2500,7 +2500,7 @@ The server resolves the database file in this order:
 1. `--db` flag: `letsreview ~/repo --db /path/to/review.db`
 2. config `[db].path` (`~` expands; `:memory:` gives an ephemeral database)
 3. `LETSREVIEW_DB` environment variable
-4. default: `~/.letsreview/letsreview.db`
+4. default: `~/.letsreview/letsreview-v2.db`
 
 The directory is created with `0700` and the file kept `0600`. The schema is
 created by one migration, `0001_init`, which runs the complete schema script
@@ -2647,7 +2647,7 @@ order (details in [Database location](#database-location)):
 1. `--db` flag
 2. config `[db].path`
 3. `LETSREVIEW_DB` environment variable
-4. default: `~/.letsreview/letsreview.db`
+4. default: `~/.letsreview/letsreview-v2.db`
 
 **No automatic snapshots.** The binary does not write backup files. Keep
 your own copies of the database if you need one.
@@ -2658,7 +2658,7 @@ and the graceful close checkpoints the WAL so the `.db` file alone is
 complete. Then copy the file, or use the sqlite3 CLI:
 
 ```sh
-sqlite3 ~/.letsreview/letsreview.db ".backup '/backups/letsreview-$(date +%F).db'"
+sqlite3 ~/.letsreview/letsreview-v2.db ".backup '/backups/letsreview-$(date +%F).db'"
 ```
 
 A plain file copy **while the server runs** is not a reliable backup:
@@ -2685,7 +2685,7 @@ pid and the join hint:
 
 ```txt
 database in use by another letsreview process (pid 12345) — stop the
-server or join it with `letsreview -a <addr>` (~/.letsreview/letsreview.db)
+server or join it with `letsreview -a <addr>` (~/.letsreview/letsreview-v2.db)
 ```
 
 Enforced everywhere a letsreview process opens the file:
@@ -2723,7 +2723,7 @@ names the cause, and the file is left unchanged. Point `--db` or
 Read the applied migrations with:
 
 ```sh
-sqlite3 ~/.letsreview/letsreview.db \
+sqlite3 ~/.letsreview/letsreview-v2.db \
   "SELECT migration, batch FROM migrations ORDER BY id;"
 ```
 

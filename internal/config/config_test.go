@@ -242,7 +242,7 @@ func TestLoadUnknownKeyIsHardError(t *testing.T) {
 }
 
 func TestLoadExpandsHomeInDBPath(t *testing.T) {
-	home := withGlobal(t, "[db]\npath = \"~/.letsreview/letsreview.db\"\n")
+	home := withGlobal(t, "[db]\npath = \"~/.letsreview/letsreview-v2.db\"\n")
 	t.Setenv("HOME", home)
 	repo := withProject(t, "[db]\npath = \"~/data/reviews.db\"\n")
 
@@ -290,7 +290,7 @@ func TestDefaultTOMLDecodesCleanly(t *testing.T) {
 	if cfg.Server.Addr != "127.0.0.1:55492" {
 		t.Errorf("addr = %q", cfg.Server.Addr)
 	}
-	if cfg.DB.Path != filepath.Join(home, ".letsreview", "letsreview.db") {
+	if cfg.DB.Path != filepath.Join(home, ".letsreview", "letsreview-v2.db") {
 		t.Errorf("db.path = %q", cfg.DB.Path)
 	}
 	if cfg.Harness.Name != "agy" || cfg.Harness.Model != "gemini-3.8-flash-low" {

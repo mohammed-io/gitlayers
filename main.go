@@ -323,7 +323,7 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 
 	rootCmd.Flags().StringP("addr", "a", defaultAddr, "address to listen on")
 	rootCmd.Flags().Bool("allow-remote", false, "allow binding a non-loopback address (the local server has no authentication)")
-	rootCmd.Flags().String("db", "", "SQLite database file (default: config [db].path, then LETSREVIEW_DB, then ~/.letsreview/letsreview.db)")
+	rootCmd.Flags().String("db", "", "SQLite database file (default: config [db].path, then LETSREVIEW_DB, then ~/.letsreview/letsreview-v2.db)")
 	rootCmd.Flags().Bool("open", false, "open browser automatically (opt-in; default is silent)")
 	rootCmd.Flags().String("layers-json", "", "layer grouping JSON (layers-output.json) — groups the diff into capability layers")
 	rootCmd.Flags().String("findings-json", "", "findings JSON (findings-output.json) — findings, diagrams and blast radius")
@@ -481,7 +481,7 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 			}
 			addr := resolveAddr(cmd, &cfg)
 			// The embedded server's database: --db flag > config [db].path >
-			// LETSREVIEW_DB > the store default (~/.letsreview/letsreview.db).
+			// LETSREVIEW_DB > the store default (~/.letsreview/letsreview-v2.db).
 			dbPath := flagString(cmd, "db")
 			if dbPath == "" {
 				dbPath = cfg.DB.Path
@@ -498,7 +498,7 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 		},
 	}
 	mcpCmd.Flags().StringP("addr", "a", defaultAddr, "address to listen on")
-	mcpCmd.Flags().String("db", "", "SQLite database for the embedded server (default: config [db].path, then LETSREVIEW_DB, then ~/.letsreview/letsreview.db)")
+	mcpCmd.Flags().String("db", "", "SQLite database for the embedded server (default: config [db].path, then LETSREVIEW_DB, then ~/.letsreview/letsreview-v2.db)")
 
 	stopCmd := &cobra.Command{
 		Use:   "stop",
@@ -552,7 +552,7 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 				return err
 			}
 			// Same database tiers as the mcp command: --db > config [db].path >
-			// LETSREVIEW_DB > the store default (~/.letsreview/letsreview.db).
+			// LETSREVIEW_DB > the store default (~/.letsreview/letsreview-v2.db).
 			dbPath := flagString(cmd, "db")
 			if dbPath == "" {
 				dbPath = cfg.DB.Path
@@ -568,7 +568,7 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 			return runSweep(cmd.OutOrStdout(), dbPath, live, merged)
 		},
 	}
-	sweepCmd.Flags().String("db", "", "SQLite database file (default: config [db].path, then LETSREVIEW_DB, then ~/.letsreview/letsreview.db)")
+	sweepCmd.Flags().String("db", "", "SQLite database file (default: config [db].path, then LETSREVIEW_DB, then ~/.letsreview/letsreview-v2.db)")
 	sweepCmd.Flags().Bool("live", false, "perform the sweep (the default is a dry run that only reports)")
 	sweepCmd.Flags().Bool("merged", false, "also sweep branches that exist but are fully merged into main/master")
 
@@ -623,7 +623,7 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 			return runPrune(cmd.OutOrStdout(), dbPath, live, keep, days, vacuum)
 		},
 	}
-	pruneCmd.Flags().String("db", "", "SQLite database file (default: config [db].path, then LETSREVIEW_DB, then ~/.letsreview/letsreview.db)")
+	pruneCmd.Flags().String("db", "", "SQLite database file (default: config [db].path, then LETSREVIEW_DB, then ~/.letsreview/letsreview-v2.db)")
 	pruneCmd.Flags().Bool("dry-run", true, "report what would be deleted without touching the database (the default)")
 	pruneCmd.Flags().Bool("live", false, "perform the prune (overrides --dry-run)")
 	pruneCmd.Flags().Int("keep", server.DefaultRunKeep, "always keep the newest N runs per project")
@@ -641,7 +641,7 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 			"environment (git, ~/.letsreview permissions). Exits 0 only when every\n" +
 			"check passes.\n\n" +
 			"The database check opens the resolved store (--db > config [db].path >\n" +
-			"LETSREVIEW_DB > ~/.letsreview/letsreview.db) and closes it again; while\n" +
+			"LETSREVIEW_DB > ~/.letsreview/letsreview-v2.db) and closes it again; while\n" +
 			"a letsreview server owns the database the check reports the holder's\n" +
 			"pid and the join hint instead.",
 		Args: cobra.MaximumNArgs(1),
@@ -661,7 +661,7 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 			return runDoctor(cmd, cmd.OutOrStdout(), repo)
 		},
 	}
-	doctorCmd.Flags().String("db", "", "SQLite database file (default: config [db].path, then LETSREVIEW_DB, then ~/.letsreview/letsreview.db)")
+	doctorCmd.Flags().String("db", "", "SQLite database file (default: config [db].path, then LETSREVIEW_DB, then ~/.letsreview/letsreview-v2.db)")
 	doctorCmd.Flags().StringP("addr", "a", defaultAddr, "address of the running letsreview server")
 
 	statusCmd := &cobra.Command{
@@ -923,7 +923,7 @@ func runServer(ctx context.Context, stdout io.Writer, addr string, repoPath stri
 	// Automatic generation on open/join follows --generate-layers.
 	opts = append(opts, server.WithAutoGenerate(generate))
 	// The server owns the SQLite database: flag > config [db].path, else the
-	// store's own tiers (LETSREVIEW_DB, then ~/.letsreview/letsreview.db).
+	// store's own tiers (LETSREVIEW_DB, then ~/.letsreview/letsreview-v2.db).
 	opts = append(opts, server.WithDBPath(dbPath))
 	app, err := server.New(absRepo, opts...)
 	if err != nil {

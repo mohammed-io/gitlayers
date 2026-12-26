@@ -260,7 +260,7 @@ type eventWaiter struct {
 func NewStore() *Store {
 	dir, err := os.MkdirTemp("", "letsreview-store-")
 	if err == nil {
-		if db, dbErr := store.Open(filepath.Join(dir, "letsreview.db")); dbErr == nil {
+		if db, dbErr := store.Open(filepath.Join(dir, "letsreview-v2.db")); dbErr == nil {
 			return &Store{db: db, waiters: map[string][]eventWaiter{}}
 		}
 	}
@@ -275,7 +275,7 @@ func NewStore() *Store {
 
 // NewStoreAtPath opens a Store at an explicit database location. An empty
 // path falls through store.Open's own tiers (LETSREVIEW_DB, then the
-// default ~/.letsreview/letsreview.db) — the full resolution the `letsreview
+// default ~/.letsreview/letsreview-v2.db) — the full resolution the `letsreview
 // mcp` embedded owner wants. Unlike NewStore, a failed open is an error:
 // an explicit path that cannot be opened must surface, not silently
 // degrade to throwaway state.
@@ -298,7 +298,7 @@ func (s *Store) Path() string {
 }
 
 // DefaultStorePath resolves the store's implicit location: LETSREVIEW_DB
-// when set, otherwise ~/.letsreview/letsreview.db. Commands that must show
+// when set, otherwise ~/.letsreview/letsreview-v2.db. Commands that must show
 // or pass on a concrete path (the mcp embedded owner) use it instead of
 // relying on an empty store.Open argument.
 func DefaultStorePath() (string, error) {
@@ -309,7 +309,7 @@ func DefaultStorePath() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve home directory: %w", err)
 	}
-	return filepath.Join(home, ".letsreview", "letsreview.db"), nil
+	return filepath.Join(home, ".letsreview", "letsreview-v2.db"), nil
 }
 
 // reviewEventPayload is the JSON stored in events.payload. Review carries
@@ -819,7 +819,7 @@ func (s *Server) initRunner() {
 
 // WithDBPath points the server at a SQLite database file. The path is
 // resolved by internal/store: empty means LETSREVIEW_DB, then the default
-// ~/.letsreview/letsreview.db; ":memory:" opens the ephemeral database.
+// ~/.letsreview/letsreview-v2.db; ":memory:" opens the ephemeral database.
 func WithDBPath(path string) Option {
 	return func(s *Server) { s.dbPath = &path }
 }

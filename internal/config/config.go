@@ -48,7 +48,7 @@ type DB struct {
 	// Path is the SQLite database file. A leading ~ expands to the home
 	// directory and ":memory:" opens an ephemeral in-memory database.
 	// Empty defers to internal/store's own resolution (LETSREVIEW_DB env,
-	// then ~/.letsreview/letsreview.db).
+	// then ~/.letsreview/letsreview-v2.db).
 	Path string `toml:"path"`
 }
 
@@ -331,7 +331,7 @@ func DefaultTOML() string {
 addr = "127.0.0.1:55492"          # host:port the web UI listens on
 
 [db]
-path = "~/.letsreview/letsreview.db"  # ~ expands; ":memory:" = ephemeral
+path = "~/.letsreview/letsreview-v2.db"  # ~ expands; ":memory:" = ephemeral
 
 # Shared defaults for every pipeline pass (layers, describe, security,
 # review).
