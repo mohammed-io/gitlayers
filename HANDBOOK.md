@@ -39,6 +39,8 @@ From repo root:
 go build -o letsreview .
 ```
 
+On macOS this links the desktop window (cgo, Cocoa and WebKit through Wails); it needs Xcode Command Line Tools. `CGO_ENABLED=0 go build .` on macOS, and any Linux or Windows build, produces the CLI without `letsreview desktop` (see [Desktop window](#desktop-window-letsreview-desktop)).
+
 During sandboxed/local dev, use writable Go cache if needed:
 
 ```sh
@@ -151,6 +153,26 @@ reviewing /path/to/git/repo
 ```
 
 Open URL in browser. Running without arguments shows help.
+
+### Desktop window (`letsreview desktop`)
+
+```sh
+letsreview desktop [<repo>]   # <repo> defaults to the current directory
+```
+
+Shows the same web UI as the browser in a native window (Wails v3, WebKit on macOS). It accepts every flag of `letsreview <repo>` (`--addr`, `--db`, `--generate-layers`, the harness flags, …) and follows the same runtime model:
+
+- If no server owns the address, the process starts one. The window loads `http://<addr>/#/project/<id>/overview`.
+- If a server already owns the address, the process joins it as a project and heartbeats until the window closes. Closing a joining window does not stop the other server; the project expires on the server after its heartbeats stop.
+- Closing the window of the process that owns the server shuts that server down gracefully (pipelines are cancelled, the store closes, the pid entry is removed). Ctrl-C or SIGTERM closes the window the same way.
+- The server keeps its guarantees: loopback-only binding (non-loopback needs `--allow-remote`), the Host/Origin guard, and the SSE status stream. The window is a WebView pointed at that server, not a separate process with its own origin rules.
+
+Platform support is set by the build, not the command:
+
+- macOS builds with cgo (default for `go install` on a Mac with Xcode Command Line Tools, and the `darwin` release binaries) open the window.
+- Linux, Windows, and macOS builds with `CGO_ENABLED=0` exit with an error before starting any server, and print the browser command to use instead. Linux and CI builds therefore need no GTK or WebKit headers.
+
+`scripts/release.sh build darwin <arch>` keeps cgo on; every other target stays `CGO_ENABLED=0`. Because cgo does not cross-compile for macOS from Linux, the release workflow builds the darwin binaries on a macOS runner.
 
 ## CLI Flags
 

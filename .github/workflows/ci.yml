@@ -112,14 +112,54 @@ jobs:
       - name: go build with fresh web/dist embedded
         run: go build .
 
-  release:
-    name: Release (${{ github.ref_name }})
+  # The desktop window links Cocoa and WebKit through cgo, so the macOS
+  # desktop build and its tests run on a real Mac runner.
+  desktop-macos:
+    name: Desktop (macOS cgo build and tests)
+    needs: changes
+    if: >-
+      needs.changes.outputs.go == 'true' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+      - name: go build with cgo (plain go build, no extra flags)
+        run: go build .
+      - name: go test -run Desktop
+        run: go test -count=1 -run Desktop .
+
+  # Binaries are built per platform, then one job publishes them all.
+  # darwin needs cgo, which cannot cross-compile from Linux, so darwin
+  # targets build on macOS runners.
+  release-build:
+    name: Build ${{ matrix.os }}/${{ matrix.arch }}
     needs: [go, web]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            os: linux
+            arch: amd64
+          - runner: ubuntu-latest
+            os: linux
+            arch: arm64
+          - runner: macos-latest
+            os: darwin
+            arch: arm64
+          - runner: macos-latest
+            os: darwin
+            arch: amd64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -137,14 +177,32 @@ jobs:
         run: |
           npm ci
           npm run build
-      - name: Build binaries (darwin/arm64, darwin/amd64, linux/arm64, linux/amd64)
+      - name: Build ${{ matrix.os }}/${{ matrix.arch }}
         env:
           RELEASE_COMMIT: ${{ github.sha }}
         run: |
           mkdir -p dist
-          for platform in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64; do
-            ./scripts/release.sh build "${platform%/*}" "${platform#*/}" dist "${GITHUB_REF_NAME}"
-          done
+          ./scripts/release.sh build "${{ matrix.os }}" "${{ matrix.arch }}" dist "${GITHUB_REF_NAME}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: letsreview-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/letsreview-*
+          if-no-files-found: error
+
+  release:
+    name: Release (${{ github.ref_name }})
+    needs: release-build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: letsreview-*
+          path: dist
+          merge-multiple: true
       - name: SHA256 checksums
         working-directory: dist
         run: shasum -a 256 letsreview-* > SHA256SUMS
