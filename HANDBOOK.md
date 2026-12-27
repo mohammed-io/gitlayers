@@ -562,6 +562,7 @@ declared per harness in `HarnessCaps.PromptDelivery` (QALAMIO-61):
 | agy | `fileRef` | Bulky payloads stage as `0600` files under `inputs/`; the prompt carries `@inputs/<name>` references the agent reads with file tools (`--add-dir` scopes it). The assembled prompt rides `-p` inline. |
 | codex | `stdin` | The full rendered prompt pipes to the child's stdin — `codex exec` appends it as a `<stdin>` block — and the command line never carries prompt bytes. |
 | opencode | `attach` | The full rendered prompt stages as one `0600` file (`inputs/prompt-<pass>.txt`); argv is `run -m <model> --format json -f <file> "<tiny pointer>"`. |
+| claude | `stdin` + staged reads | Prompt transport is ACP text, as for codex. Payloads past the 16KB slot budget stage as `0600` files under `inputs/` and the prompt carries `@inputs/<name>` references, which claude's Read tool opens inside the run workspace (the ACP client allows `read` permission requests there). Claude is the only `stdin` harness with `StagedFileReads`. |
 | (any, small) | `inline` | A payload slot that fits the inline slot budget (16KB) rides the prompt on every harness — staging (and the model's file-read round trip) buys nothing for a small file index. |
 
 The budget rules bound the bytes that actually carry the prompt: an
@@ -573,11 +574,33 @@ of ARG_MAX. Because the mandatory output schema sits before the context
 placeholders (QALAMIO-62), a silently truncated relay would lose evidence
 and never the contract.
 
+Every model step also has a context budget (`singleCallBudget`): the
+record budget review batching packs to for the harness's remembered
+context window (384 KiB when unknown, up to 1 MiB on large windows), plus
+16 KiB of template overhead. `runBatches` checks every rendered prompt
+against it and fails that batch loudly rather than sending it. The
+single-call steps degrade to fit instead of failing:
+
+- **Layering** keeps the full file index while it fits. An oversized
+  index becomes an abridged object, one file per line, that lists *every*
+  changed file with its id, path, status, added/deleted counts, and hunk
+  ranges (`"start-end"`, suffix `t` for test-only). Its `note` says what
+  was abridged. On a `StagedFileReads` harness the full index (with diffs)
+  is staged as `inputs/layering-index.json` and the note names it for
+  selective reads. If the abridged list still does not fit, files group
+  under their directory, collapsing toward the root until it does. Hunk
+  ranges are dropped there because the layering answer names file ids
+  only. Only a budget too small for even the root-grouped list fails.
+- **Describe** trims per-file hunk sketches to fit. Files keep their id,
+  layer, and title. Reserved room keeps every file's id line, and the
+  coverage line reports the trimmed files as elided.
+
 The shared policy contains a `__READ_FILE_EXCEPTIONS__` placeholder,
-filled separately for every invocation with its exact staged paths — for
-`fileRef` only: stdin and attach deliveries hand the model the bytes
-directly, so their policy grants no payload file reads. Each `fileRef`
-invocation also receives readable snapshots of Git-visible
+filled separately for every invocation with its exact staged paths. Only
+harnesses with `StagedFileReads` (agy, claude) receive payload read grants;
+codex and opencode get the bytes directly, so their policy grants no
+payload file reads. A prompt carries the file-read notice only when it
+holds a granted `@inputs/` reference. Each `fileRef` invocation also receives readable snapshots of Git-visible
 Markdown files under `inputs/documents/`, preserving repository paths.
 Document paths are relative to the harness working directory
 (`inputs/documents/` on agy/opencode; `documents/` on codex).

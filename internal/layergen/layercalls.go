@@ -45,7 +45,7 @@ func (p *Pipeline) layerPassPrompt(runner AgentRunner, st stagedRun, pass PassNa
 		values = append(values, value)
 	}
 	prompt := renderRunPrompt(runner, st, tmpl, map[string]string{"__LAYER_JSONL__": strings.Join(values, "\n")}, promptReadFiles(runner, values...)...)
-	return withFileRefNotice(runner, prompt), nil
+	return withFileRefNotice(runner, prompt, values...), nil
 }
 
 // layerInputName keeps the pass, stable layer ID, and readable layer title in
@@ -85,13 +85,13 @@ func layerInputName(pass PassName, batch layerJSONLBatch) string {
 // into one prompt exceeds provider request limits.
 func (p *Pipeline) layerBatchPrompt(runner AgentRunner, st stagedRun, pass PassName, tmpl string, batch layerJSONLBatch) (string, error) {
 	name := layerInputName(pass, batch)
-	ref, err := stagePromptPayload(st, name, batch.JSONL)
-	if err != nil {
+	if _, err := stagePromptPayload(st, name, batch.JSONL); err != nil {
 		return "", err
 	}
 	p.notePromptPayload(pass, name, batch.JSONL)
-	prompt := renderRunPrompt(runner, st, tmpl, map[string]string{"__LAYER_JSONL__": string(batch.JSONL)}, promptReadFiles(runner, ref)...)
-	return withFileRefNotice(runner, prompt), nil
+	// The records ride inline (the staged copy is the audit record), so
+	// this prompt grants no payload read and carries no file-read notice.
+	return renderRunPrompt(runner, st, tmpl, map[string]string{"__LAYER_JSONL__": string(batch.JSONL)}), nil
 }
 
 func (p *Pipeline) collectLayerCandidates(ctx context.Context, runner AgentRunner, st stagedRun, pass PassName, tmpl string) ([]Candidate, int, error) {

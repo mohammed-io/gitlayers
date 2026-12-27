@@ -84,6 +84,10 @@ func (p *Pipeline) runBatches(ctx context.Context, runner AgentRunner, pass Pass
 			results[i] = batchResult{Err: fmt.Errorf("staging failed: %w", err)}
 			continue
 		}
+		if err := checkPromptBudget(runner, prompt); err != nil {
+			results[i] = batchResult{Err: fmt.Errorf("%s %s: %w", pass, task.Label, err)}
+			continue
+		}
 		prompts[i] = prompt
 		keys[i] = batchKey(prompt, harness, model)
 	}

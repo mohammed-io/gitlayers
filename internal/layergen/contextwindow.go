@@ -102,6 +102,25 @@ func reviewBatchBudget(runner AgentRunner) (budget int, window int, known bool) 
 	return capForDelivery(batchBudgetForWindow(window, known), runner), window, known
 }
 
+// singleCallBudget is the inline byte budget for the payloads of one model
+// call that cannot be split (layering, describe): the same record budget
+// review batching packs to for this harness and model.
+func singleCallBudget(runner AgentRunner) int {
+	budget, _, _ := reviewBatchBudget(runner)
+	return budget
+}
+
+// checkPromptBudget refuses a rendered prompt past the context budget: the
+// payload budget plus the template overhead. Every model step renders
+// through runBatches, so this one check guards all of them.
+func checkPromptBudget(runner AgentRunner, prompt string) error {
+	limit := singleCallBudget(runner) + promptOverheadBytes
+	if len(prompt) > limit {
+		return fmt.Errorf("rendered prompt is %d KiB, over the %d KiB context budget", len(prompt)>>10, limit>>10)
+	}
+	return nil
+}
+
 // runnerIdentity names the harness and model a runner will invoke, the key
 // its context window is remembered under. Runners that are not harness
 // configs (test fakes) have no identity.

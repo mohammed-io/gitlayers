@@ -85,6 +85,14 @@ func isAgyRunner(r AgentRunner) bool {
 	return ok && caps.PromptDelivery == PromptFileRef
 }
 
+// canReadStagedFiles reports whether r's harness can read the payload files
+// staged under the run directory (HarnessCaps.StagedFileReads). Only these
+// harnesses receive @inputs references; everything else gets payloads inline.
+func canReadStagedFiles(r AgentRunner) bool {
+	caps, ok := runnerCaps(r)
+	return ok && caps.StagedFileReads
+}
+
 // innerRunner unwraps runners that decorate another runner (loggedRunner
 // records pass logs around the resolved adapter) so harness detection
 // always sees the concrete adapter that will execute.
@@ -117,18 +125,20 @@ func stagePromptPayload(st stagedRun, name string, content []byte) (string, erro
 // promptPayload returns the placeholder value for one bulky prompt slot —
 // the single place that branches on delivery (QALAMIO-61):
 //
-//   - fileRef harnesses (agy) stage slots past maxInlineSlotBytes as 0600
-//     files and get an @inputs/<name> reference back; smaller slots ride
-//     inline because staging (and the model's file-read round trip) buys
-//     nothing for a small payload;
-//   - stdin (codex) and attach (opencode) harnesses receive the whole
-//     rendered prompt directly, so every slot rides inline inside it.
+//   - harnesses that can read staged files (agy, claude: StagedFileReads)
+//     stage slots past maxInlineSlotBytes as 0600 files and get an
+//     @inputs/<name> reference back; smaller slots ride inline because
+//     staging (and the model's file-read round trip) buys nothing for a
+//     small payload;
+//   - the others (codex, opencode) receive every slot inline inside the
+//     rendered prompt; the layering and describe steps abridge oversized
+//     payloads to the context budget (see layerindex.go, describe).
 //
 // Either way the payload registers under the calling pass (QALAMIO-65) so
 // the pass's next harness invocation captures it in the input inspector —
 // an inlined payload never touches the filesystem, yet the model saw it.
 func (p *Pipeline) promptPayload(pass PassName, r AgentRunner, st stagedRun, name string, content []byte) (string, error) {
-	if caps, ok := runnerCaps(r); ok && caps.PromptDelivery == PromptFileRef && len(content) > maxInlineSlotBytes {
+	if canReadStagedFiles(r) && len(content) > maxInlineSlotBytes {
 		ref, err := stagePromptPayload(st, name, content)
 		if err != nil {
 			return "", err
@@ -145,8 +155,7 @@ func (p *Pipeline) promptPayload(pass PassName, r AgentRunner, st stagedRun, nam
 // Direct delivery (stdin, attach) grants no file reads, even if source
 // contains @references: the harness received the bytes themselves.
 func promptReadFiles(r AgentRunner, refs ...string) []string {
-	caps, ok := runnerCaps(r)
-	if !ok || caps.PromptDelivery != PromptFileRef {
+	if !canReadStagedFiles(r) {
 		return nil
 	}
 	var files []string
@@ -158,13 +167,13 @@ func promptReadFiles(r AgentRunner, refs ...string) []string {
 	return files
 }
 
-// withFileRefNotice appends the file-read notice when the prompt's
-// payloads ride @-references (fileRef delivery, agy). Stdin and attach
-// deliveries receive the content directly, so they need no notice — and
-// none may claim otherwise.
-func withFileRefNotice(r AgentRunner, prompt string) string {
-	caps, ok := runnerCaps(r)
-	if !ok || caps.PromptDelivery != PromptFileRef {
+// withFileRefNotice appends the file-read notice only when the prompt
+// actually carries a granted @-reference: refs are the values the caller
+// rendered into the prompt, and only @inputs/ references on a harness with
+// StagedFileReads count. Inline payloads and direct delivery get no notice,
+// and none may claim otherwise.
+func withFileRefNotice(r AgentRunner, prompt string, refs ...string) string {
+	if len(promptReadFiles(r, refs...)) == 0 {
 		return prompt
 	}
 	return prompt + fileRefNotice

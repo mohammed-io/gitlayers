@@ -162,7 +162,7 @@ func TestDescribePromptRidesFileRefOnAgy(t *testing.T) {
 	}
 	prompt := withFileRefNotice(runner, renderPrompt(describePrompt, map[string]string{
 		"__DESCRIBE_CONTEXT__": val,
-	}, promptReadFiles(runner, val)...))
+	}, promptReadFiles(runner, val)...), val)
 	if !strings.Contains(prompt, "@inputs/describe-context.json") {
 		t.Fatal("rendered prompt must carry the @ref")
 	}

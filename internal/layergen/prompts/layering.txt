@@ -9,12 +9,15 @@ or output format.
 
 The file index is authoritative and complete: every changed file with its
 Go-assigned id (file-1, file-2, ...), exact path, status, added/deleted
-counts, its full diff section, and its `hunks` list (each hunk's new-file
-line `range` and `test_file: true/false` — true only when the entire hunk
-is test code: test files and test-only hunks inside other files). Each
-entry's `diff` field is the raw unified diff for that file — read it and
-group from the diff content, paths, and statuses. Use file ids only; never
-invent ids. You do not compute counts, statuses, or totals — the host
+counts, and its `hunks` list (each hunk's new-file line `range` and
+`test_file: true/false` — true only when the entire hunk is test code: test
+files and test-only hunks inside other files). Full entries also carry a
+`diff` field with the raw unified diff for that file; read it and group from
+the diff content, paths, and statuses. If the index is an object with a
+`note`, it is abridged to fit your context: the note says how its entries
+are encoded (hunks as "start-end", a trailing "t" for test-only) and where
+the full entries live, if anywhere. Every changed file is listed either
+way, so group the whole list. Use file ids only; never invent ids. You do not compute counts, statuses, or totals — the host
 hydrates them and overwrites any duplicated value. A later pass describes
 each change; keep this response minimal so it stays fast on large diffs.
 

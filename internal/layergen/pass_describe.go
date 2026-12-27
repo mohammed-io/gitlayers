@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,7 +55,7 @@ func (DescribePass) Run(ctx context.Context, env passEnv) error {
 	if err != nil {
 		return p.failPass(PassDescribe, fmt.Errorf("staged layers invalid: %w", err))
 	}
-	descJSON, describeWith, describeElided := describeContextJSON(string(bounded), p.manifest, hydrated)
+	descJSON, describeWith, describeElided := describeContextJSONWithin(string(bounded), p.manifest, hydrated, singleCallBudget(runner))
 	// Describe is one batch by design: its summaries merge against the whole
 	// grouping and the run overview, so the change cannot be split without
 	// losing that. It still runs through the batch runner, so a finished
@@ -68,7 +69,7 @@ func (DescribePass) Run(ctx context.Context, env passEnv) error {
 			}
 			return withFileRefNotice(runner, renderRunPrompt(runner, st, describePrompt, map[string]string{
 				"__DESCRIBE_CONTEXT__": payload,
-			}, promptReadFiles(runner, payload)...)), nil
+			}, promptReadFiles(runner, payload)...), payload), nil
 		},
 		Decode: func(out string) (string, error) {
 			body, err := extractJSON(out)
@@ -133,6 +134,15 @@ type sketchEntry struct {
 // empty hunks list — logs, generated dumps, budget drops), so the pass can
 // report what the model actually saw (QALAMIO-62).
 func describeContextJSON(bounded string, m DiffManifest, hydrated *changestack.LayersJSON) (jsonBytes []byte, withContent, elided int) {
+	return describeContextJSONWithin(bounded, m, hydrated, math.MaxInt)
+}
+
+// describeContextJSONWithin is describeContextJSON bounded to budget bytes.
+// Files that would overflow it keep their id, layer, and title but drop their
+// hunk sketch, so the elided count reports them exactly as the coverage line
+// does. Entries sit one per line so a reader's line cap sees whole files.
+func describeContextJSONWithin(bounded string, m DiffManifest, hydrated *changestack.LayersJSON, budget int) (jsonBytes []byte, withContent, elided int) {
+	const closing = len("\n]")
 	titleOf := make(map[int]string, len(hydrated.Layers))
 	descOf := make(map[int]string, len(hydrated.Layers))
 	layerOf := make(map[string]int)
@@ -155,9 +165,11 @@ func describeContextJSON(bounded string, m DiffManifest, hydrated *changestack.L
 	for i := range sketches {
 		sketchByID[sketches[i].ID] = &sketches[i]
 	}
-	var b strings.Builder
-	b.WriteString("[")
-	first := true
+	type describeItem struct {
+		head   string
+		sketch []json.RawMessage
+	}
+	var items []describeItem
 	for _, f := range gitdiff.ParseUnified(bounded) {
 		if f.Path == "" {
 			continue
@@ -166,33 +178,36 @@ func describeContextJSON(bounded string, m DiffManifest, hydrated *changestack.L
 		if !ok {
 			continue
 		}
-		if !first {
-			b.WriteString(",")
-		}
-		first = false
 		lid := layerOf[f.Path]
-		fmt.Fprintf(&b, `{"id":%s,"layer":%d,"layerTitle":%s,"layerDescription":%s,"hunks":`,
-			quoteJSON(mf.ID), lid, quoteJSON(titleOf[lid]), quoteJSON(descOf[lid]))
-		hunks := 0
+		item := describeItem{head: fmt.Sprintf(`{"id":%s,"layer":%d,"layerTitle":%s,"layerDescription":%s,"hunks":`,
+			quoteJSON(mf.ID), lid, quoteJSON(titleOf[lid]), quoteJSON(descOf[lid]))}
 		if sk, ok := sketchByID[mf.ID]; ok && sk.Hunks != nil {
-			hunks = len(sk.Hunks)
-			b.WriteString("[")
-			for i, h := range sk.Hunks {
-				if i > 0 {
-					b.WriteString(",")
-				}
-				b.Write(h)
-			}
-			b.WriteString("]")
-		} else {
-			b.WriteString("[]")
+			item.sketch = sk.Hunks
 		}
-		if hunks > 0 {
+		items = append(items, item)
+	}
+	// Every file keeps its id line: reserve room for the bare lines of the
+	// files after each one before a file spends budget on its hunk sketch.
+	tail := make([]int, len(items)+1)
+	for i := len(items) - 1; i >= 0; i-- {
+		tail[i] = tail[i+1] + len(items[i].head) + len("[]}") + len(",\n")
+	}
+	var b strings.Builder
+	b.WriteString("[")
+	for i, item := range items {
+		entry := item.head + hunksJSON(item.sketch) + "}"
+		if b.Len()+len(entry)+tail[i+1]+closing > budget {
+			entry = item.head + "[]}"
+		} else if len(item.sketch) > 0 {
 			withContent++
 		}
-		b.WriteString("}")
+		if i > 0 {
+			b.WriteString(",")
+		}
+		b.WriteString("\n")
+		b.WriteString(entry)
 	}
-	b.WriteString("]")
+	b.WriteString("\n]")
 	reviewable := 0
 	for _, mf := range m.Files {
 		if !isLockFile(mf.Path) {
@@ -200,6 +215,20 @@ func describeContextJSON(bounded string, m DiffManifest, hydrated *changestack.L
 		}
 	}
 	return []byte(b.String()), withContent, reviewable - withContent
+}
+
+// hunksJSON renders one file's hunk sketch as a JSON array.
+func hunksJSON(hunks []json.RawMessage) string {
+	var b strings.Builder
+	b.WriteString("[")
+	for i, h := range hunks {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		b.Write(h)
+	}
+	b.WriteString("]")
+	return b.String()
 }
 
 // describeFiles converts sanitized grouping files back to describe shape.

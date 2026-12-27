@@ -40,10 +40,10 @@ func (LayeringPass) Run(ctx context.Context, env passEnv) error {
 	runner := p.execFor(PassLayers, env.runners[PassLayers])
 	p.startPass(PassLayers)
 	p.opts.progress(fmt.Sprintf("layering %d files (single pass)", len(p.manifest.Files)))
-	// Bulky payloads ride staged @-references on agy (see bootstrap.go):
-	// the agent may read only its index file under the injected policy.
-	// Commands, other tools, and repository searches remain prohibited.
-	indexVal, err := p.promptPayload(PassLayers, runner, st, "layering-index.json", fileIndexJSON(p.manifest.Files))
+	// The index is staged or abridged so the prompt stays inside the context
+	// budget (see layerindex.go). Staged indexes are readable only by
+	// harnesses with StagedFileReads, and only through the policy's exception.
+	indexVal, indexRead, err := p.layeringIndexPayload(runner, st, p.manifest.Files, singleCallBudget(runner))
 	if err != nil {
 		return p.failPass(PassLayers, fmt.Errorf("stage layering index: %w", err))
 	}
@@ -55,8 +55,8 @@ func (LayeringPass) Run(ctx context.Context, env passEnv) error {
 		Prompt: func() (string, error) {
 			prompt := renderRunPrompt(runner, st, layeringPrompt, map[string]string{
 				"__FILE_INDEX__": indexVal,
-			}, promptReadFiles(runner, indexVal)...)
-			return withFileRefNotice(runner, prompt), nil
+			}, promptReadFiles(runner, indexRead)...)
+			return withFileRefNotice(runner, prompt, indexRead), nil
 		},
 		Decode: func(out string) (string, error) {
 			body, err := extractJSON(out)

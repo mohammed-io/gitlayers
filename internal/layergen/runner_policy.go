@@ -166,6 +166,16 @@ type HarnessCaps struct {
 	// (see the PromptDelivery type). RunnerConfig.run branches on it;
 	// bootstrap delivery helpers resolve it through runnerCaps.
 	PromptDelivery PromptDelivery
+	// StagedFileReads reports that the harness's ACP session can read the
+	// run-directory files the host stages for it (@inputs/<name>). It is
+	// independent of PromptDelivery: claude keeps stdin transport (its
+	// single-call batches stay budget-packed) but reads staged payloads with
+	// its Read tool, which the ACP client allows for kind "read" inside the
+	// run workspace (verified against claude-agent-acp 0.119.2 and
+	// acp.go handlePermissionRequest). Codex and opencode are not verified
+	// to read staged files under these rules, so they stay false: their
+	// payloads ride inline, abridged to the context budget when oversized.
+	StagedFileReads bool
 	// argv builds the harness command line. prompt is the full prompt for
 	// inline/fileRef delivery, attachPath the staged prompt file for
 	// attach delivery; stdin delivery uses neither — run() pipes the
@@ -194,6 +204,7 @@ func harnessCaps(bin string) (HarnessCaps, error) {
 			StructuredOutput: true,
 			ReadOnlySandbox:  true,
 			PromptDelivery:   PromptFileRef,
+			StagedFileReads:  true,
 			argv: func(c RunnerConfig, prompt string, attachPath string) []string {
 				args := []string{
 					"-p", prompt,
@@ -244,6 +255,7 @@ func harnessCaps(bin string) (HarnessCaps, error) {
 			StructuredOutput: true,
 			ReadOnlySandbox:  false,
 			PromptDelivery:   PromptStdin,
+			StagedFileReads:  true,
 			argv: func(c RunnerConfig, prompt string, attachPath string) []string {
 				return []string{"acp"}
 			},
