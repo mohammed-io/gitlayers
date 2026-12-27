@@ -39,6 +39,8 @@ make build
 
 The binary goes into `$GOPATH/bin` (usually `$HOME/go/bin`). Add it to your `PATH` if needed.
 
+The same `go install` builds the native window behind `letsreview desktop` on macOS, where cgo is on by default and Xcode Command Line Tools provide the compiler (`xcode-select --install`). On Linux and Windows the command still exists but reports that a native window is unavailable; use `letsreview <repo>` there.
+
 ## Quick start
 
 ```sh
@@ -112,6 +114,8 @@ letsreview <repo>
 ```
 
 `letsreview layers` runs five passes (lean layering, then summaries, diagrams, security, and strict review in parallel — all on agy/gemini by default). Security, Review, and Diagrams each read bounded per-layer JSONL files from the full diff in one agent invocation per pass, with their own `--<pass>-bin` / `--<pass>-model` overrides and `--diff-file` to replay a captured diff. Review agents run read-only against staged inputs in an enforced sandbox — they may read only designated staged inputs and project Markdown documentation (including `AGENTS.md` and standards), and never run commands, tests, or builds. Agents run through their ACP adapters (`opencode acp`, `agy acp`, `codex-acp`, and `claude-agent-acp`) and return one JSON document on stdout; Go validates and hydrates every deterministic field. Supported harnesses: agy, codex (via `codex-acp`), opencode, and Claude Code (via `claude-agent-acp` — install `@agentclientprotocol/claude-agent-acp` and authenticate Claude Code); others fail closed. A repo path is required. Running without arguments shows help. The UI shows per-pass generating states with timings and retry buttons while the pipeline runs.
+
+`letsreview desktop [<repo>]` shows the same UI in a native window (macOS builds). It takes the same flags as `letsreview <repo>`, joins a server already on the address or starts one, and stops its server when you close the window. The server still binds loopback only. On macOS the window runs as **LetsReview** from a small app bundle the command writes to your user cache directory, and Cmd+, opens Settings. See the [HANDBOOK](./HANDBOOK.md#desktop-window-letsreview-desktop) for the menus.
 
 Harness, model, server address, and second-opinion settings can also live in TOML config files (`~/.letsreview/config.toml`, `<repo>/.letsreview/config.toml`); explicit flags win over config, config wins over environment variables — the full key reference is in the [HANDBOOK](./HANDBOOK.md#configuration). Provider, model and effort can be set per pipeline step and per provider; the web settings page saves them to the global config and the next run picks them up. `letsreview init` writes a starter config (`letsreview init -g` for the global one); an existing file is never overwritten without `--force`.
 

@@ -30,9 +30,14 @@ if [ "$1" = "build" ]; then
   BUILD_DATE="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
   BUILD_OUT="$BUILD_OUTDIR/letsreview-$BUILD_OS-$BUILD_ARCH"
   BUILD_LDFLAGS="-s -w -X github.com/mohammed-io/letsreview/internal/version.Version=$BUILD_VERSION -X github.com/mohammed-io/letsreview/internal/version.Commit=$BUILD_COMMIT -X github.com/mohammed-io/letsreview/internal/version.Date=$BUILD_DATE"
+  # macOS keeps cgo: the `desktop` window links Cocoa and WebKit through Wails.
+  # Every other target stays cgo-free. cgo cannot cross-compile for darwin
+  # from Linux, so CI builds darwin on a macOS runner.
+  BUILD_CGO=0
+  if [ "$BUILD_OS" = "darwin" ]; then BUILD_CGO=1; fi
   mkdir -p "$BUILD_OUTDIR"
-  echo "Building $BUILD_OUT (version=$BUILD_VERSION commit=$BUILD_COMMIT)"
-  CGO_ENABLED=0 GOOS="$BUILD_OS" GOARCH="$BUILD_ARCH" go build -trimpath -ldflags "$BUILD_LDFLAGS" -o "$BUILD_OUT" .
+  echo "Building $BUILD_OUT (version=$BUILD_VERSION commit=$BUILD_COMMIT cgo=$BUILD_CGO)"
+  CGO_ENABLED="$BUILD_CGO" GOOS="$BUILD_OS" GOARCH="$BUILD_ARCH" go build -trimpath -ldflags "$BUILD_LDFLAGS" -o "$BUILD_OUT" .
   exit 0
 fi
 

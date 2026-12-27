@@ -277,39 +277,8 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 			"Use `letsreview layers <repo>` to generate capability layers with the AI pipeline.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			absRepo, err := filepath.Abs(args[0])
-			if err != nil {
-				return fmt.Errorf("resolve repo path: %w", err)
-			}
-			cfg, err := config.Load(absRepo)
-			if err != nil {
-				return err
-			}
-			addr := resolveAddr(cmd, &cfg)
 			open, _ := cmd.Flags().GetBool("open")
-			layersJSON, _ := cmd.Flags().GetString("layers-json")
-			findingsJSON, _ := cmd.Flags().GetString("findings-json")
-			baseRef, _ := cmd.Flags().GetString("base")
-			generate, _ := cmd.Flags().GetBool("generate-layers")
-			clearCache, _ := cmd.Flags().GetBool("clear-cache")
-			dbPath := flagString(cmd, "db")
-			if dbPath == "" {
-				dbPath = cfg.DB.Path
-			}
-			// Validate the options once at startup; every later pipeline run
-			// re-reads config so saved settings apply without a restart.
-			if _, err := pipelineOptions(cmd, &cfg); err != nil {
-				return err
-			}
-			resolveOptions := func() (layergen.Options, error) {
-				fresh, err := config.Load(absRepo)
-				if err != nil {
-					return layergen.Options{}, err
-				}
-				return pipelineOptions(cmd, &fresh)
-			}
-			allowRemote, _ := cmd.Flags().GetBool("allow-remote")
-			return runServer(ctx, cmd.OutOrStdout(), addr, args[0], open, layersJSON, findingsJSON, baseRef, generate, clearCache, dbPath, allowRemote, resolveOptions)
+			return serveRepo(ctx, cmd, args[0], serveHooks{open: open})
 		},
 	}
 	rootCmd.Version = versionString()
@@ -322,27 +291,10 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 		initLogging(cmd)
 	}
 
-	rootCmd.Flags().StringP("addr", "a", defaultAddr, "address to listen on")
-	rootCmd.Flags().Bool("allow-remote", false, "allow binding a non-loopback address (the local server has no authentication)")
-	rootCmd.Flags().String("db", "", "SQLite database file (default: config [db].path, then LETSREVIEW_DB, then ~/.letsreview/letsreview-v2.db)")
-	rootCmd.Flags().Bool("open", false, "open browser automatically (opt-in; default is silent)")
-	rootCmd.Flags().String("layers-json", "", "layer grouping JSON (layers-output.json) — groups the diff into capability layers")
-	rootCmd.Flags().String("findings-json", "", "findings JSON (findings-output.json) — findings, diagrams and blast radius")
-	rootCmd.Flags().String("base", "", "base ref or range to review (e.g. main...HEAD) instead of the working tree")
-	rootCmd.Flags().Bool("generate-layers", true, "generate layers and findings with the AI pipeline in the background when a review is opened or joined; skipped when a run for the current diff already exists (--generate-layers=false disables)")
-	rootCmd.Flags().Bool("clear-cache", false, "delete cached review artifacts (generated JSONs, run snapshots, pipeline state) before serving")
-	rootCmd.Flags().String("layers-bin", "", "harness CLI for the fast layering pass (default: LAYERS_BIN or --bin)")
-	rootCmd.Flags().String("layers-model", "", "model id for the fast layering pass (default: LAYERS_MODEL or --model)")
-	rootCmd.Flags().String("describe-bin", "", "harness CLI for the summaries & diagrams pass (default: DESCRIBE_BIN or --bin)")
-	rootCmd.Flags().String("describe-model", "", "model id for the summaries & diagrams pass (default: DESCRIBE_MODEL or --model)")
-	rootCmd.Flags().String("security-bin", "", "harness CLI for the security pass (default: SECURITY_BIN or --bin)")
-	rootCmd.Flags().String("security-model", "", "model id for the security pass (default: SECURITY_MODEL or --model)")
-	rootCmd.Flags().String("review-bin", "", "harness CLI for the strict review pass (default: REVIEW_BIN or --bin)")
-	rootCmd.Flags().String("review-model", "", "model id for the strict review pass (default: REVIEW_MODEL or --model)")
-	rootCmd.Flags().String("diagrams-bin", "", "harness CLI for the diagrams pass (default: DIAGRAMS_BIN or --bin)")
-	rootCmd.Flags().String("diagrams-model", "", "model id for the diagrams pass (default: DIAGRAMS_MODEL or --model)")
-	rootCmd.Flags().String("reasoning", "", "reasoning effort for all passes (default: REASONING or harness default; agy --effort, codex -c model_reasoning_effort)")
-	addSecondOpinionFlags(rootCmd)
+	addServeFlags(rootCmd)
+
+	desktopCmd := newDesktopCmd(ctx)
+	rootCmd.AddCommand(desktopCmd)
 
 	layersCmd := &cobra.Command{
 		Use:   "layers <repo>",
@@ -698,6 +650,76 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 // server's gone-branch rules apply (ref missing or repo directory gone);
 // with merged the merged-but-present branches join the candidates. Without
 // live the sweep is a dry run: candidates are reported, nothing deleted.
+// addServeFlags registers the flags that control serving a repo. The root
+// browser command and `letsreview desktop` share them.
+func addServeFlags(cmd *cobra.Command) {
+	cmd.Flags().StringP("addr", "a", defaultAddr, "address to listen on")
+	cmd.Flags().Bool("allow-remote", false, "allow binding a non-loopback address (the local server has no authentication)")
+	cmd.Flags().String("db", "", "SQLite database file (default: config [db].path, then LETSREVIEW_DB, then ~/.letsreview/letsreview-v2.db)")
+	cmd.Flags().Bool("open", false, "open browser automatically (opt-in; default is silent)")
+	cmd.Flags().String("layers-json", "", "layer grouping JSON (layers-output.json) — groups the diff into capability layers")
+	cmd.Flags().String("findings-json", "", "findings JSON (findings-output.json) — findings, diagrams and blast radius")
+	cmd.Flags().String("base", "", "base ref or range to review (e.g. main...HEAD) instead of the working tree")
+	cmd.Flags().Bool("generate-layers", true, "generate layers and findings with the AI pipeline in the background when a review is opened or joined; skipped when a run for the current diff already exists (--generate-layers=false disables)")
+	cmd.Flags().Bool("clear-cache", false, "delete cached review artifacts (generated JSONs, run snapshots, pipeline state) before serving")
+	cmd.Flags().String("layers-bin", "", "harness CLI for the fast layering pass (default: LAYERS_BIN or --bin)")
+	cmd.Flags().String("layers-model", "", "model id for the fast layering pass (default: LAYERS_MODEL or --model)")
+	cmd.Flags().String("describe-bin", "", "harness CLI for the summaries & diagrams pass (default: DESCRIBE_BIN or --bin)")
+	cmd.Flags().String("describe-model", "", "model id for the summaries & diagrams pass (default: DESCRIBE_MODEL or --model)")
+	cmd.Flags().String("security-bin", "", "harness CLI for the security pass (default: SECURITY_BIN or --bin)")
+	cmd.Flags().String("security-model", "", "model id for the security pass (default: SECURITY_MODEL or --model)")
+	cmd.Flags().String("review-bin", "", "harness CLI for the strict review pass (default: REVIEW_BIN or --bin)")
+	cmd.Flags().String("review-model", "", "model id for the strict review pass (default: REVIEW_MODEL or --model)")
+	cmd.Flags().String("diagrams-bin", "", "harness CLI for the diagrams pass (default: DIAGRAMS_BIN or --bin)")
+	cmd.Flags().String("diagrams-model", "", "model id for the diagrams pass (default: DIAGRAMS_MODEL or --model)")
+	cmd.Flags().String("reasoning", "", "reasoning effort for all passes (default: REASONING or harness default; agy --effort, codex -c model_reasoning_effort)")
+	addSecondOpinionFlags(cmd)
+}
+
+// serveHooks changes what serving a repo does around the running server:
+// the browser command opens a browser, the desktop command hands the ready
+// URL to its window.
+type serveHooks struct {
+	open    bool
+	onReady func(url string)
+}
+
+// serveRepo loads the repo's config and flags, then serves it until ctx ends.
+func serveRepo(ctx context.Context, cmd *cobra.Command, repo string, hooks serveHooks) error {
+	absRepo, err := filepath.Abs(repo)
+	if err != nil {
+		return fmt.Errorf("resolve repo path: %w", err)
+	}
+	cfg, err := config.Load(absRepo)
+	if err != nil {
+		return err
+	}
+	addr := resolveAddr(cmd, &cfg)
+	layersJSON, _ := cmd.Flags().GetString("layers-json")
+	findingsJSON, _ := cmd.Flags().GetString("findings-json")
+	baseRef, _ := cmd.Flags().GetString("base")
+	generate, _ := cmd.Flags().GetBool("generate-layers")
+	clearCache, _ := cmd.Flags().GetBool("clear-cache")
+	dbPath := flagString(cmd, "db")
+	if dbPath == "" {
+		dbPath = cfg.DB.Path
+	}
+	// Validate the options once at startup; every later pipeline run
+	// re-reads config so saved settings apply without a restart.
+	if _, err := pipelineOptions(cmd, &cfg); err != nil {
+		return err
+	}
+	resolveOptions := func() (layergen.Options, error) {
+		fresh, err := config.Load(absRepo)
+		if err != nil {
+			return layergen.Options{}, err
+		}
+		return pipelineOptions(cmd, &fresh)
+	}
+	allowRemote, _ := cmd.Flags().GetBool("allow-remote")
+	return runServer(ctx, cmd.OutOrStdout(), addr, repo, hooks.open, layersJSON, findingsJSON, baseRef, generate, clearCache, dbPath, allowRemote, resolveOptions, hooks.onReady)
+}
+
 func runSweep(stdout io.Writer, dbPath string, live, merged bool) error {
 	db, err := store.Open(dbPath)
 	if err != nil {
@@ -856,7 +878,10 @@ func checkGitRepo(dir string) error {
 	return nil
 }
 
-func runServer(ctx context.Context, stdout io.Writer, addr string, repoPath string, open bool, layersJSON string, findingsJSON string, baseRef string, generate bool, clearCache bool, dbPath string, allowRemote bool, genOpts func() (layergen.Options, error)) error {
+// runServer serves repoPath, or joins the server already listening on addr.
+// onReady (optional) receives the project URL once it is printed and the
+// server accepts connections.
+func runServer(ctx context.Context, stdout io.Writer, addr string, repoPath string, open bool, layersJSON string, findingsJSON string, baseRef string, generate bool, clearCache bool, dbPath string, allowRemote bool, genOpts func() (layergen.Options, error), onReady func(url string)) error {
 	// Bind enforcement: the local server has no authentication — it reads
 	// repo diffs and applies review fixes — so a non-loopback bind is only
 	// allowed when explicitly requested with --allow-remote.
@@ -894,6 +919,7 @@ func runServer(ctx context.Context, stdout io.Writer, addr string, repoPath stri
 			return fmt.Errorf("listen on %s: %w; join existing server: %v", addr, err, joinErr)
 		}
 		printProject(stdout, addr, project, open)
+		notifyReady(onReady, addr, project.ID)
 		return heartbeatLoop(ctx, addr, project.ID)
 	}
 
@@ -985,6 +1011,7 @@ func runServer(ctx context.Context, stdout io.Writer, addr string, repoPath stri
 	}
 
 	printProject(stdout, listener.Addr().String(), project, open)
+	notifyReady(onReady, listener.Addr().String(), project.ID)
 
 	// Keep this project alive: the server expires projects whose CLI
 	// process stopped heartbeating, so the owner heartbeats like joiners.
@@ -1321,11 +1348,22 @@ func heartbeat(ctx context.Context, addr string, projectID string) error {
 }
 
 func printProject(stdout io.Writer, addr string, project projectResponse, open bool) {
-	url := fmt.Sprintf("http://%s/#/project/%s/overview", addr, project.ID)
+	url := projectURL(addr, project.ID)
 	fmt.Fprintf(stdout, "letsreview is running at %s\n", url)
 	fmt.Fprintf(stdout, "reviewing %s\n", project.RepoPath)
 	if open {
 		openBrowser(url)
+	}
+}
+
+// projectURL is the review UI entry for one project on the server at addr.
+func projectURL(addr string, projectID string) string {
+	return fmt.Sprintf("http://%s/#/project/%s/overview", addr, projectID)
+}
+
+func notifyReady(onReady func(url string), addr string, projectID string) {
+	if onReady != nil {
+		onReady(projectURL(addr, projectID))
 	}
 }
 

@@ -7,6 +7,7 @@ import "@fontsource-variable/merriweather";
 import { queryClient } from "./lib/query";
 import { prefetchSettings } from "./lib/settings-data";
 import { githubRoute } from "./lib/github-route";
+import { listenForOpenSettings } from "./lib/settings-route";
 
 const github = githubRoute(location.pathname, location.search);
 if (github && !location.hash.startsWith("#/")) {
@@ -14,6 +15,7 @@ if (github && !location.hash.startsWith("#/")) {
 }
 
 prefetchSettings();
+listenForOpenSettings();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
