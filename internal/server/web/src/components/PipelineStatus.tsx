@@ -316,9 +316,13 @@ export function GenerationMark({ pass }: { pass?: "layers" }) {
   const snapshot = entry.status === "ready" ? entry.snapshot : null;
   // With `pass`, only that step decides the mark; without it, the whole run.
   const status = (pass ? snapshot?.passes.find((p) => p.name === pass)?.status : snapshot?.overall) ?? "idle";
-  const active = status === "running" || status === "pending";
-  const stale = !!snapshot?.stale && !active && status !== "idle";
-  const label = stale ? "out of date" : status === "idle" ? "not run" : status;
+  // A step is listed as "pending" before anything has started, so pending only
+  // counts as active while the run itself is going.
+  const overall = snapshot?.overall ?? "idle";
+  const running = overall === "running" || overall === "pending";
+  const active = status === "running" || (status === "pending" && running);
+  const stale = !!snapshot?.stale && !active && status !== "idle" && status !== "pending";
+  const label = stale ? "out of date" : status === "idle" || (status === "pending" && !active) ? "not run" : status;
   return (
     <span role="status" aria-label={`${pass ? "Layering" : "Generation"} ${label}`} title={`${pass ? "Layering" : "Generation"} ${label}`} className="flex size-3 shrink-0 items-center justify-center">
       {active ? (
