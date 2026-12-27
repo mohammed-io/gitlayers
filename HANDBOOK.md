@@ -59,8 +59,12 @@ make web-build
 go build -o letsreview .
 ```
 
-Until `dist/index.html` exists, the server serves a small embedded placeholder
-page. Re-run `npm run build` + `go build` whenever the SPA changes.
+Release tags also commit the built SPA as `internal/server/web/dist.zip`
+(`scripts/release.sh` rebuilds it), because `go install` fetches only tracked
+module files and never the gitignored `web/dist` tree. The server prefers the
+local `web/dist/index.html` build, falls back to that release bundle, and only
+serves the small embedded placeholder page when neither exists. Re-run
+`npm run build` + `go build` whenever the SPA changes.
 
 Development (HMR + Go live reload):
 

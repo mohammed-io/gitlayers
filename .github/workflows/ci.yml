@@ -54,11 +54,6 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Ensure web/dist placeholder exists
-        # Root .gitignore ignores dist/ wholesale, so the intended
-        # dist/.gitkeep placeholder is not in fresh checkouts and
-        # //go:embed all:web/dist would fail before any vet/test/build.
-        run: mkdir -p internal/server/web/dist && touch internal/server/web/dist/.gitkeep
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -79,8 +74,9 @@ jobs:
       - name: go test -race (concurrency-heavy packages)
         run: go test -race ./internal/server/... ./internal/layergen/...
       - name: go build
-        # web/dist carries a committed placeholder (dist/.gitkeep), so the
-        # embed compiles without npm; the web job proves the real bundle does.
+        # web/dist carries a committed placeholder (dist/.gitkeep) and the
+        # release bundle (dist.zip), so the embed compiles without npm; the
+        # web job proves the real bundle does.
         run: go build .
 
   web:
