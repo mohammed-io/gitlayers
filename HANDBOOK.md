@@ -560,8 +560,8 @@ declared per harness in `HarnessCaps.PromptDelivery` (QALAMIO-61):
 | Harness | Delivery | Mechanism |
 |---------|----------|-----------|
 | agy | `fileRef` | Bulky payloads stage as `0600` files under `inputs/`; the prompt carries `@inputs/<name>` references the agent reads with file tools (`--add-dir` scopes it). The assembled prompt rides `-p` inline. |
-| codex | `stdin` | The full rendered prompt pipes to the child's stdin — `codex exec` appends it as a `<stdin>` block — and the command line never carries prompt bytes. |
-| opencode | `attach` | The full rendered prompt stages as one `0600` file (`inputs/prompt-<pass>.txt`); argv is `run -m <model> --format json -f <file> "<tiny pointer>"`. |
+| codex | `stdin` | The full rendered prompt pipes to the child's stdin — `codex exec` appends it as a `<stdin>` block — and the command line never carries prompt bytes. Staged files are not readable: codex-acp reads files only through shell commands, which the review policy excludes, so payloads ride inline and abridge to the budget. |
+| opencode | `attach` | The full rendered prompt stages as one `0600` file (`inputs/prompt-<pass>.txt`); argv is `run -m <model> --format json -f <file> "<tiny pointer>"`. Staged files are not readable under the policy: whether opencode's ACP read tool asks the client for permission is unverified (it needs a model turn to observe), so payloads ride inline and abridge to the budget. |
 | claude | `stdin` + staged reads | Prompt transport is ACP text, as for codex. Payloads past the 16KB slot budget stage as `0600` files under `inputs/` and the prompt carries `@inputs/<name>` references, which claude's Read tool opens inside the run workspace (the ACP client allows `read` permission requests there). Claude is the only `stdin` harness with `StagedFileReads`. |
 | (any, small) | `inline` | A payload slot that fits the inline slot budget (16KB) rides the prompt on every harness — staging (and the model's file-read round trip) buys nothing for a small file index. |
 
@@ -591,9 +591,14 @@ single-call steps degrade to fit instead of failing:
   under their directory, collapsing toward the root until it does. Hunk
   ranges are dropped there because the layering answer names file ids
   only. Only a budget too small for even the root-grouped list fails.
-- **Describe** trims per-file hunk sketches to fit. Files keep their id,
-  layer, and title. Reserved room keeps every file's id line, and the
-  coverage line reports the trimmed files as elided.
+- **Describe** keeps the full context while it fits. An oversized context
+  becomes an abridged one: each layer's title and description are listed
+  once, and each file keeps only its id and layer, so every file stays
+  listed. On a `StagedFileReads` harness the full context (every hunk
+  sketch, one file per line) is staged as `inputs/describe-context.json`
+  and the note names it. Otherwise the abridged context drops hunk sketches
+  as needed to fit, and the coverage line reports what the model actually
+  sees.
 
 The shared policy contains a `__READ_FILE_EXCEPTIONS__` placeholder,
 filled separately for every invocation with its exact staged paths. Only

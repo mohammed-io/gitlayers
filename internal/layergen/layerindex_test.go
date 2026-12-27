@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -353,8 +355,109 @@ func TestLargeChangeStaysInsideBudgetEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the staged full index must be readable by the harness: %v", err)
 	}
-	last := fmt.Sprintf(`"id":"file-%d"`, files)
-	if !strings.Contains(string(refs), last) || !strings.Contains(string(refs), `"diff":`) {
-		t.Fatal("the harness-readable full index must carry every file's diff")
+	// The staged full describe context keeps the last file's hunk sketch,
+	// which the abridged inline context drops.
+	lastSketch := regexp.MustCompile(fmt.Sprintf(`"id":"file-%d","layer":\d+,"layerTitle":[^\n]*"hunks":\[\{`, files))
+	if !lastSketch.Match(refs) {
+		t.Fatal("the staged full describe context must carry every file's hunk sketch")
+	}
+	if !strings.Contains(string(refs), `"path":"pkg`) || !strings.Contains(string(refs), `"diff":`) {
+		t.Fatal("the staged full layering index must carry every file's diff")
+	}
+}
+
+// permissionChoice answers one session/request_permission for a tool call
+// of kind and returns the option id the client selected. It runs the real
+// handler against an in-memory pipe; no adapter process is involved.
+func permissionChoice(t *testing.T, kind string) string {
+	t.Helper()
+	r, w := io.Pipe()
+	conn := &acpConn{stdin: w}
+	params := map[string]json.RawMessage{
+		"toolCall": json.RawMessage(`{"kind":"` + kind + `"}`),
+		"options": json.RawMessage(`[{"optionId":"allow","kind":"allow_once"},` +
+			`{"optionId":"deny","kind":"reject_once"}]`),
+	}
+	go conn.handlePermissionRequest(json.RawMessage(`7`), params)
+	var reply struct {
+		Result struct {
+			Outcome struct {
+				OptionID string `json:"optionId"`
+			} `json:"outcome"`
+		} `json:"result"`
+	}
+	if err := json.NewDecoder(r).Decode(&reply); err != nil {
+		t.Fatalf("permission reply: %v", err)
+	}
+	return reply.Result.Outcome.OptionID
+}
+
+// The staged-read policy rests on this: read and search requests are
+// allowed, everything else (execute, edit) is rejected.
+func TestPermissionPolicyAllowsReadsOnly(t *testing.T) {
+	want := map[string]string{"read": "allow", "search": "allow", "think": "allow", "execute": "deny", "edit": "deny"}
+	for kind, optionID := range want {
+		if got := permissionChoice(t, kind); got != optionID {
+			t.Fatalf("permission for %s chose %q, want %q", kind, got, optionID)
+		}
+	}
+}
+
+func TestDescribeContextAbridgesWithStagedFullContextWhenReadable(t *testing.T) {
+	var raw strings.Builder
+	for i := 1; i <= 60; i++ {
+		raw.WriteString(diffSection(fmt.Sprintf("pkg/f%02d.go", i), 8))
+	}
+	m, err := BuildManifest(raw.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, mf := range m.Files {
+		ids = append(ids, mf.ID)
+	}
+	hydrated, err := HydrateLayersJSON(m, GroupingOutput{Layers: []GroupingLayer{{Title: "Changes", Files: groupingFiles(ids)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	full, _, _ := describeContextJSON(raw.String(), m, hydrated)
+	budget := len(full) / 4
+	claude := RunnerConfig{Bin: "claude", Model: "m"}
+	codex := RunnerConfig{Bin: "codex", Model: "m"}
+
+	st := testStagedRun(t)
+	inline, readRef, _, _, err := NewPipeline(Options{}).describeContextPayload(claude, st, raw.String(), m, hydrated, budget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if readRef != "@inputs/"+describeContextName || !strings.Contains(inline, "Full context: @inputs/"+describeContextName+"\n") {
+		t.Fatalf("readable harness must reference the staged full context, read=%q", readRef)
+	}
+	got, err := os.ReadFile(filepath.Join(st.InputsDir, describeContextName))
+	if err != nil || string(got) != string(full) {
+		t.Fatalf("staged full describe context missing or altered: %v", err)
+	}
+	if len(inline) > budget+len(describeAbridgeNote(readRef))+8 {
+		t.Fatalf("abridged context is %d bytes, over the budget %d", len(inline), budget)
+	}
+	for _, id := range ids {
+		if !strings.Contains(inline, `"id":"`+id+`"`) {
+			t.Fatalf("abridged describe context drops %s", id)
+		}
+	}
+
+	st = testStagedRun(t)
+	inline, readRef, with, elided, err := NewPipeline(Options{}).describeContextPayload(codex, st, raw.String(), m, hydrated, budget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if readRef != "" || strings.Contains(inline, "@inputs/") {
+		t.Fatal("a harness without staged reads must get no reference")
+	}
+	if _, err := os.Stat(filepath.Join(st.InputsDir, describeContextName)); err == nil {
+		t.Fatal("a harness without staged reads must not stage the full context")
+	}
+	if with+elided != len(m.Files) || elided == 0 {
+		t.Fatalf("inline coverage with=%d elided=%d over %d files", with, elided, len(m.Files))
 	}
 }

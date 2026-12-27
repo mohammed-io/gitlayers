@@ -55,7 +55,10 @@ func (DescribePass) Run(ctx context.Context, env passEnv) error {
 	if err != nil {
 		return p.failPass(PassDescribe, fmt.Errorf("staged layers invalid: %w", err))
 	}
-	descJSON, describeWith, describeElided := describeContextJSONWithin(string(bounded), p.manifest, hydrated, singleCallBudget(runner))
+	descInline, descRead, describeWith, describeElided, err := p.describeContextPayload(runner, st, string(bounded), p.manifest, hydrated, singleCallBudget(runner))
+	if err != nil {
+		return p.failPass(PassDescribe, fmt.Errorf("stage describe context: %w", err))
+	}
 	// Describe is one batch by design: its summaries merge against the whole
 	// grouping and the run overview, so the change cannot be split without
 	// losing that. It still runs through the batch runner, so a finished
@@ -63,13 +66,9 @@ func (DescribePass) Run(ctx context.Context, env passEnv) error {
 	results := p.runBatches(ctx, runner, PassDescribe, []batchTask{{
 		Label: "whole change",
 		Prompt: func() (string, error) {
-			payload, err := p.promptPayload(PassDescribe, runner, st, "describe-context.json", descJSON)
-			if err != nil {
-				return "", fmt.Errorf("stage describe context: %w", err)
-			}
 			return withFileRefNotice(runner, renderRunPrompt(runner, st, describePrompt, map[string]string{
-				"__DESCRIBE_CONTEXT__": payload,
-			}, promptReadFiles(runner, payload)...), payload), nil
+				"__DESCRIBE_CONTEXT__": descInline,
+			}, promptReadFiles(runner, descRead)...), descRead), nil
 		},
 		Decode: func(out string) (string, error) {
 			body, err := extractJSON(out)
@@ -142,6 +141,14 @@ func describeContextJSON(bounded string, m DiffManifest, hydrated *changestack.L
 // hunk sketch, so the elided count reports them exactly as the coverage line
 // does. Entries sit one per line so a reader's line cap sees whole files.
 func describeContextJSONWithin(bounded string, m DiffManifest, hydrated *changestack.LayersJSON, budget int) (jsonBytes []byte, withContent, elided int) {
+	return describeContextBounded(bounded, m, hydrated, budget, false)
+}
+
+// describeContextBounded renders the describe context within budget. compact
+// drops each file's layer title and description (the abridged form lists
+// those once, see describeLayersJSON), so the bare id lines of a very large
+// change still fit.
+func describeContextBounded(bounded string, m DiffManifest, hydrated *changestack.LayersJSON, budget int, compact bool) (jsonBytes []byte, withContent, elided int) {
 	const closing = len("\n]")
 	titleOf := make(map[int]string, len(hydrated.Layers))
 	descOf := make(map[int]string, len(hydrated.Layers))
@@ -179,8 +186,12 @@ func describeContextJSONWithin(bounded string, m DiffManifest, hydrated *changes
 			continue
 		}
 		lid := layerOf[f.Path]
-		item := describeItem{head: fmt.Sprintf(`{"id":%s,"layer":%d,"layerTitle":%s,"layerDescription":%s,"hunks":`,
-			quoteJSON(mf.ID), lid, quoteJSON(titleOf[lid]), quoteJSON(descOf[lid]))}
+		head := fmt.Sprintf(`{"id":%s,"layer":%d,"layerTitle":%s,"layerDescription":%s,"hunks":`,
+			quoteJSON(mf.ID), lid, quoteJSON(titleOf[lid]), quoteJSON(descOf[lid]))
+		if compact {
+			head = fmt.Sprintf(`{"id":%s,"layer":%d,"hunks":`, quoteJSON(mf.ID), lid)
+		}
+		item := describeItem{head: head}
 		if sk, ok := sketchByID[mf.ID]; ok && sk.Hunks != nil {
 			item.sketch = sk.Hunks
 		}
@@ -215,6 +226,79 @@ func describeContextJSONWithin(bounded string, m DiffManifest, hydrated *changes
 		}
 	}
 	return []byte(b.String()), withContent, reviewable - withContent
+}
+
+// describeContextName is the staged full describe context's filename.
+const describeContextName = "describe-context.json"
+
+// describeContextPayload fills the describe prompt's context slot within the
+// context budget, with the same ladder as layering (layerindex.go):
+//
+//   - the full context fits: it rides inline, or stages as a file for
+//     StagedFileReads harnesses (promptPayload);
+//   - it does not fit and the harness can read staged files: the full
+//     context (every hunk sketch) stages as a file, and the prompt carries a
+//     budget-sized abridged context in which every file keeps its id, layer,
+//     and title, with a note naming the staged full context;
+//   - it does not fit and the harness cannot read files: the abridged
+//     context rides inline alone, and the coverage it reports is what the
+//     model actually sees.
+//
+// It returns the prompt value, the @inputs reference to grant for reads
+// ("" when none), and the coverage the prompt carries.
+func (p *Pipeline) describeContextPayload(runner AgentRunner, st stagedRun, bounded string, m DiffManifest, hydrated *changestack.LayersJSON, budget int) (inline, readRef string, with, elided int, err error) {
+	full, fullWith, fullElided := describeContextJSON(bounded, m, hydrated)
+	if len(full) <= budget {
+		val, err := p.promptPayload(PassDescribe, runner, st, describeContextName, full)
+		if err != nil {
+			return "", "", 0, 0, err
+		}
+		if !strings.HasPrefix(val, "@") {
+			return val, "", fullWith, fullElided, nil
+		}
+		return val, val, fullWith, fullElided, nil
+	}
+	if !canReadStagedFiles(runner) {
+		head := describeAbridgeNote("") + "\n" + describeLayersJSON(hydrated) + "\n"
+		trimmed, tWith, tElided := describeContextBounded(bounded, m, hydrated, budget-len(head), true)
+		return head + string(trimmed), "", tWith, tElided, nil
+	}
+	ref, err := stagePromptPayload(st, describeContextName, full)
+	if err != nil {
+		return "", "", 0, 0, err
+	}
+	p.notePromptPayload(PassDescribe, describeContextName, full)
+	p.opts.progress(fmt.Sprintf("describe: context is %d KiB, over the %d KiB budget; abridging and staging the full context", len(full)>>10, budget>>10))
+	head := describeAbridgeNote(ref) + "\n" + describeLayersJSON(hydrated) + "\n"
+	trimmed, _, _ := describeContextBounded(bounded, m, hydrated, budget-len(head), true)
+	// The model can read the staged full context, so it has seen every sketch.
+	return head + string(trimmed), ref, fullWith, fullElided, nil
+}
+
+// describeLayersJSON lists each layer once for the abridged describe context:
+// the title and description that the compact per-file lines leave out.
+func describeLayersJSON(hydrated *changestack.LayersJSON) string {
+	type layer struct {
+		ID          int    `json:"id"`
+		Title       string `json:"title"`
+		Description string `json:"description"`
+	}
+	layers := make([]layer, 0, len(hydrated.Layers))
+	for _, l := range hydrated.Layers {
+		layers = append(layers, layer{ID: l.ID, Title: l.Title, Description: l.Description})
+	}
+	raw, _ := json.Marshal(map[string]any{"layers": layers})
+	return string(raw)
+}
+
+// describeAbridgeNote explains an abridged describe context. fullRef is the
+// staged full context, or "" when this run cannot read it. The reference
+// closes the note so a scanner for @paths never takes trailing punctuation.
+func describeAbridgeNote(fullRef string) string {
+	if fullRef == "" {
+		return "Abridged to fit the context budget: each file keeps its id and layer, and the layers are listed once above; a file with an empty hunks list has no hunk sketch in this run, so summarize it from its layer."
+	}
+	return "Abridged to fit the context budget: each file keeps its id and layer, and the layers are listed once above; a file with an empty hunks list has its hunk sketch in the full context. Read the full context selectively with the file tools, one file per line, only where a summary needs its hunks. Full context: " + fullRef
 }
 
 // hunksJSON renders one file's hunk sketch as a JSON array.

@@ -172,9 +172,14 @@ type HarnessCaps struct {
 	// single-call batches stay budget-packed) but reads staged payloads with
 	// its Read tool, which the ACP client allows for kind "read" inside the
 	// run workspace (verified against claude-agent-acp 0.119.2 and
-	// acp.go handlePermissionRequest). Codex and opencode are not verified
-	// to read staged files under these rules, so they stay false: their
-	// payloads ride inline, abridged to the context budget when oversized.
+	// acp.go handlePermissionRequest).
+	//
+	// Codex stays false: codex-acp 2.18.0 never calls fs/read_text_file; its
+	// file reads are shell commands (codex classifies a plain read as kind
+	// "read", but it runs through its shell tool), which the constraint
+	// excludes. opencode stays false: its ACP read path cannot be observed
+	// without a model turn, so whether its read tool asks the client for
+	// permission (and with what kind) is unverified here.
 	StagedFileReads bool
 	// argv builds the harness command line. prompt is the full prompt for
 	// inline/fileRef delivery, attachPath the staged prompt file for
