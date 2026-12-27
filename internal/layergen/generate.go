@@ -497,7 +497,7 @@ func (p *Pipeline) Retry(ctx context.Context, from PassName) (Outcome, error) {
 	for _, s := range p.passes {
 		if s.Status == PassRunning {
 			p.mu.Unlock()
-			return p.outcomeLocked(), fmt.Errorf("pipeline is already running")
+			return p.outcome(), fmt.Errorf("pipeline is already running")
 		}
 	}
 	start := len(p.passes)
@@ -512,11 +512,11 @@ func (p *Pipeline) Retry(ctx context.Context, from PassName) (Outcome, error) {
 		}
 		if !found {
 			p.mu.Unlock()
-			return p.outcomeLocked(), fmt.Errorf("unknown pass %q", from)
+			return p.outcome(), fmt.Errorf("unknown pass %q", from)
 		}
 		if p.passes[start].Status == PassDisabled {
 			p.mu.Unlock()
-			return p.outcomeLocked(), fmt.Errorf("retry %s: %w", from, ErrPassDisabled)
+			return p.outcome(), fmt.Errorf("retry %s: %w", from, ErrPassDisabled)
 		}
 	} else {
 		for i, s := range p.passes {
@@ -527,7 +527,7 @@ func (p *Pipeline) Retry(ctx context.Context, from PassName) (Outcome, error) {
 		}
 		if start >= len(p.passes) {
 			p.mu.Unlock()
-			return p.outcomeLocked(), nil
+			return p.outcome(), nil
 		}
 	}
 	res := p.result
@@ -698,15 +698,15 @@ func (p *Pipeline) RetryPass(ctx context.Context, name PassName) (Outcome, error
 	}
 	if idx < 0 {
 		p.mu.Unlock()
-		return p.outcomeLocked(), fmt.Errorf("unknown pass %q", name)
+		return p.outcome(), fmt.Errorf("unknown pass %q", name)
 	}
 	if p.passes[idx].Status == PassDisabled {
 		p.mu.Unlock()
-		return p.outcomeLocked(), fmt.Errorf("retry %s: %w", name, ErrPassDisabled)
+		return p.outcome(), fmt.Errorf("retry %s: %w", name, ErrPassDisabled)
 	}
 	if p.passes[idx].Status == PassRunning {
 		p.mu.Unlock()
-		return p.outcomeLocked(), fmt.Errorf("retry %s: %w", name, ErrPassRunning)
+		return p.outcome(), fmt.Errorf("retry %s: %w", name, ErrPassRunning)
 	}
 	res := p.result
 	snap := p.snapshot
@@ -751,7 +751,7 @@ func (p *Pipeline) RetryPass(ctx context.Context, name PassName) (Outcome, error
 	p.mu.Lock()
 	if p.passes[idx].Status == PassRunning {
 		p.mu.Unlock()
-		return p.outcomeLocked(), fmt.Errorf("retry %s: %w", name, ErrPassRunning)
+		return p.outcome(), fmt.Errorf("retry %s: %w", name, ErrPassRunning)
 	}
 	// Upstream layers must exist for every pass but layers itself.
 	if name != PassLayers && !fileExists(res.LayersPath) {
