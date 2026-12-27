@@ -2,11 +2,13 @@ package server
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/mohammed-io/letsreview/internal/layergen"
+	"github.com/mohammed-io/letsreview/internal/runner"
 	"github.com/mohammed-io/letsreview/internal/store"
 )
 
@@ -63,6 +65,11 @@ func TestAutoGenerateStartsOnceWhenEnabled(t *testing.T) {
 	pollRuns(t, app, pid, 1)
 
 	started, err = app.AutoGenerate(context.Background(), pid)
+	// The run row can read finished just before the manager releases it; the
+	// product treats that answer as a no-op too.
+	if errors.Is(err, runner.ErrAlreadyStarting) {
+		err = nil
+	}
 	if err != nil || started {
 		t.Fatalf("auto generate on a reopened review = %v, %v; want not started", started, err)
 	}
