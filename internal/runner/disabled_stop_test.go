@@ -111,7 +111,10 @@ func TestStopOnePassLeavesConcurrentPassesRunning(t *testing.T) {
 
 	close(gates[layergen.PassDescribe])
 	waitPassIn(t, db, run.ID, layergen.PassDescribe, store.PassStateCompleted)
+	// The other passes finish on their own schedule: wait for each before
+	// asserting, rather than sampling a pass that is still starting.
 	for _, pass := range []layergen.PassName{layergen.PassLayers, layergen.PassReview, layergen.PassDiagrams} {
+		waitPassIn(t, db, run.ID, pass, store.PassStateCompleted)
 		if got := passOf(t, db, run.ID, pass); got.State != store.PassStateCompleted {
 			t.Fatalf("%s = %+v, want completed (untouched by the stop)", pass, got)
 		}
