@@ -1,6 +1,8 @@
 package server
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"embed"
@@ -34,6 +36,14 @@ import (
 //go:embed all:web/dist
 var distFS embed.FS
 
+// distBundle is the release build of the SPA, committed as web/dist.zip.
+// `go install` fetches only tracked module files, so it never sees the
+// gitignored web/dist tree; embedding this bundle gives source installs the
+// real UI. A local web/dist build takes precedence when it has index.html.
+//
+//go:embed web/dist.zip
+var distBundle []byte
+
 // publicFS carries files that must exist in the binary even before the web
 // bundle is built: the offline demo stack and the placeholder shell.
 //
@@ -52,6 +62,9 @@ type Server struct {
 	mux    *http.ServeMux
 	store  *Store
 	static fs.FS
+	// dist is the built SPA filesystem (local web/dist or release bundle);
+	// nil means neither exists and the placeholder shell is served.
+	dist fs.FS
 	// ownsDB is true when this Server opened its own *store.DB (New): the
 	// database then closes with the server. Stores handed in via
 	// NewWithStore stay owned by their caller.
@@ -728,6 +741,7 @@ func newServer(static fs.FS) *Server {
 	return &Server{
 		mux:           http.NewServeMux(),
 		static:        static,
+		dist:          builtWebFS(),
 		staleAfter:    defaultStaleAfter,
 		sweepInterval: defaultSweepInterval,
 		stackCache:    map[string]*stackCacheEntry{},
@@ -1004,12 +1018,29 @@ func webStaticFS() (fs.FS, error) {
 	return fs.Sub(publicFS, "web/public")
 }
 
-func mustSub(fsys embed.FS, dir string) fs.FS {
-	sub, err := fs.Sub(fsys, dir)
-	if err != nil {
-		panic(fmt.Sprintf("embed subtree %q unavailable: %v", dir, err))
+// builtWebFS returns the SPA files available to the server: a local web/dist
+// build when it has index.html, otherwise the committed release bundle.
+func builtWebFS() fs.FS {
+	if _, err := fs.Stat(distFS, "web/dist/index.html"); err == nil {
+		if sub, err := fs.Sub(distFS, "web/dist"); err == nil {
+			return sub
+		}
 	}
-	return sub
+	return zipDistFS(distBundle)
+}
+
+// zipDistFS opens the release bundle as a filesystem rooted at the dist
+// directory. It returns nil for unreadable archives or ones missing the SPA
+// entry point.
+func zipDistFS(data []byte) fs.FS {
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return nil
+	}
+	if _, err := fs.Stat(zr, "index.html"); err != nil {
+		return nil
+	}
+	return zr
 }
 
 // spaHandler serves the built React SPA from the embedded dist bundle with
@@ -1033,7 +1064,8 @@ func (s *Server) spaHandler() http.Handler {
 				return
 			}
 		}
-		if _, err := fs.Stat(distFS, "web/dist/index.html"); err != nil {
+		dist := s.dist
+		if dist == nil {
 			placeholder, perr := fs.ReadFile(publicFS, "web/public/index.html")
 			if perr != nil {
 				http.NotFound(w, r)
@@ -1044,7 +1076,6 @@ func (s *Server) spaHandler() http.Handler {
 			_, _ = w.Write(placeholder)
 			return
 		}
-		dist := mustSub(distFS, "web/dist")
 		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
 		if name == "" || name == "." {
 			name = "index.html"

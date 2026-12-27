@@ -55,6 +55,24 @@ fi
 VERSION_TAG="v$VERSION"
 CHANGELOG_FILE="CHANGELOG.md"
 
+# Only tracked changes block a release; untracked scratch files are ignored.
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+  echo "Error: working tree has uncommitted changes; commit or stash them first."
+  exit 1
+fi
+
+# Build the embedded SPA bundle committed with the release. `go install`
+# fetches tracked module files only, so the tag must carry the built UI as
+# internal/server/web/dist.zip; local builds still embed web/dist directly.
+WEB_DIR="internal/server/web"
+if [ -f "$WEB_DIR/package.json" ]; then
+  echo "Building web UI bundle..."
+  (cd "$WEB_DIR" && npm ci && npm run build)
+  rm -f "$WEB_DIR/dist.zip"
+  (cd "$WEB_DIR/dist" && zip -qr -X ../dist.zip . -x '.gitkeep')
+  touch "$WEB_DIR/dist/.gitkeep"
+fi
+
 echo "Releasing $VERSION_TAG..."
 
 LATEST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
@@ -215,7 +233,7 @@ rm -f internal/version/version.go.bak
 sed -i.bak "s|mohammed-io/letsreview@v[0-9.]*|mohammed-io/letsreview@$VERSION_TAG|g" README.md
 rm -f README.md.bak
 
-git add internal/version/version.go README.md "$CHANGELOG_FILE"
+git add internal/version/version.go README.md "$CHANGELOG_FILE" internal/server/web/dist.zip internal/server/web/dist/.gitkeep
 git commit -m "chore: release $VERSION_TAG"
 
 git tag "$VERSION_TAG"
