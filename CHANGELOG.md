@@ -1,3 +1,60 @@
+## [v0.1.0] - 2026-12-27
+
+[Full Changelog](https://github.com/mohammed-io/letsreview/compare/v0.0.7...v0.1.0)
+
+### Added
+- LetsReview app name, full menu bar, Cmd+, settings ([76845a0](https://github.com/mohammed-io/letsreview/commit/76845a0a76606c447aa0145c963eef9083fd829e))
+- add letsreview desktop native window ([2c636c9](https://github.com/mohammed-io/letsreview/commit/2c636c9feadd90825562e4eba3e520cc314bc6c3))
+- stage the full describe context for readable harnesses ([1f3557f](https://github.com/mohammed-io/letsreview/commit/1f3557f30cc217c95facbcaf4cd88cb8cb20ea0f))
+- run one-shot programs through Laravel's process package ([18034e6](https://github.com/mohammed-io/letsreview/commit/18034e6e11a378464da98f26874d86c70b116b5e))
+- the Laravel application logs through the process logger ([6e56602](https://github.com/mohammed-io/letsreview/commit/6e5660290791c2a4c011e18778ab4fd228e07b6a))
+- default to letsreview-v2.db and synchronous=NORMAL ([a6c0095](https://github.com/mohammed-io/letsreview/commit/a6c009527a8ade7002bb1ed333a06f25acc5b33f))
+- serve routes through Laravel for Go's router ([193f5ce](https://github.com/mohammed-io/letsreview/commit/193f5ce8bad2dfb477111cdbe0a81173ad48871e))
+- migrate the schema with Laravel's SQLite driver and migrator ([d412dde](https://github.com/mohammed-io/letsreview/commit/d412dde2c0c2e2db59df2dda020f5edb4dae0464))
+
+### Fixed
+- refuse a tail retry while a run is still launching; make cancel tests portable ([a283cf4](https://github.com/mohammed-io/letsreview/commit/a283cf41a6de95be0ba04a5640de6069fb75915d))
+- read pass state under the lock on early retry returns ([ab80064](https://github.com/mohammed-io/letsreview/commit/ab8006481a980046a5f27a0d0a2f2dac4925a961))
+- do not spin the generation mark before a run starts ([3a8d742](https://github.com/mohammed-io/letsreview/commit/3a8d7423a70ecf09d03028904bb091db8354e410))
+- keep claude prompts inside the context budget ([d3936f9](https://github.com/mohammed-io/letsreview/commit/d3936f9239a72c6dcc926b574f6d5ec2cf75d007))
+- update pinned README install version on release ([8c3e155](https://github.com/mohammed-io/letsreview/commit/8c3e15568a46c14e3766814a42cff8139594bde1))
+- lift Laravel's default request size limits ([a56d01f](https://github.com/mohammed-io/letsreview/commit/a56d01f4e012bd9683dab4a086470d7fa0d90047))
+
+### Changed
+- use octal printf escapes so the test runs under dash ([c5d35ae](https://github.com/mohammed-io/letsreview/commit/c5d35aecf379ed37108fb720f5caed07ff0cc17e))
+- accept an already-starting answer on reopen ([e026e1b](https://github.com/mohammed-io/letsreview/commit/e026e1b279a665849be86f850382fcbf3d0f7e6c))
+- one-shot git and gh calls run through Laravel's process package ([c02a427](https://github.com/mohammed-io/letsreview/commit/c02a427c4471898d44bf5a3cc490820ddc506ef1))
+- wait for each concurrent pass before asserting it completed ([e199ea8](https://github.com/mohammed-io/letsreview/commit/e199ea86b79282c6d6072712c77078a6cbdfda68))
+- upgrade go.laravel.com to v0.7.0 ([3270b4f](https://github.com/mohammed-io/letsreview/commit/3270b4ff290d49857bceaa707f31c022dea377c6))
+- logging and guard placement after the Laravel moves ([84fe4fd](https://github.com/mohammed-io/letsreview/commit/84fe4fdddc46ba5aa0fbfd1f2bb1d6d8f883109d))
+- the Host/Origin guard is Laravel global middleware ([7ba2b59](https://github.com/mohammed-io/letsreview/commit/7ba2b59c1dc74ecadb15ff1ccfa0aea9e3727f1b))
+- direct coverage for maintenance, gating and delivery methods ([87964e7](https://github.com/mohammed-io/letsreview/commit/87964e784226732ef00fb46ec75e66b0e7c617eb))
+- every SQL statement goes through the store ([36b0fec](https://github.com/mohammed-io/letsreview/commit/36b0fec045c92a2a847fc6cb9d988bc68f31c981))
+- own the server's remaining SQL behind typed methods ([6ca022d](https://github.com/mohammed-io/letsreview/commit/6ca022dc8db6e2adb7173aac2acca30662c4609f))
+- review sessions, comments, events and submissions on Laravel's db ([54fac43](https://github.com/mohammed-io/letsreview/commit/54fac43d128670fbf2b94397362f3efe4f400729))
+- diagram queries on Laravel's db ([d373914](https://github.com/mohammed-io/letsreview/commit/d373914a74fb99dbafb11cb64144405c541343bf))
+- pass lifecycle queries on Laravel's db ([62be7f6](https://github.com/mohammed-io/letsreview/commit/62be7f609107200d5fa0f08757de5ad2c5160a36))
+- review canvas and pass input captures on Laravel's db ([fe2fa77](https://github.com/mohammed-io/letsreview/commit/fe2fa77a58a3a11ac8cb7c1999853d2ebafe7d91))
+- pass logs, ACP sessions and hunk outcomes on Laravel's db ([c4787d7](https://github.com/mohammed-io/letsreview/commit/c4787d77efcc45cec66ce8e0db95f3bf64a54f5f))
+- run queries and state transitions on Laravel's db ([5b7c141](https://github.com/mohammed-io/letsreview/commit/5b7c1410243d1d4d413ea61498f52d5b7c618f9c))
+- branch, artifact and batch queries on Laravel's db ([6919c39](https://github.com/mohammed-io/letsreview/commit/6919c399893b62f298ffb247665f828e18b28bde))
+- run project queries through Laravel's db package ([e07837a](https://github.com/mohammed-io/letsreview/commit/e07837a384340c848cd72190986c816b22dc8b94))
+- default database is letsreview-v2.db; handler convention ([81367ec](https://github.com/mohammed-io/letsreview/commit/81367ec2ee96440831e73c4c723415607b5600e1))
+- widen the harness probe budget for the healthy-setup check ([7d46cd5](https://github.com/mohammed-io/letsreview/commit/7d46cd5adb217c5b7dc3bef1531f35dc2ad910dc))
+- handlers are Laravel handlers returning *web.Response ([7963401](https://github.com/mohammed-io/letsreview/commit/7963401ed038515f5c45197f4684069897f91822))
+- describe the Laravel-backed store and router, Go 1.27 requirement ([596dc7c](https://github.com/mohammed-io/letsreview/commit/596dc7c88531d7a43b11000bb7b1d7a121c17202))
+- register HTTP routes on the Laravel router ([4257b98](https://github.com/mohammed-io/letsreview/commit/4257b98bae061cfdf350616b585892d87093816c))
+
+<details>
+<summary>Other</summary>
+
+- Merge branch 'wails-desktop' into review-canvas ([c6cf7a7](https://github.com/mohammed-io/letsreview/commit/c6cf7a7a7118176a18a44426ca034c6b7f1adcc7))
+- Merge branch 'main' into review-canvas ([365f3b9](https://github.com/mohammed-io/letsreview/commit/365f3b9b5e91e6672b8d1dec44612367a1c97839))
+- Merge branch 'laravel-port' into review-canvas ([10b59bc](https://github.com/mohammed-io/letsreview/commit/10b59bc6482465ab2b3cef701f77b141df8d4235))
+
+</details>
+
+
 ## [v0.0.7] - 2026-12-27
 
 [Full Changelog](https://github.com/mohammed-io/letsreview/compare/v0.0.6...v0.0.7)
