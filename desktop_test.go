@@ -26,10 +26,20 @@ func TestDesktopCommandIsWiredWithServeFlags(t *testing.T) {
 	}
 }
 
+// runInProcess keeps the desktop command in this test process: no bundle
+// relaunch, whatever platform the test runs on.
+func runInProcess(t *testing.T) {
+	t.Helper()
+	origLauncher := desktopBundleLauncher
+	desktopBundleLauncher = func([]string) (bool, error) { return false, nil }
+	t.Cleanup(func() { desktopBundleLauncher = origLauncher })
+}
+
 func TestDesktopRefusesUnsupportedBuildBeforeServing(t *testing.T) {
 	origSupported := desktopSupported
 	desktopSupported = false
 	defer func() { desktopSupported = origSupported }()
+	runInProcess(t)
 	t.Setenv("HOME", t.TempDir())
 
 	addr := reserveAddr(t)
@@ -55,6 +65,7 @@ func TestDesktopWindowShowsServedProjectAndStopsServerOnClose(t *testing.T) {
 	defer func() {
 		desktopSupported, runDesktopWindow, pidFilePath = origSupported, origWindow, origPidFile
 	}()
+	runInProcess(t)
 	t.Setenv("HOME", t.TempDir())
 	pidPath := filepath.Join(t.TempDir(), "server.pid")
 	pidFilePath = func() string { return pidPath }
@@ -65,7 +76,7 @@ func TestDesktopWindowShowsServedProjectAndStopsServerOnClose(t *testing.T) {
 
 	var windowURL string
 	var pageStatus int
-	runDesktopWindow = func(ctx context.Context, url string) error {
+	runDesktopWindow = func(ctx context.Context, url string, stopServer func()) error {
 		windowURL = url
 		resp, err := http.Get(url)
 		if err != nil {
@@ -73,6 +84,8 @@ func TestDesktopWindowShowsServedProjectAndStopsServerOnClose(t *testing.T) {
 		}
 		resp.Body.Close()
 		pageStatus = resp.StatusCode
+		// Quitting the app runs the shutdown hook before the process exits.
+		stopServer()
 		return nil
 	}
 

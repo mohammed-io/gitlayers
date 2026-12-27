@@ -4,34 +4,104 @@ package main
 
 import (
 	"context"
+	"os"
 	"runtime"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+
+	"github.com/mohammed-io/letsreview/internal/version"
 )
 
 // desktopSupported is true where the Wails macOS window can be linked.
 var desktopSupported = true
 
-// Cocoa requires the UI on the process's main thread. Pinning the main
-// goroutine during package init keeps it there for the whole of main.main,
-// where `letsreview desktop` runs the window.
+// settingsMenuLabel and settingsAccelerator define the app menu's Settings…
+// item (Cmd+,).
+const (
+	settingsMenuLabel   = "Settings…"
+	settingsAccelerator = "Cmd+,"
+	helpURL             = "https://github.com/mohammed-io/letsreview"
+)
+
+// settingsScript asks the SPA to open its settings overlay on the current
+// page. The event name is the web constant OPEN_SETTINGS_EVENT in
+// internal/server/web/src/lib/settings-route.ts; the test in
+// desktop_darwin_test.go keeps the two in step.
+const settingsScript = `window.dispatchEvent(new Event("letsreview:open-settings"));`
+
 func init() {
+	// Cocoa requires the UI on the process's main thread. Pinning the main
+	// goroutine during package init keeps it there for the whole of main.main,
+	// where `letsreview desktop` runs the window.
 	runtime.LockOSThread()
+	desktopBundleLauncher = func(args []string) (bool, error) {
+		exe, err := os.Executable()
+		if err != nil {
+			return true, err
+		}
+		cache, err := os.UserCacheDir()
+		if err != nil {
+			return true, err
+		}
+		return relaunchInBundle(args, exe, cache, version.Version)
+	}
+}
+
+// buildAppMenu is the full standard macOS menu bar. Roles give the native
+// behaviour (Edit items act on the WebView through the responder chain);
+// the app menu's Settings… item is the only custom action.
+func buildAppMenu(name string, showSettings func(), openHelp func()) *application.Menu {
+	root := application.NewMenu()
+
+	appMenu := root.AddSubmenu(name)
+	appMenu.AddRole(application.About)
+	appMenu.AddSeparator()
+	appMenu.Add(settingsMenuLabel).
+		SetAccelerator(settingsAccelerator).
+		OnClick(func(*application.Context) { showSettings() })
+	appMenu.AddSeparator()
+	appMenu.AddRole(application.ServicesMenu)
+	appMenu.AddSeparator()
+	appMenu.AddRole(application.Hide)
+	appMenu.AddRole(application.HideOthers)
+	appMenu.AddRole(application.UnHide)
+	appMenu.AddSeparator()
+	appMenu.AddRole(application.Quit)
+
+	root.AddRole(application.FileMenu)
+	root.AddRole(application.EditMenu)
+	root.AddRole(application.ViewMenu)
+	root.AddRole(application.WindowMenu)
+
+	// A menu titled "Help" gets macOS's Help search automatically.
+	helpMenu := root.AddSubmenu("Help")
+	helpMenu.Add(name + " on GitHub").OnClick(func(*application.Context) { openHelp() })
+	return root
 }
 
 // openDesktopWindow shows url in a Wails WebView window and blocks until the
 // window closes or ctx ends. The page is the server's own UI, so the Host and
 // Origin guard and SSE behave as they do in a browser tab.
-func openDesktopWindow(ctx context.Context, url string) error {
+func openDesktopWindow(ctx context.Context, url string, stopServer func()) error {
 	app := application.New(application.Options{
-		Name:        "letsreview",
+		Name:        appDisplayName,
 		Description: "Local web UI for reviewing AI-generated code changes",
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
+		// Runs before the app terminates, so the server finishes its shutdown
+		// (store close, pid entry removed) before Cocoa exits the process.
+		OnShutdown: stopServer,
 	})
+	app.Menu.Set(buildAppMenu(appDisplayName, func() {
+		if win := app.Window.Current(); win != nil {
+			win.ExecJS(settingsScript)
+		}
+	}, func() {
+		_ = app.Browser.OpenURL(helpURL)
+	}))
 	app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:  "letsreview",
+		Title:  appDisplayName,
 		Width:  1280,
 		Height: 860,
 		URL:    url,

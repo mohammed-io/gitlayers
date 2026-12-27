@@ -133,7 +133,7 @@ jobs:
       - name: go build with cgo (plain go build, no extra flags)
         run: go build .
       - name: go test -run Desktop
-        run: go test -count=1 -run Desktop .
+        run: go test -count=1 -run 'Desktop|AppBundle|InfoPlist|WriteAppBundle|Relaunch' .
 
   # Binaries are built per platform, then one job publishes them all.
   # darwin needs cgo, which cannot cross-compile from Linux, so darwin

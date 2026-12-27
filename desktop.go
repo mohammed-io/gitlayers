@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"sync"
 
 	"github.com/spf13/cobra"
 )
@@ -12,9 +14,16 @@ import (
 var errDesktopUnsupported = errors.New("letsreview desktop needs a macOS build with cgo (go install on macOS, or the darwin release binaries); on this platform run `letsreview <repo>` and open the printed URL")
 
 // runDesktopWindow shows url in a native window on the calling goroutine
-// and blocks until the window closes or ctx ends. Each platform file
-// provides it alongside desktopSupported.
+// and blocks until the window closes or ctx ends. stopServer must be called
+// before the process exits on quit: it cancels the server and waits for its
+// graceful shutdown. Each platform file provides it alongside
+// desktopSupported.
 var runDesktopWindow = openDesktopWindow
+
+// desktopBundleLauncher hands the command to a named .app bundle so macOS
+// shows the LetsReview name. It reports handled=true when the bundle ran the
+// command instead. Only macOS sets it; elsewhere the command runs in place.
+var desktopBundleLauncher = func(args []string) (bool, error) { return false, nil }
 
 // newDesktopCmd serves a repo exactly like `letsreview <repo>` and shows the
 // review UI in a native window instead of a browser tab. The server keeps
@@ -33,6 +42,9 @@ func newDesktopCmd(ctx context.Context) *cobra.Command {
 			if !desktopSupported {
 				cmd.SilenceUsage = true // the flags are fine; the build is not
 				return errDesktopUnsupported
+			}
+			if handled, err := desktopBundleLauncher(os.Args[1:]); handled {
+				return err
 			}
 			repo := "."
 			if len(args) == 1 {
@@ -59,11 +71,23 @@ func runDesktop(ctx context.Context, cmd *cobra.Command, repo string) error {
 		served <- serveRepo(ctx, cmd, repo, serveHooks{onReady: func(url string) { ready <- url }})
 	}()
 
+	// Cocoa exits the process as soon as the app terminates, so the shutdown
+	// must finish inside the quit path. waitServed is safe to call from the
+	// quit hook and again after the window returns.
+	var once sync.Once
+	var serveErr error
+	waitServed := func() error {
+		once.Do(func() {
+			cancel()
+			serveErr = <-served
+		})
+		return serveErr
+	}
+
 	select {
 	case url := <-ready:
-		windowErr := runDesktopWindow(ctx, url)
-		cancel()
-		return errors.Join(windowErr, <-served)
+		windowErr := runDesktopWindow(ctx, url, func() { _ = waitServed() })
+		return errors.Join(windowErr, waitServed())
 	case err := <-served:
 		return err
 	}

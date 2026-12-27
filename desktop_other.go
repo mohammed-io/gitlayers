@@ -9,6 +9,6 @@ import "context"
 // behaviour and never link a GUI toolkit.
 var desktopSupported = false
 
-func openDesktopWindow(context.Context, string) error {
+func openDesktopWindow(context.Context, string, func()) error {
 	return errDesktopUnsupported
 }

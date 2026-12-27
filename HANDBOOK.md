@@ -167,6 +167,25 @@ Shows the same web UI as the browser in a native window (Wails v3, WebKit on mac
 - Closing the window of the process that owns the server shuts that server down gracefully (pipelines are cancelled, the store closes, the pid entry is removed). Ctrl-C or SIGTERM closes the window the same way.
 - The server keeps its guarantees: loopback-only binding (non-loopback needs `--allow-remote`), the Host/Origin guard, and the SSE status stream. The window is a WebView pointed at that server, not a separate process with its own origin rules.
 
+#### App name, bundle, and menus
+
+macOS takes the menu-bar title, About box, and Dock name from an app bundle's `Info.plist`; a bare binary shows its file name (`letsreview`). So on macOS `letsreview desktop` writes `LetsReview.app` to `<UserCacheDir>/letsreview/` (`~/Library/Caches/letsreview/` on a Mac), copies the running executable into it with its `Info.plist` (`CFBundleName` `LetsReview`, bundle ID `io.github.mohammed-io.letsreview`), and runs that copy. The command waits for the window process and exits with its status. The bundle is replaced on every launch, so it follows the installed version. The window process sets `LETSREVIEW_APP_BUNDLE=1`, so it does not relaunch itself.
+
+There is no app icon: the repo has none, so the Dock shows the default app icon.
+
+The menu bar is the standard macOS set:
+
+- **LetsReview**: About LetsReview, **Settings… (Cmd+,)**, Services, Hide, Hide Others, Show All, Quit.
+- **File**: Close Window (Cmd+W).
+- **Edit**: Undo, Redo, Cut, Copy, Paste, Select All, acting on the page.
+- **View**: Reload, Zoom In, Zoom Out, Actual Size, Toggle Full Screen.
+- **Window**: Minimize, Zoom, Bring All to Front.
+- **Help**: LetsReview on GitHub, plus macOS Help search.
+
+Settings… asks the page to open its settings overlay on the current page (the same `…/settings/models` suffix the sidebar's Settings button uses). The page underneath stays mounted and nothing reloads, from the projects page or a review. Pressing it again leaves the same route. The menu sends the event `letsreview:open-settings` to the page.
+
+Quitting (Cmd+Q, or closing the last window) first shuts down the server: pipelines are cancelled, the store closes with its WAL checkpoint, and the pid entry is removed. Only then does the process exit.
+
 Platform support is set by the build, not the command:
 
 - macOS builds with cgo (default for `go install` on a Mac with Xcode Command Line Tools, and the `darwin` release binaries) open the window.

@@ -35,6 +35,19 @@ export function showSettingsTab(tab: SettingsTab) {
   window.location.replace(withSettings(window.location.hash, tab));
 }
 
+/**
+ * Native hosts (the desktop app's Settings… menu item, Cmd+,) dispatch this
+ * event on the window. It opens the overlay by changing the hash, so the page
+ * underneath stays mounted and nothing reloads.
+ */
+export const OPEN_SETTINGS_EVENT = "letsreview:open-settings";
+
+export function listenForOpenSettings(target: EventTarget = window): () => void {
+  const onOpen = () => openSettings("models");
+  target.addEventListener(OPEN_SETTINGS_EVENT, onOpen);
+  return () => target.removeEventListener(OPEN_SETTINGS_EVENT, onOpen);
+}
+
 export function closeSettings() {
   if (openedHere) window.history.back();
   else window.location.replace(splitSettings(window.location.hash).base);
