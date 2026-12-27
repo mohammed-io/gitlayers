@@ -89,7 +89,7 @@ func TestStdinIsDelivered(t *testing.T) {
 // Output is binary-safe: NUL-separated records (git's -z form) come back
 // byte for byte.
 func TestOutputIsBinarySafe(t *testing.T) {
-	bin := script(t, "nul", `printf 'a.md\x00b c.md\x00\xff\xfe'`)
+	bin := script(t, "nul", `printf 'a.md\000b c.md\000\377\376'`)
 	res, err := Run(context.Background(), bin, nil, Options{})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
