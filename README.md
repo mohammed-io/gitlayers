@@ -22,7 +22,7 @@ The chat pane in your IDE would achieve the same outcome as this one — if you 
 ## Install
 
 ```sh
-go install github.com/mohammed-io/letsreview@latest
+go install github.com/mohammed-io/letsreview@v0.0.7
 ```
 
 The binary is `letsreview` (CLI + server + MCP server). Pipeline agents run through their ACP adapters (`opencode acp`, `agy acp`, and the `codex-acp` adapter for Codex); install `@agentclientprotocol/codex-acp` if you use the codex harness. For Claude Code, install the adapter with `npm install -g @agentclientprotocol/claude-agent-acp` and authenticate Claude Code first; letsreview reports the install/setup instruction if the adapter is missing.

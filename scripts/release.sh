@@ -230,7 +230,7 @@ echo ""
 sed -i.bak "s/var Version = \".*\"/var Version = \"$VERSION_TAG\"/" internal/version/version.go
 rm -f internal/version/version.go.bak
 
-sed -i.bak "s|mohammed-io/letsreview@v[0-9.]*|mohammed-io/letsreview@$VERSION_TAG|g" README.md
+sed -E -i.bak "s#mohammed-io/letsreview@(latest|v[0-9.]+)#mohammed-io/letsreview@$VERSION_TAG#g" README.md
 rm -f README.md.bak
 
 git add internal/version/version.go README.md "$CHANGELOG_FILE" internal/server/web/dist.zip internal/server/web/dist/.gitkeep
