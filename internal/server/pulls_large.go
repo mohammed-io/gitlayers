@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go.laravel.com/web"
 	"net/http"
 	"net/url"
 	"os"
@@ -507,25 +508,23 @@ func largeSnapshotRoot(root string) string {
 
 // ---- HTTP -----------------------------------------------------------------
 
-func (s *Server) handleLargePullJob(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleLargePullJob(r *web.Request) *web.Response {
 	job, ok := s.largePullJob(r.PathValue("id"))
 	if !ok {
-		writePullError(w, newPullClientError(http.StatusNotFound, "not_found", "pull job not found"))
-		return
+		return writePullError(newPullClientError(http.StatusNotFound, "not_found", "pull job not found"))
 	}
-	writeJSON(w, http.StatusOK, job.snapshot())
+	return jsonResponse(http.StatusOK, job.snapshot())
 }
 
 // handleLargePullJobCancel cancels a running job. The worktree and clone it
 // was building are cleaned up by the job itself.
-func (s *Server) handleLargePullJobCancel(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleLargePullJobCancel(r *web.Request) *web.Response {
 	job, ok := s.largePullJob(r.PathValue("id"))
 	if !ok {
-		writePullError(w, newPullClientError(http.StatusNotFound, "not_found", "pull job not found"))
-		return
+		return writePullError(newPullClientError(http.StatusNotFound, "not_found", "pull job not found"))
 	}
 	job.cancel()
-	writeJSON(w, http.StatusOK, job.snapshot())
+	return jsonResponse(http.StatusOK, job.snapshot())
 }
 
 func (s *Server) largePullJob(id string) (*largePullJob, bool) {

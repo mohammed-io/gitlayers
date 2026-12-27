@@ -11,7 +11,7 @@ import (
 // LatestRunArtifact serves the project's newest run that HAS content, and
 // deleting the run row (retention prune) deletes its content with it.
 func TestRunArtifactRoundtrip(t *testing.T) {
-	db := openFile(t, nil)
+	db := openFile(t)
 	defer db.Close()
 
 	projectID, branchID := seedProjectBranch(t, db, t.TempDir(), "main")

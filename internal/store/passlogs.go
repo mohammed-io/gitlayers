@@ -1,7 +1,7 @@
 package store
 
 import (
-	"database/sql"
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -18,13 +18,13 @@ func (d *DB) AppendPassLog(runRowID int64, pass, chunk string) error {
 	if chunk == "" {
 		return nil
 	}
-	var current string
-	err := d.QueryRow(
+	ctx := d.bind(context.Background())
+	current, err := selectRow[string](ctx,
 		`SELECT log FROM pipeline_pass_logs WHERE run_row_id = ? AND pass = ?`,
 		runRowID, pass,
-	).Scan(&current)
+	)
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, ErrNotFound):
 		current = ""
 	case err != nil:
 		return fmt.Errorf("%s: %w", op, err)
@@ -38,7 +38,7 @@ func (d *DB) AppendPassLog(runRowID int64, pass, chunk string) error {
 	if trimmed {
 		truncated = 1
 	}
-	_, err = d.Exec(`
+	_, err = execRows(ctx, `
 		INSERT INTO pipeline_pass_logs (run_row_id, pass, log, truncated, updated_at)
 		VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT (run_row_id, pass) DO UPDATE SET
@@ -65,23 +65,26 @@ type PassLog struct {
 // ErrNotFound when the run/pass has no log (pass not started).
 func (d *DB) GetPassLog(runRowID int64, pass string) (PassLog, error) {
 	const op = "store: get pass log"
-	var passName string
-	var truncated int
-	var out PassLog
-	err := d.QueryRow(`
+	row, err := selectRow[passLogRow](d.bind(context.Background()), `
 		SELECT pass, log, truncated, updated_at
 		FROM pipeline_pass_logs
 		WHERE run_row_id = ? AND pass = ?
-	`, runRowID, pass).Scan(&passName, &out.Log, &truncated, &out.UpdatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return PassLog{}, ErrNotFound
-	}
+	`, runRowID, pass)
 	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return PassLog{}, ErrNotFound
+		}
 		return PassLog{}, fmt.Errorf("%s: %w", op, err)
 	}
-	out.Pass = passName
-	out.Truncated = truncated != 0
-	return out, nil
+	return PassLog{Pass: row.Pass, Log: row.Log, Truncated: row.Truncated != 0, UpdatedAt: row.UpdatedAt}, nil
+}
+
+// passLogRow scans a pipeline_pass_logs row.
+type passLogRow struct {
+	Pass      string `db:"pass"`
+	Log       string `db:"log"`
+	Truncated int    `db:"truncated"`
+	UpdatedAt int64  `db:"updated_at"`
 }
 
 // tailBytes keeps at most max bytes of s, trimming at a UTF-8 boundary and

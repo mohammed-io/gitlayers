@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/md5"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mohammed-io/letsreview/internal/store/storetest"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -960,7 +960,7 @@ func TestInitEndToEnd(t *testing.T) {
 		t.Fatalf("config.Load on written config: %v", err)
 	}
 	if cfg.Server.Addr != "127.0.0.1:55492" ||
-		cfg.DB.Path != filepath.Join(home, ".letsreview", "letsreview.db") ||
+		cfg.DB.Path != filepath.Join(home, ".letsreview", "letsreview-v2.db") ||
 		cfg.Harness.Name != "agy" || cfg.Harness.Model != "gemini-3.8-flash-low" ||
 		cfg.Harness.Timeout != "30m" || cfg.SecondOpinion.Mode != "off" {
 		t.Errorf("loaded config = %+v, want the documented defaults", cfg)
@@ -1084,11 +1084,7 @@ func sweepCount(t *testing.T, dbPath, query string, args ...any) int {
 		t.Fatalf("open store: %v", err)
 	}
 	defer db.Close()
-	var n int
-	if err := db.QueryRow(query, args...).Scan(&n); err != nil {
-		t.Fatalf("count %q: %v", query, err)
-	}
-	return n
+	return int(storetest.Count(t, db, query, args...))
 }
 
 // runSweepCLI drives `letsreview sweep` through cobra and returns stdout.
@@ -1149,16 +1145,11 @@ func TestSweepCommandDryRunDefaultAndLive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
-	var sid sql.NullString
-	var bid sql.NullInt64
-	var name string
-	if err := db.QueryRow(`SELECT session_id, branch_id, branch_name FROM comments WHERE id = 'comment-gone'`).
-		Scan(&sid, &bid, &name); err != nil {
-		t.Fatalf("load detached comment: %v", err)
-	}
+	anchor := storetest.One[storetest.CommentAnchor](t, db,
+		`SELECT session_id, branch_id, branch_name FROM comments WHERE id = 'comment-gone'`)
 	db.Close()
-	if sid.Valid || bid.Valid || name != "gone" {
-		t.Fatalf("gone comment must survive detached with its snapshot, got session=%v branch=%v name=%q", sid, bid, name)
+	if anchor.SessionID != nil || anchor.BranchID != nil || anchor.BranchName != "gone" {
+		t.Fatalf("gone comment must survive detached with its snapshot, got session=%v branch=%v name=%q", anchor.SessionID, anchor.BranchID, anchor.BranchName)
 	}
 
 	// --live --merged: done goes too; the unmerged feature stays.
@@ -1383,10 +1374,7 @@ func TestSweepAndPruneRefuseLockedDatabase(t *testing.T) {
 	}
 
 	// The owner's data is untouched by the refused commands.
-	var runs int
-	if err := owner.QueryRow(`SELECT COUNT(*) FROM pipeline_runs`).Scan(&runs); err != nil {
-		t.Fatalf("count runs via owner: %v", err)
-	}
+	runs := storetest.Count(t, owner, `SELECT COUNT(*) FROM pipeline_runs`)
 	if runs != 3 {
 		t.Fatalf("refused commands must not touch the data: %d runs, want 3", runs)
 	}

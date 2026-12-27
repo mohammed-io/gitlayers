@@ -35,7 +35,7 @@ func mustJSON(t *testing.T, v any) []byte {
 // loaded slice is JSON-identical to what went in: participant order,
 // message order, self flags, and per-layer isolation.
 func TestDiagramsRoundTrip(t *testing.T) {
-	db := openAt(t, ":memory:", nil)
+	db := openAt(t, ":memory:")
 	pid, bid := seedProjectBranch(t, db, "/repos/diagrams", "main")
 	run := seedRun(t, db, pid, bid, "diag0001", base)
 
@@ -105,7 +105,7 @@ func TestDiagramsRoundTrip(t *testing.T) {
 // time: every rejected call must leave the previously stored layer untouched
 // (no partial rows, no destructive clear of the old content).
 func TestSaveDiagramsRejectsCapViolations(t *testing.T) {
-	db := openAt(t, ":memory:", nil)
+	db := openAt(t, ":memory:")
 	pid, bid := seedProjectBranch(t, db, "/repos/diagram-caps", "main")
 	run := seedRun(t, db, pid, bid, "diag0002", base)
 
@@ -188,7 +188,7 @@ func TestSaveDiagramsRejectsCapViolations(t *testing.T) {
 // replaces the first (no duplicate rows, new content wins) and leaves other
 // layers untouched.
 func TestSaveDiagramsIdempotentReplace(t *testing.T) {
-	db := openAt(t, ":memory:", nil)
+	db := openAt(t, ":memory:")
 	pid, bid := seedProjectBranch(t, db, "/repos/diagram-replace", "main")
 	run := seedRun(t, db, pid, bid, "diag0003", base)
 
@@ -246,7 +246,7 @@ func TestSaveDiagramsIdempotentReplace(t *testing.T) {
 // TestDiagramCascadeOnRunDelete is the file-backed probe: deleting the
 // pipeline_runs row must take diagrams, participants, and messages with it.
 func TestDiagramCascadeOnRunDelete(t *testing.T) {
-	db := openFile(t, nil, "cascade.db")
+	db := openFile(t, "cascade.db")
 	pid, bid := seedProjectBranch(t, db, "/repos/diagram-cascade", "main")
 	run := seedRun(t, db, pid, bid, "diag0004", base)
 
@@ -286,7 +286,7 @@ func TestDiagramCascadeOnRunDelete(t *testing.T) {
 // TestDeleteDiagramsForRun clears one run's diagrams while the run row
 // survives; unknown runs are ErrNotFound like the other delete helpers.
 func TestDeleteDiagramsForRun(t *testing.T) {
-	db := openAt(t, ":memory:", nil)
+	db := openAt(t, ":memory:")
 	pid, bid := seedProjectBranch(t, db, "/repos/diagram-delete", "main")
 	run := seedRun(t, db, pid, bid, "diag0005", base)
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mohammed-io/letsreview/internal/store/storetest"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -524,12 +525,10 @@ func TestGitHubPostCommentsAPITransportWithTokenEnv(t *testing.T) {
 		t.Fatalf("missing attribution in posted body: %q", body)
 	}
 	// The token must not be stored in the delivery table.
-	var storedBody, storedError, storedCommentID, storedURL string
-	if err := app.store.db.QueryRow(`SELECT body, error, github_comment_id, html_url FROM github_comment_deliveries WHERE comment_id = ?`, out.Results[0].CommentID).
-		Scan(&storedBody, &storedError, &storedCommentID, &storedURL); err != nil {
-		t.Fatalf("read delivery row: %v", err)
-	}
-	for _, value := range []string{storedBody, storedError, storedCommentID, storedURL} {
+	stored := storetest.One[storetest.DeliveryText](t, app.store.db,
+		`SELECT body, error, github_comment_id, html_url FROM github_comment_deliveries WHERE comment_id = ?`,
+		out.Results[0].CommentID)
+	for _, value := range []string{stored.Body, stored.Error, stored.GitHubCommentID, stored.HTMLURL} {
 		if strings.Contains(value, "env-secret-token") {
 			t.Fatalf("token persisted in delivery row: %q", value)
 		}
@@ -633,9 +632,6 @@ func TestGitHubDeliveryClaimTransitions(t *testing.T) {
 	repo := makeRepo(t)
 	app := newTestServer(t, repo)
 	db := app.store.db
-	if err := ensureGitHubDeliveryTable(db); err != nil {
-		t.Fatalf("ensure table: %v", err)
-	}
 	now := time.Now().UTC()
 	rec := githubDeliveryRecord{
 		DedupKey: "key-1", ProjectID: "p1", SessionID: "s1", CommentID: "c1",

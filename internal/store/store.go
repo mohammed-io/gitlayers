@@ -1,14 +1,14 @@
 // Package store provides SQLite-backed persistence for letsreview.
 //
-// It uses database/sql with the pure-Go modernc.org/sqlite driver (no CGO)
-// and keeps the schema vanilla SQLite, so database files remain
-// byte-compatible with libSQL.
+// Connections come from Laravel's db package with its SQLite driver (built on
+// the pure-Go modernc.org/sqlite, no CGO). The schema stays vanilla SQLite, so
+// database files remain byte-compatible with libSQL.
 //
 // # Location
 //
 // Open resolves its argument in this order: an explicit path wins; otherwise
 // the LETSREVIEW_DB environment variable; otherwise the default
-// ~/.letsreview/letsreview.db. The directory is created 0700 when missing and
+// ~/.letsreview/letsreview-v2.db. The directory is created 0700 when missing and
 // the database file is kept 0600. The special path ":memory:" (or
 // LETSREVIEW_DB=:memory:) opens a shared-cache in-memory database capped to a
 // single pooled connection, which is useful for ephemeral stores and tests.
@@ -21,71 +21,47 @@
 package store
 
 import (
-	"database/sql"
+	"context"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
-	_ "modernc.org/sqlite" // registers the pure-Go "sqlite" driver
+	"go.laravel.com/db"
+	"go.laravel.com/db/sqlite"
 )
-
-// driverName is the database/sql driver registered by modernc.org/sqlite.
-const driverName = "sqlite"
 
 // EnvDB names the environment variable that overrides the default database
 // location when Open is called with an empty path.
 const EnvDB = "LETSREVIEW_DB"
 
-// memoryPath opens a shared-cache in-memory database. Without cache=shared
-// every pooled connection would get its own empty memory database; without
-// the single-connection cap below the pool could drop the data entirely.
+// memoryPath opens an in-memory database. Laravel's SQLite driver keeps a
+// single connection for it, so every query sees the same data.
 const memoryPath = ":memory:"
 
-// pragmaParams are applied by the driver on every new connection
-// (busy_timeout, journal_mode and synchronous would otherwise only cover the
-// one connection that happened to run them).
-// _txlock=immediate takes the write lock when a transaction begins. A deferred
-// one that reads first fails with SQLITE_BUSY on upgrade, ignoring busy_timeout,
-// which parallel review passes hit.
-const pragmaParams = "_txlock=immediate" +
-	"&_pragma=busy_timeout(5000)" +
-	"&_pragma=journal_mode(WAL)" +
-	"&_pragma=foreign_keys(ON)" +
-	"&_pragma=synchronous(NORMAL)"
-
-// DB is a handle to the letsreview SQLite database. It embeds *sql.DB, so the
-// full database/sql surface (Query, Exec, Begin, ...) is available directly.
+// DB is a handle to the letsreview SQLite database. Its pool is Laravel's
+// (see Open): transactions take the write lock up front and every connection
+// enforces foreign keys with a busy timeout.
 //
 // A file-backed DB also holds the single-owner flock acquired by Open in
 // lock; Close releases it. In-memory DBs keep lock nil.
 type DB struct {
-	*sql.DB
+	conn   *db.DB
 	path   string
 	memory bool
 	lock   *os.File
 }
 
 // Open opens (creating if needed) the database at path and applies pending
-// migrations. Re-opening an already-migrated database applies nothing.
+// migrations through Laravel's migrator. Re-opening an already-migrated
+// database applies nothing.
 //
 // An empty path falls back to EnvDB and then to
-// ~/.letsreview/letsreview.db. ":memory:" maps to a shared-cache in-memory
-// database with the pool capped to one connection.
+// ~/.letsreview/letsreview-v2.db. ":memory:" opens an in-memory database.
 //
-// # Safety net (file-backed databases only)
-//
-//   - Single-owner lock: Open takes an exclusive non-blocking flock on
-//     "<db path>.lock" and holds it until Close. A second opener fails fast
-//     with an error wrapping ErrDatabaseLocked.
-//   - Version guard: a database whose schema is newer than the binary's
-//     embedded migration set is refused with an error wrapping
-//     ErrNewerSchema, before anything is written.
-//   - Pre-migration backup: when migrations are pending,
-//     `VACUUM INTO <db path>.backup-<version>-<ts>` snapshots the database
-//     first; the newest three snapshots are kept. A failed snapshot aborts
-//     the open — never migrate without one.
+// File-backed databases take an exclusive non-blocking flock on
+// "<db path>.lock" and hold it until Close. A second opener fails fast with an
+// error wrapping ErrDatabaseLocked.
 func Open(path string) (*DB, error) {
 	resolved, err := resolvePath(path)
 	if err != nil {
@@ -107,28 +83,12 @@ func Open(path string) (*DB, error) {
 		}
 		d.lock = lockFile
 	}
-	release := func() {
-		releaseDatabaseLock(d.lock)
-		d.lock = nil
-	}
-	dsn := "file:" + url.PathEscape(resolved) + "?" + pragmaParams
-	if memory {
-		dsn = "file::memory:?" + "cache=shared&" + pragmaParams
-	}
-	db, err := sql.Open(driverName, dsn)
+	conn, err := db.Open(db.Config{URL: sqliteURL(resolved), Name: "letsreview"}, sqlite.Driver)
 	if err != nil {
-		release()
+		releaseDatabaseLock(d.lock)
 		return nil, fmt.Errorf("store: open %s: %w", resolved, err)
 	}
-	d.DB = db
-	if memory {
-		db.SetMaxOpenConns(1)
-		db.SetMaxIdleConns(1)
-	}
-	if err := db.Ping(); err != nil {
-		d.Close()
-		return nil, fmt.Errorf("store: ping %s: %w", resolved, err)
-	}
+	d.conn = conn
 	if err := d.migrate(); err != nil {
 		d.Close()
 		return nil, err
@@ -142,13 +102,32 @@ func Open(path string) (*DB, error) {
 	return d, nil
 }
 
-// Close closes the database and releases the single-owner lock. It shadows
-// the embedded *sql.DB Close for exactly that release step.
+// sqliteURL maps a resolved path to a Laravel SQLite URL. Absolute paths
+// become sqlite:///abs/path; memoryPath becomes sqlite::memory:. Every
+// connection runs with synchronous=NORMAL: in WAL mode it stays durable
+// across application crashes and only a power loss can drop the last commits.
+func sqliteURL(path string) string {
+	const params = "?_pragma=synchronous(NORMAL)"
+	if path == memoryPath {
+		return "sqlite::memory:" + params
+	}
+	return "sqlite://" + path + params
+}
+
+// Close closes the database and releases the single-owner lock.
 func (d *DB) Close() error {
-	err := d.DB.Close()
+	err := d.conn.Close()
 	releaseDatabaseLock(d.lock)
 	d.lock = nil
 	return err
+}
+
+// migrate runs the pending migrations, each in its own transaction.
+func (d *DB) migrate() error {
+	if _, err := (db.Migrator{DB: d.conn, Migrations: migrations}).Migrate(context.Background()); err != nil {
+		return fmt.Errorf("store: migrate %s: %w (a database written by an older letsreview cannot be upgraded in place; point --db or LETSREVIEW_DB at a new file)", d.path, err)
+	}
+	return nil
 }
 
 // Path reports the resolved database path (":memory:" in memory mode).
@@ -158,7 +137,7 @@ func (d *DB) Path() string { return d.path }
 func (d *DB) InMemory() bool { return d.memory }
 
 // resolvePath maps an empty path to EnvDB and then to the default
-// ~/.letsreview/letsreview.db. Non-empty paths are returned unchanged.
+// ~/.letsreview/letsreview-v2.db. Non-empty paths are returned unchanged.
 func resolvePath(path string) (string, error) {
 	if path != "" {
 		return path, nil
@@ -170,7 +149,7 @@ func resolvePath(path string) (string, error) {
 	if err != nil || strings.TrimSpace(home) == "" {
 		return "", fmt.Errorf("store: no database path (set %s or pass a path): %w", EnvDB, err)
 	}
-	return filepath.Join(home, ".letsreview", "letsreview.db"), nil
+	return filepath.Join(home, ".letsreview", "letsreview-v2.db"), nil
 }
 
 // prepareFile creates the database parent directory (0700) when missing and

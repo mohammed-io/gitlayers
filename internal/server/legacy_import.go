@@ -35,24 +35,11 @@ func legacyImportKey(projectID string) string {
 }
 
 func metaGet(db *store.DB, key string) string {
-	var value string
-	if err := db.QueryRow(`SELECT value FROM meta WHERE key = ?`, key).Scan(&value); err != nil {
-		return ""
-	}
-	return value
+	return db.Meta(key)
 }
 
 func metaSet(db *store.DB, key, value string) {
-	// Defensive DDL: databases migrated before the meta table joined
-	// 0001_init.sql need it created on first use. Harmless otherwise.
-	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`); err != nil {
-		Log.Error("legacy import: create meta table", "err", err)
-		return
-	}
-	if _, err := db.Exec(`
-		INSERT INTO meta (key, value) VALUES (?, ?)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value
-	`, key, value); err != nil {
+	if err := db.SetMeta(key, value); err != nil {
 		Log.Error("legacy import: record", "key", key, "err", err)
 	}
 }
@@ -68,9 +55,6 @@ func importLegacyRepo(db *store.DB, repoPath string, explicitFindings string) {
 	}
 	if len(projects) > 0 {
 		return // not an empty database: nothing to import
-	}
-	if version, err := db.Version(); err != nil || version < 1 {
-		return // schema not ready (or unreadable): skip silently
 	}
 	projectID, err := store.ProjectID(repoPath, gitdiff.Branch(context.Background(), repoPath))
 	if err != nil {

@@ -9,6 +9,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"github.com/mohammed-io/letsreview/internal/store/storetest"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -118,16 +119,11 @@ func TestRestartSurvivalRestoresCommentsAndReviews(t *testing.T) {
 	}
 
 	// Branch rows: the repo's current branch was registered in both cycles.
-	branches, err := reopened.store.db.Query(
+	branches := storetest.Strings(t, reopened.store.db,
 		`SELECT b.name FROM branches b JOIN projects p ON p.id = b.project_id WHERE p.path = ?`, repo)
-	if err != nil {
-		t.Fatalf("query branches: %v", err)
-	}
-	defer branches.Close()
-	if !branches.Next() {
+	if len(branches) == 0 {
 		t.Fatal("expected a branch row for the restarted project")
 	}
-	branches.Close()
 }
 
 func TestLegacyImportOnFirstOpenOfEmptyDB(t *testing.T) {

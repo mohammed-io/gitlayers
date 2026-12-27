@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"go.laravel.com/web"
 	"net/http"
 	"regexp"
 	"slices"
@@ -590,62 +591,59 @@ func (s *Server) buildHunkCatalog(ctx context.Context, projectID string, row sto
 	return catalog
 }
 
-func (s *Server) reviewContext(w http.ResponseWriter, r *http.Request, projectID string) (store.Session, []store.Comment, bool) {
+// reviewContext loads the project's session for a review handler. The
+// returned response is non-nil when the lookup failed and must be returned.
+func (s *Server) reviewContext(r *web.Request, projectID string) (store.Session, []store.Comment, *web.Response) {
 	sessionID := r.PathValue("id")
 	if _, ok := s.project(projectID); !ok {
-		writeError(w, http.StatusNotFound, errors.New("project not found"))
-		return store.Session{}, nil, false
+		return store.Session{}, nil, errorResponse(http.StatusNotFound, errors.New("project not found"))
 	}
 	row, comments, ok := s.sessionRow(projectID, sessionID)
 	if !ok {
-		writeError(w, http.StatusNotFound, errors.New("session not found"))
-		return store.Session{}, nil, false
+		return store.Session{}, nil, errorResponse(http.StatusNotFound, errors.New("session not found"))
 	}
-	return row, comments, true
+	return row, comments, nil
 }
 
-func (s *Server) projectReviewHunks(w http.ResponseWriter, r *http.Request) {
+func (s *Server) projectReviewHunks(r *web.Request) *web.Response {
 	projectID := r.PathValue("projectID")
-	row, comments, ok := s.reviewContext(w, r, projectID)
-	if !ok {
-		return
+	row, comments, failed := s.reviewContext(r, projectID)
+	if failed != nil {
+		return failed
 	}
-	writeJSON(w, http.StatusOK, s.buildHunkCatalog(r.Context(), projectID, row, comments))
+	return jsonResponse(http.StatusOK, s.buildHunkCatalog(r.Context(), projectID, row, comments))
 }
 
-func (s *Server) projectReviewProgress(w http.ResponseWriter, r *http.Request) {
+func (s *Server) projectReviewProgress(r *web.Request) *web.Response {
 	projectID := r.PathValue("projectID")
-	row, comments, ok := s.reviewContext(w, r, projectID)
-	if !ok {
-		return
+	row, comments, failed := s.reviewContext(r, projectID)
+	if failed != nil {
+		return failed
 	}
-	writeJSON(w, http.StatusOK, s.buildHunkCatalog(r.Context(), projectID, row, comments).Progress)
+	return jsonResponse(http.StatusOK, s.buildHunkCatalog(r.Context(), projectID, row, comments).Progress)
 }
 
-func (s *Server) projectSetHunkDecision(w http.ResponseWriter, r *http.Request) {
+func (s *Server) projectSetHunkDecision(r *web.Request) *web.Response {
 	projectID := r.PathValue("projectID")
-	row, comments, ok := s.reviewContext(w, r, projectID)
-	if !ok {
-		return
+	row, comments, failed := s.reviewContext(r, projectID)
+	if failed != nil {
+		return failed
 	}
 	hunks := sessionReviewHunks(row.Diff)
 	hunkID := r.PathValue("hunkID")
 	h, ok := findReviewHunk(hunks, hunkID)
 	if !ok {
-		writeError(w, http.StatusNotFound, errors.New("hunk not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("hunk not found"))
 	}
 	var req struct {
 		Decision string `json:"decision"`
 		Comment  string `json:"comment"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
+		return errorResponse(http.StatusBadRequest, err)
 	}
 	if req.Decision != "approve" && req.Decision != "reject" {
-		writeError(w, http.StatusBadRequest, errors.New("decision must be approve or reject"))
-		return
+		return errorResponse(http.StatusBadRequest, errors.New("decision must be approve or reject"))
 	}
 
 	existing, _ := s.store.db.GetHunkDecision(row.ID, hunkID)
@@ -656,8 +654,7 @@ func (s *Server) projectSetHunkDecision(w http.ResponseWriter, r *http.Request) 
 			for _, c := range comments {
 				if c.ID == commentID {
 					if err := s.store.db.UpdateCommentBody(commentID, text); err != nil {
-						writeError(w, http.StatusInternalServerError, err)
-						return
+						return errorResponse(http.StatusInternalServerError, err)
 					}
 					linked = true
 					break
@@ -679,8 +676,7 @@ func (s *Server) projectSetHunkDecision(w http.ResponseWriter, r *http.Request) 
 				CreatedAt: now,
 			})
 			if err != nil {
-				writeError(w, http.StatusInternalServerError, err)
-				return
+				return errorResponse(http.StatusInternalServerError, err)
 			}
 			commentID = created.ID
 		}
@@ -688,13 +684,11 @@ func (s *Server) projectSetHunkDecision(w http.ResponseWriter, r *http.Request) 
 
 	decision, err := s.store.db.UpsertHunkDecision(row.ID, hunkID, req.Decision, commentID, time.Now().UTC())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
 	row, comments, ok = s.sessionRow(projectID, row.ID)
 	if !ok {
-		writeError(w, http.StatusInternalServerError, errors.New("session disappeared"))
-		return
+		return errorResponse(http.StatusInternalServerError, errors.New("session disappeared"))
 	}
 	catalog := s.buildHunkCatalog(r.Context(), projectID, row, comments)
 	var comment *Feedback
@@ -709,7 +703,7 @@ func (s *Server) projectSetHunkDecision(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	return jsonResponse(http.StatusOK, map[string]any{
 		"status":   "recorded",
 		"hunkId":   hunkID,
 		"decision": decision,
@@ -718,23 +712,21 @@ func (s *Server) projectSetHunkDecision(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-func (s *Server) projectClearHunkDecision(w http.ResponseWriter, r *http.Request) {
+func (s *Server) projectClearHunkDecision(r *web.Request) *web.Response {
 	projectID := r.PathValue("projectID")
-	row, comments, ok := s.reviewContext(w, r, projectID)
-	if !ok {
-		return
+	row, comments, failed := s.reviewContext(r, projectID)
+	if failed != nil {
+		return failed
 	}
 	hunkID := r.PathValue("hunkID")
 	if _, ok := findReviewHunk(sessionReviewHunks(row.Diff), hunkID); !ok {
-		writeError(w, http.StatusNotFound, errors.New("hunk not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("hunk not found"))
 	}
 	if err := s.store.db.DeleteHunkDecision(row.ID, hunkID); err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
 	catalog := s.buildHunkCatalog(r.Context(), projectID, row, comments)
-	writeJSON(w, http.StatusOK, map[string]any{
+	return jsonResponse(http.StatusOK, map[string]any{
 		"status":   "cleared",
 		"hunkId":   hunkID,
 		"decision": nil,
@@ -742,43 +734,39 @@ func (s *Server) projectClearHunkDecision(w http.ResponseWriter, r *http.Request
 	})
 }
 
-func (s *Server) projectAskHunkQuestion(w http.ResponseWriter, r *http.Request) {
+func (s *Server) projectAskHunkQuestion(r *web.Request) *web.Response {
 	projectID := r.PathValue("projectID")
-	row, comments, ok := s.reviewContext(w, r, projectID)
-	if !ok {
-		return
+	row, comments, failed := s.reviewContext(r, projectID)
+	if failed != nil {
+		return failed
 	}
 	hunkID := r.PathValue("hunkID")
 	h, ok := findReviewHunk(sessionReviewHunks(row.Diff), hunkID)
 	if !ok {
-		writeError(w, http.StatusNotFound, errors.New("hunk not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("hunk not found"))
 	}
 	var req struct {
 		Question string `json:"question"`
 		Body     string `json:"body"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
+		return errorResponse(http.StatusBadRequest, err)
 	}
 	text := strings.TrimSpace(req.Question)
 	if text == "" {
 		text = strings.TrimSpace(req.Body)
 	}
 	if text == "" {
-		writeError(w, http.StatusBadRequest, errors.New("question is required"))
-		return
+		return errorResponse(http.StatusBadRequest, errors.New("question is required"))
 	}
 	created, err := s.createExplanationRequest(projectID, row.ID, h.filePath, h.start, h.end, hunkID, text, time.Now().UTC())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
 	q := HunkQuestion{ID: created.ID, Body: text, Status: "open", AskedAt: created.CreatedAt, Answering: true}
 	s.startHunkAnswer(projectID, row, h, created)
 	catalog := s.buildHunkCatalog(r.Context(), projectID, row, comments)
-	writeJSON(w, http.StatusCreated, map[string]any{
+	return jsonResponse(http.StatusCreated, map[string]any{
 		"question": q,
 		"progress": catalog.Progress,
 	})

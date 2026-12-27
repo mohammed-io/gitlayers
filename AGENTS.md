@@ -47,7 +47,9 @@ GOCACHE=/private/tmp/letsreview-gocache go build .
 
 - Root package: user CLI, starts/join local web server, and `mcp` subcommand for stdio server mode.
 - `internal/gitdiff`: Git diff command + unified diff parser.
-- `internal/server`: HTTP API, adapters over `internal/store` (SQLite) and `internal/config`.
+- `internal/proc`: one-shot `git` and `gh` runs through Laravel's process package (standalone runner, no default timeout; callers' contexts govern). ACP harnesses and the Cobra CLI are not on it.
+- `internal/framework`: Laravel for Go wiring. Serves the server's routes, logs through the process logger, and runs the Host/Origin guard as global middleware (before routing). No other framework middleware.
+- `internal/server`: HTTP API, adapters over `internal/store` (SQLite) and `internal/config`. API handlers are Laravel handlers (`func(*web.Request) *web.Response`) built with `jsonResponse`/`errorResponse` (`respond.go`); the SSE streams are the only net/http handlers.
 - `internal/server/web`: embedded browser UI.
 
 ## Runtime Model
@@ -56,7 +58,7 @@ GOCACHE=/private/tmp/letsreview-gocache go build .
 - First CLI process owns HTTP server.
 - Later CLI processes register extra repos with same server and heartbeat.
 - UI shows live working tree diff; pipeline status streams via SSE with 2s polling fallback.
-- All state persists in SQLite at `~/.letsreview/letsreview.db` (`--db`/config/`LETSREVIEW_DB` override): projects, branches, pipeline runs, sessions, summaries, comments, explanations, events. Deleting a branch cascades its pipeline data; comment history survives (session/branch linkage NULLed, branch_name snapshot kept).
+- All state persists in SQLite at `~/.letsreview/letsreview-v2.db` (`--db`/config/`LETSREVIEW_DB` override): projects, branches, pipeline runs, sessions, summaries, comments, explanations, events. Deleting a branch cascades its pipeline data; comment history survives (session/branch linkage NULLed, branch_name snapshot kept).
 - Submit review sends only unresolved comments to MCP agent.
 - Agent reads approved comments via `get_feedback` and closes them via `mark_feedback_applied`; feedback goes stale on diff change or a newer review.
 

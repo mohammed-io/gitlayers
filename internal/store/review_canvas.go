@@ -1,7 +1,7 @@
 package store
 
 import (
-	"database/sql"
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -18,6 +18,32 @@ type HunkDecision struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
+// hunkDecisionRow scans a hunk_decisions row; a NULL comment_id is nil.
+type hunkDecisionRow struct {
+	SessionID string  `db:"session_id"`
+	HunkID    string  `db:"hunk_id"`
+	Decision  string  `db:"decision"`
+	CommentID *string `db:"comment_id"`
+	CreatedAt int64   `db:"created_at"`
+	UpdatedAt int64   `db:"updated_at"`
+}
+
+func (r hunkDecisionRow) decision() HunkDecision {
+	h := HunkDecision{
+		SessionID: r.SessionID,
+		HunkID:    r.HunkID,
+		Decision:  r.Decision,
+		CreatedAt: time.Unix(r.CreatedAt, 0).UTC(),
+		UpdatedAt: time.Unix(r.UpdatedAt, 0).UTC(),
+	}
+	if r.CommentID != nil {
+		h.CommentID = *r.CommentID
+	}
+	return h
+}
+
+const hunkDecisionColumns = `session_id, hunk_id, decision, comment_id, created_at, updated_at`
+
 // UpsertHunkDecision records or replaces a human hunk decision. commentID may
 // be empty (stored NULL); selecting an existing comment links it.
 func (d *DB) UpsertHunkDecision(sessionID, hunkID, decision, commentID string, ts time.Time) (HunkDecision, error) {
@@ -28,7 +54,7 @@ func (d *DB) UpsertHunkDecision(sessionID, hunkID, decision, commentID string, t
 		return HunkDecision{}, fmt.Errorf("store: hunk decision: invalid decision %q", decision)
 	}
 	ts = stampTS(ts)
-	if _, err := d.Exec(`
+	if _, err := execRows(d.bind(context.Background()), `
 		INSERT INTO hunk_decisions (session_id, hunk_id, decision, comment_id, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT (session_id, hunk_id) DO UPDATE SET
@@ -47,56 +73,39 @@ func (d *DB) UpsertHunkDecision(sessionID, hunkID, decision, commentID string, t
 
 // GetHunkDecision returns one stored hunk decision or ErrNotFound.
 func (d *DB) GetHunkDecision(sessionID, hunkID string) (HunkDecision, error) {
-	var h HunkDecision
-	var commentID sql.NullString
-	var created, updated int64
-	err := d.QueryRow(`
-		SELECT session_id, hunk_id, decision, comment_id, created_at, updated_at
+	row, err := selectRow[hunkDecisionRow](d.bind(context.Background()), `
+		SELECT `+hunkDecisionColumns+`
 		FROM hunk_decisions WHERE session_id = ? AND hunk_id = ?
-	`, sessionID, hunkID).Scan(&h.SessionID, &h.HunkID, &h.Decision, &commentID, &created, &updated)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return HunkDecision{}, fmt.Errorf("store: hunk decision %s: %w", hunkID, ErrNotFound)
-	case err != nil:
+	`, sessionID, hunkID)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return HunkDecision{}, fmt.Errorf("store: hunk decision %s: %w", hunkID, ErrNotFound)
+		}
 		return HunkDecision{}, fmt.Errorf("store: get hunk decision: %w", err)
 	}
-	h.CommentID = commentID.String
-	h.CreatedAt = time.Unix(created, 0).UTC()
-	h.UpdatedAt = time.Unix(updated, 0).UTC()
-	return h, nil
+	return row.decision(), nil
 }
 
 // ListHunkDecisions returns the session's decisions in hunk id order.
 func (d *DB) ListHunkDecisions(sessionID string) ([]HunkDecision, error) {
-	rows, err := d.Query(`
-		SELECT session_id, hunk_id, decision, comment_id, created_at, updated_at
+	rows, err := selectRows[hunkDecisionRow](d.bind(context.Background()), `
+		SELECT `+hunkDecisionColumns+`
 		FROM hunk_decisions WHERE session_id = ?
 		ORDER BY hunk_id
 	`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("store: list hunk decisions: %w", err)
 	}
-	defer rows.Close()
-
-	out := []HunkDecision{}
-	for rows.Next() {
-		var h HunkDecision
-		var commentID sql.NullString
-		var created, updated int64
-		if err := rows.Scan(&h.SessionID, &h.HunkID, &h.Decision, &commentID, &created, &updated); err != nil {
-			return nil, fmt.Errorf("store: scan hunk decision: %w", err)
-		}
-		h.CommentID = commentID.String
-		h.CreatedAt = time.Unix(created, 0).UTC()
-		h.UpdatedAt = time.Unix(updated, 0).UTC()
-		out = append(out, h)
+	out := make([]HunkDecision, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, r.decision())
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // DeleteHunkDecision clears one decision (undo). A missing row is a no-op.
 func (d *DB) DeleteHunkDecision(sessionID, hunkID string) error {
-	if _, err := d.Exec(
+	if _, err := execRows(d.bind(context.Background()),
 		`DELETE FROM hunk_decisions WHERE session_id = ? AND hunk_id = ?`, sessionID, hunkID,
 	); err != nil {
 		return fmt.Errorf("store: delete hunk decision: %w", err)

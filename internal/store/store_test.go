@@ -3,48 +3,18 @@ package store
 import (
 	"database/sql"
 	"errors"
-	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
-	"testing/fstest"
+
+	_ "modernc.org/sqlite"
 )
-
-// swapMigrationsFS replaces the runner's script source for the duration of
-// the test. fstest.MapFS is the throwaway test-only migration set; nothing
-// test-related ships in the embedded migrations FS. The registered Go
-// migrations are cleared alongside: they target the shipped schema's
-// tables, and the runner-mechanics tests build their own version ladders.
-func swapMigrationsFS(t *testing.T, fsys fs.FS) {
-	t.Helper()
-	prevFS := migrationsFS
-	prevGo := goMigrations
-	migrationsFS = fsys
-	goMigrations = nil
-	t.Cleanup(func() {
-		migrationsFS = prevFS
-		goMigrations = prevGo
-	})
-}
-
-func mapFS(files map[string]string) fstest.MapFS {
-	out := fstest.MapFS{}
-	for name, data := range files {
-		out[name] = &fstest.MapFile{Data: []byte(data)}
-	}
-	return out
-}
 
 // openAt opens a store at an explicit path (":memory:" passes through
 // unchanged).
-func openAt(t *testing.T, path string, fsys fs.FS) *DB {
+func openAt(t *testing.T, path string) *DB {
 	t.Helper()
-	if fsys != nil {
-		swapMigrationsFS(t, fsys)
-	}
 	db, err := Open(path)
 	if err != nil {
 		t.Fatalf("Open(%q): %v", path, err)
@@ -54,12 +24,12 @@ func openAt(t *testing.T, path string, fsys fs.FS) *DB {
 }
 
 // openFile opens a file-backed store at a fresh path inside t.TempDir().
-func openFile(t *testing.T, fsys fs.FS, parts ...string) *DB {
+func openFile(t *testing.T, parts ...string) *DB {
 	t.Helper()
 	if len(parts) == 0 {
 		parts = []string{"x.db"}
 	}
-	return openAt(t, filepath.Join(append([]string{t.TempDir()}, parts...)...), fsys)
+	return openAt(t, filepath.Join(append([]string{t.TempDir()}, parts...)...))
 }
 
 func assertFileMode(t *testing.T, path string, want os.FileMode) {
@@ -74,15 +44,6 @@ func assertFileMode(t *testing.T, path string, want os.FileMode) {
 	if got := info.Mode().Perm(); got != want {
 		t.Fatalf("%s perms = %v, want %v", path, got, want)
 	}
-}
-
-func mustVersion(t *testing.T, db *DB) int64 {
-	t.Helper()
-	v, err := db.Version()
-	if err != nil {
-		t.Fatalf("Version(): %v", err)
-	}
-	return v
 }
 
 func mustCount(t *testing.T, db *DB, query string, args ...any) int64 {
@@ -107,20 +68,17 @@ func tableExists(t *testing.T, db *DB, name string) bool {
 }
 
 func TestOpenFreshFile(t *testing.T) {
-	db := openFile(t, nil, "nested", "letsreview.db") // shipped FS: §1 schema
+	db := openFile(t, "nested", "letsreview-v2.db")
 	path := db.Path()
 
 	assertFileMode(t, path, 0o600)
 	assertFileMode(t, filepath.Dir(path), 0o700)
 
 	if !tableExists(t, db, "migrations") {
-		t.Fatal("migrations table missing after Open")
+		t.Fatal("Laravel's migrations table missing after Open")
 	}
-	if got := mustCount(t, db, `SELECT COUNT(*) FROM migrations`); got != 10 {
-		t.Fatalf("migrations rows = %d, want 10 (0001 + v2 ensure + v3 pass logs + v4 run content + v5 identity + v6 pass inputs + v7 review canvas + v8 pass states + v10 question answers + v11 pipeline batches)", got)
-	}
-	if got := mustVersion(t, db); got != 11 {
-		t.Fatalf("Version() = %d, want 11", got)
+	if got := mustCount(t, db, `SELECT COUNT(*) FROM migrations WHERE migration = '0001_init'`); got != 1 {
+		t.Fatalf("0001_init recorded %d times, want 1", got)
 	}
 	for _, table := range []string{"projects", "branches", "pipeline_runs"} {
 		if !tableExists(t, db, table) {
@@ -139,7 +97,7 @@ func TestOpenFreshFile(t *testing.T) {
 }
 
 func TestPragmasAppliedOnOpen(t *testing.T) {
-	db := openFile(t, nil)
+	db := openFile(t)
 
 	tests := []struct {
 		pragma string
@@ -163,239 +121,92 @@ func TestPragmasAppliedOnOpen(t *testing.T) {
 	}
 }
 
-func TestOpenWithScriptsRecordsVersions(t *testing.T) {
-	db := openFile(t, mapFS(map[string]string{
-		"0001_projects.sql": "CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL);",
-		"0002_seed.sql":     "INSERT INTO projects (name) VALUES ('demo');",
-	}))
-
-	if got := mustVersion(t, db); got != 2 {
-		t.Fatalf("Version() = %d, want 2", got)
-	}
-	if got := mustCount(t, db, `SELECT COUNT(*) FROM migrations`); got != 2 {
-		t.Fatalf("migrations rows = %d, want 2", got)
-	}
-	var name string
-	var appliedAt int64
-	if err := db.QueryRow(
-		`SELECT name, applied_at FROM migrations WHERE version = 1`,
-	).Scan(&name, &appliedAt); err != nil {
-		t.Fatalf("read migrations row: %v", err)
-	}
-	if name != "0001_projects.sql" {
-		t.Fatalf("migrations.name = %q, want 0001_projects.sql", name)
-	}
-	if appliedAt <= 0 {
-		t.Fatalf("applied_at = %d, want a Unix-epoch timestamp", appliedAt)
-	}
-	if got := mustCount(t, db, `SELECT COUNT(*) FROM projects`); got != 1 {
-		t.Fatalf("projects rows = %d, want 1", got)
-	}
-}
-
 func TestReopenIsIdempotent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "x.db")
-	swapMigrationsFS(t, mapFS(map[string]string{
-		"0001_t.sql": "CREATE TABLE t (v INTEGER); INSERT INTO t VALUES (1);",
-		"0002_u.sql": "INSERT INTO t VALUES (2);",
-	}))
-
-	first, err := Open(path)
-	if err != nil {
-		t.Fatalf("first Open: %v", err)
-	}
-	var appliedAt1 int64
-	if err := first.QueryRow(
-		`SELECT applied_at FROM migrations WHERE version = 1`,
-	).Scan(&appliedAt1); err != nil {
-		t.Fatalf("read applied_at: %v", err)
+	first := openAt(t, path)
+	if _, err := first.Exec(`INSERT INTO projects (id, path, branch, state) VALUES ('p1', '/repo', 'main', 'active')`); err != nil {
+		t.Fatalf("seed project: %v", err)
 	}
 	if err := first.Close(); err != nil {
-		t.Fatalf("first Close: %v", err)
+		t.Fatalf("close: %v", err)
 	}
 
-	second, err := Open(path) // same FS: everything already applied
-	if err != nil {
-		t.Fatalf("reopen: %v", err)
+	second := openAt(t, path)
+	if got := mustCount(t, second, `SELECT COUNT(*) FROM migrations`); got != 1 {
+		t.Fatalf("migrations rows after reopen = %d, want 1", got)
 	}
-	defer second.Close()
-
-	if got := mustVersion(t, second); got != 2 {
-		t.Fatalf("Version() after reopen = %d, want 2", got)
-	}
-	if got := mustCount(t, second, `SELECT COUNT(*) FROM migrations`); got != 2 {
-		t.Fatalf("migrations rows after reopen = %d, want 2 (no re-apply)", got)
-	}
-	if got := mustCount(t, second, `SELECT COUNT(*) FROM t`); got != 2 {
-		t.Fatalf("t rows after reopen = %d, want 2 (scripts must not re-run)", got)
-	}
-	var appliedAt2 int64
-	if err := second.QueryRow(
-		`SELECT applied_at FROM migrations WHERE version = 1`,
-	).Scan(&appliedAt2); err != nil {
-		t.Fatalf("read applied_at after reopen: %v", err)
-	}
-	if appliedAt1 != appliedAt2 {
-		t.Fatalf("applied_at changed on reopen: %d != %d", appliedAt1, appliedAt2)
+	if got := mustCount(t, second, `SELECT COUNT(*) FROM projects`); got != 1 {
+		t.Fatalf("projects after reopen = %d, want the 1 seeded row", got)
 	}
 }
 
-func TestFailingMigrationRollsBack(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "x.db")
-	swapMigrationsFS(t, mapFS(map[string]string{
-		"0001_ok.sql":  "CREATE TABLE keep (v INTEGER); INSERT INTO keep VALUES (7);",
-		"0002_bad.sql": "CREATE TABLE ghost (v INTEGER); INSERT INTO missing_table VALUES (1);",
-	}))
+// TestOpenRefusesPreLaravelDatabaseUntouched covers a database written by the
+// previous migration runner: its migrations table has another layout, so
+// Open must fail before writing anything and leave the file byte-identical.
+func TestOpenRefusesPreLaravelDatabaseUntouched(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	legacy, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("open legacy fixture: %v", err)
+	}
+	if _, err := legacy.Exec(`CREATE TABLE migrations (
+		version    INTEGER PRIMARY KEY,
+		name       TEXT NOT NULL UNIQUE,
+		applied_at INTEGER NOT NULL DEFAULT (unixepoch()))`); err != nil {
+		t.Fatalf("create legacy migrations table: %v", err)
+	}
+	if _, err := legacy.Exec(`INSERT INTO migrations (version, name) VALUES (1, '0001_init.sql')`); err != nil {
+		t.Fatalf("seed legacy row: %v", err)
+	}
+	if err := legacy.Close(); err != nil {
+		t.Fatalf("close legacy fixture: %v", err)
+	}
+	before := legacySnapshot(t, path)
 
 	db, err := Open(path)
 	if err == nil {
 		db.Close()
-		t.Fatal("Open succeeded, want migration 0002_bad.sql to fail")
+		t.Fatal("Open succeeded on a database with the previous migrations layout")
 	}
-	if !strings.Contains(err.Error(), "0002_bad.sql") {
-		t.Fatalf("error %q does not name the failing migration", err)
-	}
-
-	// Re-open with only the good migration to inspect the rolled-back state.
-	swapMigrationsFS(t, mapFS(map[string]string{"0001_ok.sql": "CREATE TABLE IF NOT EXISTS keep (v INTEGER);"}))
-	db, err = Open(path)
-	if err != nil {
-		t.Fatalf("reopen after failure: %v", err)
-	}
-	defer db.Close()
-
-	if got := mustVersion(t, db); got != 1 {
-		t.Fatalf("Version() = %d, want 1 (bad migration must not record a version)", got)
-	}
-	if got := mustCount(t, db, `SELECT COUNT(*) FROM migrations`); got != 1 {
-		t.Fatalf("migrations rows = %d, want 1", got)
-	}
-	if tableExists(t, db, "ghost") {
-		t.Fatal("table created by the failed migration survived its transaction")
-	}
-	if got := mustCount(t, db, `SELECT COUNT(*) FROM keep`); got != 1 {
-		t.Fatalf("keep rows = %d, want 1 (0001 data must survive)", got)
-	}
-
-	// Shipping a fixed 0002 lets migration continue from where it stopped.
-	swapMigrationsFS(t, mapFS(map[string]string{
-		"0001_ok.sql":    "CREATE TABLE IF NOT EXISTS keep (v INTEGER);",
-		"0002_fixed.sql": "INSERT INTO keep VALUES (8);",
-	}))
-	if err := db.Close(); err != nil {
-		t.Fatalf("close: %v", err)
-	}
-	fixed, err := Open(path)
-	if err != nil {
-		t.Fatalf("open with fixed 0002: %v", err)
-	}
-	defer fixed.Close()
-	if got := mustVersion(t, fixed); got != 2 {
-		t.Fatalf("Version() after fix = %d, want 2", got)
-	}
-	if got := mustCount(t, fixed, `SELECT COUNT(*) FROM keep`); got != 2 {
-		t.Fatalf("keep rows after fix = %d, want 2", got)
+	if after := legacySnapshot(t, path); after != before {
+		t.Fatalf("refused open changed the legacy schema or rows:\nbefore: %s\nafter:  %s", before, after)
 	}
 }
 
-func TestMigrationsApplyInLexicalOrder(t *testing.T) {
-	// Lexical order is NOT numeric order here: "10_..." sorts before "2_...".
-	// The log table records insertion order via rowid.
-	db := openFile(t, mapFS(map[string]string{
-		"2_later.sql":  "INSERT INTO log VALUES (2);",
-		"10_first.sql": "CREATE TABLE log (v INTEGER); INSERT INTO log VALUES (10);",
-	}))
-
-	var got []int64
-	rows, err := db.Query(`SELECT v FROM log ORDER BY rowid`)
+// legacySnapshot returns the schema and migration rows of a database, the
+// state a refused open must leave alone.
+func legacySnapshot(t *testing.T, path string) string {
+	t.Helper()
+	conn, err := sql.Open("sqlite", path)
 	if err != nil {
-		t.Fatalf("read log: %v", err)
+		t.Fatalf("open snapshot: %v", err)
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var v int64
-		if err := rows.Scan(&v); err != nil {
-			t.Fatalf("scan log: %v", err)
+	defer conn.Close()
+	var out string
+	for _, query := range []string{
+		`SELECT COALESCE(group_concat(sql, ';'), '') FROM sqlite_master`,
+		`SELECT COALESCE(group_concat(version || ':' || name, ','), '') FROM migrations`,
+	} {
+		var part string
+		if err := conn.QueryRow(query).Scan(&part); err != nil {
+			t.Fatalf("snapshot %q: %v", query, err)
 		}
-		got = append(got, v)
+		out += part + "|"
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("rows: %v", err)
-	}
-	want := []int64{10, 2}
-	if fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Fatalf("applied order = %v, want %v (lexical, not numeric)", got, want)
-	}
-	if got := mustVersion(t, db); got != 10 {
-		t.Fatalf("Version() = %d, want 10 (only the migrations this fake set ships)", got)
-	}
-}
-
-func TestLoadMigrationsValidation(t *testing.T) {
-	tests := []struct {
-		name    string
-		files   map[string]string
-		wantErr string
-	}{
-		{
-			name:  "valid set",
-			files: map[string]string{"0001_a.sql": "SELECT 1;", "0002_b.sql": "SELECT 2;"},
-		},
-		{
-			name:    "sql file without version prefix",
-			files:   map[string]string{"bogus.sql": "SELECT 1;"},
-			wantErr: "must be named",
-		},
-		{
-			name:    "duplicate version",
-			files:   map[string]string{"0001_a.sql": "SELECT 1;", "0001_b.sql": "SELECT 2;"},
-			wantErr: "duplicate migration version 1",
-		},
-		{
-			name:  "non-sql files ignored",
-			files: map[string]string{".keep": "", "0001_a.sql": "SELECT 1;"},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := loadMigrations(mapFS(tt.files))
-			if tt.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-					t.Fatalf("loadMigrations() error = %v, want contains %q", err, tt.wantErr)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("loadMigrations(): %v", err)
-			}
-			if len(got) == 0 {
-				t.Fatal("loadMigrations() returned no scripts for a valid set")
-			}
-		})
-	}
+	return out
 }
 
 func TestInMemoryMode(t *testing.T) {
-	db := openAt(t, ":memory:", mapFS(map[string]string{
-		"0001_t.sql": "CREATE TABLE t (v INTEGER); INSERT INTO t VALUES (42);",
-	}))
+	db := openAt(t, ":memory:")
 
 	if !db.InMemory() || db.Path() != ":memory:" {
 		t.Fatalf("db = path %q memory %v, want :memory: + true", db.Path(), db.InMemory())
 	}
-	if got := mustVersion(t, db); got != 1 {
-		t.Fatalf("Version() = %d, want 1 (injected FS ships only 0001_t)", got)
-	}
-	// Separate pool round-trips: with the shared-cache + single-conn wiring
-	// every call sees the same data instead of a fresh empty memory DB.
-	if got := mustCount(t, db, `SELECT COUNT(*) FROM t WHERE v = 42`); got != 1 {
-		t.Fatalf("t rows = %d, want 1", got)
-	}
-	if _, err := db.Exec(`INSERT INTO t VALUES (43)`); err != nil {
+	if _, err := db.Exec(`INSERT INTO meta (key, value) VALUES ('k', 'v')`); err != nil {
 		t.Fatalf("insert: %v", err)
 	}
-	if got := mustCount(t, db, `SELECT COUNT(*) FROM t`); got != 2 {
-		t.Fatalf("t rows after insert = %d, want 2", got)
+	if got := mustCount(t, db, `SELECT COUNT(*) FROM meta`); got != 1 {
+		t.Fatalf("meta rows = %d, want 1", got)
 	}
 	if err := db.Close(); err != nil {
 		t.Fatalf("close: %v", err)
@@ -427,7 +238,7 @@ func TestResolvePath(t *testing.T) {
 		},
 		{
 			name: "default under home",
-			path: "", home: home, env: "", want: filepath.Join(home, ".letsreview", "letsreview.db"),
+			path: "", home: home, env: "", want: filepath.Join(home, ".letsreview", "letsreview-v2.db"),
 		},
 		{
 			name: "no path, no env, no home",
@@ -459,8 +270,7 @@ func TestResolvePath(t *testing.T) {
 // LETSREVIEW_DB=/tmp/x.db: Open("") with the env var set must create the
 // database file and the migrations table there.
 func TestEnvVarFileBacked(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "x.db")
+	path := filepath.Join(t.TempDir(), "x.db")
 	t.Setenv(EnvDB, path)
 
 	db, err := Open("")
@@ -470,35 +280,30 @@ func TestEnvVarFileBacked(t *testing.T) {
 	defer db.Close()
 
 	assertFileMode(t, path, 0o600)
-	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("env-backed database file missing: %v", err)
-	}
 	if !tableExists(t, db, "migrations") {
 		t.Fatal("migrations table missing in env-backed database")
 	}
 }
 
-// TestQueriesRunThroughEmbeddedHandle pins the contract later persistence
-// tickets rely on: the embedded *sql.DB executes real queries and surfaces
-// driver errors as errors.
+// TestQueriesRunThroughEmbeddedHandle pins the contract the persistence code
+// relies on: the embedded *sql.DB executes real queries and surfaces driver
+// errors as errors.
 func TestQueriesRunThroughEmbeddedHandle(t *testing.T) {
-	db := openFile(t, mapFS(map[string]string{
-		"0001_t.sql": "CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT NOT NULL);",
-	}))
-	if _, err := db.Exec(`INSERT INTO t (v) VALUES ('a'), ('b')`); err != nil {
+	db := openFile(t)
+	if _, err := db.Exec(`INSERT INTO meta (key, value) VALUES ('a', 'x'), ('b', 'y')`); err != nil {
 		t.Fatalf("Exec: %v", err)
 	}
 	var got string
-	if err := db.QueryRow(`SELECT v FROM t WHERE id = 2`).Scan(&got); err != nil {
+	if err := db.QueryRow(`SELECT value FROM meta WHERE key = 'b'`).Scan(&got); err != nil {
 		t.Fatalf("QueryRow: %v", err)
 	}
-	if got != "b" {
-		t.Fatalf("v = %q, want b", got)
+	if got != "y" {
+		t.Fatalf("value = %q, want y", got)
 	}
-	if _, err := db.Exec(`INSERT INTO t (id) VALUES (3)`); err == nil {
+	if _, err := db.Exec(`INSERT INTO meta (key) VALUES ('c')`); err == nil {
 		t.Fatal("NOT NULL violation must surface as an error")
 	}
-	if !errors.Is(sql.ErrNoRows, db.QueryRow(`SELECT v FROM t WHERE id = 99`).Scan(&got)) {
+	if !errors.Is(sql.ErrNoRows, db.QueryRow(`SELECT value FROM meta WHERE key = 'zz'`).Scan(&got)) {
 		t.Fatal("missing row must return sql.ErrNoRows")
 	}
 }

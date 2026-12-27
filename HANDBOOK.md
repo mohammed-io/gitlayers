@@ -166,12 +166,13 @@ Available flags:
     Allow binding a non-loopback address (e.g. 0.0.0.0:55492). The local
     server has no authentication, so the root command refuses non-loopback
     binds at startup unless this flag is passed — and then prints a
-    warning. Host/Origin pinning still applies to every request; see the
+    warning. Host/Origin pinning still applies to every request (it is the
+    first middleware in the server's stack, ahead of routing); see the
     Security model section under Operations.
 
 -db string
     SQLite database file for the review store. Precedence: --db, then the
-    config [db].path, then LETSREVIEW_DB, then ~/.letsreview/letsreview.db.
+    config [db].path, then LETSREVIEW_DB, then ~/.letsreview/letsreview-v2.db.
     ":memory:" opens an ephemeral in-memory database.
 
 -open
@@ -220,7 +221,7 @@ Available flags:
 -version
     Print the release version plus the stamped commit and Go toolchain,
     then exit — e.g. "letsreview version v0.1.0 (commit abc1234, go
-    go1.25.5)". Release builds stamp the commit via -ldflags; plain source
+    go1.27.5)". Release builds stamp the commit via -ldflags; plain source
     builds show only the version and Go version.
 ```
 
@@ -658,7 +659,7 @@ Examples:
 Deletes review data for branches that no longer exist in their repos (see
 [Branch sweep](#branch-sweep-gone-branches) for the full semantics). The
 database is resolved like `mcp`: `--db`, then config `[db].path`, then
-`LETSREVIEW_DB`, then `~/.letsreview/letsreview.db`.
+`LETSREVIEW_DB`, then `~/.letsreview/letsreview-v2.db`.
 
 ```sh
 letsreview sweep                        # dry run: lists candidates, deletes nothing
@@ -676,7 +677,7 @@ are fully merged into their base (`main`, else `master`).
 Applies the pipeline-run retention policy (see
 [Run retention](#run-retention-prune) for the full semantics). The database
 is resolved exactly like `sweep`: `--db`, then config `[db].path`, then
-`LETSREVIEW_DB`, then `~/.letsreview/letsreview.db`.
+`LETSREVIEW_DB`, then `~/.letsreview/letsreview-v2.db`.
 
 ```sh
 letsreview prune                        # dry run: per-project candidate counts, deletes nothing
@@ -719,12 +720,10 @@ Checks, in order:
   compiled default. A missing global config fails the check (run
   `letsreview init -g`); a missing project config is only a note.
 - **database** — opens the resolved store (`--db` > config `[db].path` >
-  `LETSREVIEW_DB` > `~/.letsreview/letsreview.db`) and closes it again.
-  Reports the schema version (a successful open proves this binary accepts
-  the schema; a database written by a *newer* letsreview fails with
-  "upgrade the binary"), the single-owner lock state (a database held by a
-  running server fails with the holder's pid and the join hint), the
-  pre-migration backups on disk, and the file size.
+  `LETSREVIEW_DB` > `~/.letsreview/letsreview-v2.db`) and closes it again.
+  A successful open means the schema is migrated; the check also reports
+  the single-owner lock state (a database held by a running server fails
+  with the holder's pid and the join hint) and the file size.
 - **harness `agy`/`codex`/…** — one line per distinct harness the
   configuration can put on a pass, including second-opinion pairs
   (labeled `second opinion`): `exec.LookPath` plus, when the binary
@@ -778,6 +777,11 @@ Verbosity: `--log-level debug|info|warn|error` (valid on every
 subcommand), falling back to the `LETSREVIEW_LOG` environment variable; an
 explicit flag wins, and the default is `info`.
 
+The server's Laravel application logs through this same handler (framework
+entries such as recovered panics carry the request attributes), so there is
+one stream and one format. Nothing is written to stdout for logging, which
+keeps `letsreview mcp` stdio output to protocol messages only.
+
 Scope: the server's diagnostics (boot repairs such as orphan-run recovery,
 branch sweep and run retention; store write failures; panic recovery)
 log through slog. The `letsreview: …` plain-text lines on stderr that
@@ -819,7 +823,7 @@ verbatim):
 addr = "127.0.0.1:55492"          # host:port the web UI listens on
 
 [db]
-path = "~/.letsreview/letsreview.db"  # ~ expands; ":memory:" = ephemeral
+path = "~/.letsreview/letsreview-v2.db"  # ~ expands; ":memory:" = ephemeral
 
 # Shared defaults for every pipeline pass (layers, describe, security,
 # review).
@@ -879,7 +883,7 @@ Key reference:
 | Key | Applies to | Meaning |
 | --- | --- | --- |
 | `server.addr` | `letsreview <repo>`, `mcp`, `findings`, `comments` | Listen/connect address. Empty keeps `127.0.0.1:55492`. A `--addr` flag wins. |
-| `db.path` | review store | SQLite file; `~` expands, `:memory:` gives an ephemeral database. The server opens it at startup — `--db` outranks this key; an empty value defers to `LETSREVIEW_DB`, then `~/.letsreview/letsreview.db`. |
+| `db.path` | review store | SQLite file; `~` expands, `:memory:` gives an ephemeral database. The server opens it at startup — `--db` outranks this key; an empty value defers to `LETSREVIEW_DB`, then `~/.letsreview/letsreview-v2.db`. |
 | `harness.name` / `harness.model` | all five pipeline passes | Shared harness + model default. Harness must be one the pipeline can sandbox (`agy`, `codex`, `opencode`); anything else fails closed at launch, exactly like an unsupported flag value. |
 | `harness.reasoning` | all five passes | Reasoning effort; empty means the harness default. Validated per harness like `--reasoning`. |
 | `harness.timeout` | all five passes | Per-pass bound as a Go duration (`"30m"`). Invalid durations are rejected. |
@@ -1898,7 +1902,7 @@ discipline for SQLite). What happens on `-a` depends on the address:
 - If nothing listens, the MCP server starts an embedded HTTP server on the
   address, UI included. That embedded server owns the configured review
   database — `--db` > config `[db].path` > `LETSREVIEW_DB` >
-  `~/.letsreview/letsreview.db` — so sessions and reviews written in this
+  `~/.letsreview/letsreview-v2.db` — so sessions and reviews written in this
   mode survive restarts like any server-owned data. An explicit path that
   cannot be opened is a hard error, never a silent fallback.
 
@@ -2530,10 +2534,11 @@ The server resolves the database file in this order:
 1. `--db` flag: `letsreview ~/repo --db /path/to/review.db`
 2. config `[db].path` (`~` expands; `:memory:` gives an ephemeral database)
 3. `LETSREVIEW_DB` environment variable
-4. default: `~/.letsreview/letsreview.db`
+4. default: `~/.letsreview/letsreview-v2.db`
 
 The directory is created with `0700` and the file kept `0600`. The schema is
-created by versioned migrations (`internal/store/migrations`); re-opening an
+created by one migration, `0001_init`, which runs the complete schema script
+`internal/store/schema.sql` through Laravel's migrator; re-opening an
 already-migrated database applies nothing.
 
 ### Restart behavior
@@ -2676,17 +2681,10 @@ order (details in [Database location](#database-location)):
 1. `--db` flag
 2. config `[db].path`
 3. `LETSREVIEW_DB` environment variable
-4. default: `~/.letsreview/letsreview.db`
+4. default: `~/.letsreview/letsreview-v2.db`
 
-**Automatic pre-migration snapshots.** When a binary with new migrations
-opens a database that still has migrations pending, it first snapshots the
-file with `VACUUM INTO` as `<db>.backup-<schema-version>-<unix-ts>` (for
-example `~/.letsreview/letsreview.db.backup-1-1758880800`), then rotates
-old snapshots so the newest **3** survive. Snapshots are plain SQLite
-database files, kept `0600` next to the database, and a failed snapshot
-aborts the open — the database is never migrated without one. No other
-backups are taken automatically: the snapshots protect against a bad
-migration, not against disk loss.
+**No automatic snapshots.** The binary does not write backup files. Keep
+your own copies of the database if you need one.
 
 **Manual backup.** Stop the server first (`letsreview stop` or SIGINT) —
 the single-owner lock below keeps other letsreview processes out anyway,
@@ -2694,7 +2692,7 @@ and the graceful close checkpoints the WAL so the `.db` file alone is
 complete. Then copy the file, or use the sqlite3 CLI:
 
 ```sh
-sqlite3 ~/.letsreview/letsreview.db ".backup '/backups/letsreview-$(date +%F).db'"
+sqlite3 ~/.letsreview/letsreview-v2.db ".backup '/backups/letsreview-$(date +%F).db'"
 ```
 
 A plain file copy **while the server runs** is not a reliable backup:
@@ -2704,8 +2702,7 @@ recent commits can sit in the `-wal` sidecar and never reach the copy.
 sidecars (they belong to the old write-ahead log and must not be paired
 with the restored file), put the backup in place, start again. The
 `.lock` sidecar needs no attention — its lock died with the stopped
-server. A pre-migration snapshot restores by exactly this procedure.
-Optional sanity check before starting:
+server. Optional sanity check before starting:
 
 ```sh
 sqlite3 /path/to/restored.db "PRAGMA integrity_check;"
@@ -2722,7 +2719,7 @@ pid and the join hint:
 
 ```txt
 database in use by another letsreview process (pid 12345) — stop the
-server or join it with `letsreview -a <addr>` (~/.letsreview/letsreview.db)
+server or join it with `letsreview -a <addr>` (~/.letsreview/letsreview-v2.db)
 ```
 
 Enforced everywhere a letsreview process opens the file:
@@ -2745,31 +2742,29 @@ left behind in the sidecar may name a dead process — that is harmless.
 
 ### Upgrade path
 
-Migrations are embedded in the binary and applied automatically by the
-same `Open` that starts the server (or runs `sweep`/`prune`/`doctor`).
-Before anything is written the binary snapshots the database (see
-[Backup](#backup-and-restore)), then applies each pending script in its
-own transaction together with its `migrations` row — a failing script
-rolls back both its schema changes and its version row, leaving the
-database on the old schema with the snapshot as the rollback point.
-Re-opening an already-migrated database applies nothing.
+The schema is one migration, `0001_init`, applied by the same `Open` that
+starts the server (or runs `sweep`/`prune`/`doctor`). It runs in a single
+transaction together with its `migrations` row, so a failure leaves no
+partial schema behind. Re-opening an
+already-migrated database applies nothing.
 
-Downgrades are refused, not guessed: a database written by a **newer**
-letsreview fails to open with `database written by a newer letsreview`
-(`store.ErrNewerSchema`), naming the binary's and the database's schema
-versions, before anything is written. The fix is to upgrade the binary —
-an older binary must never guess at a schema it cannot know. `letsreview
-doctor` surfaces this as a failed database check with the same hint.
+The default database is `~/.letsreview/letsreview-v2.db`, so a fresh
+install never opens the older `~/.letsreview/letsreview.db`. That file is
+left untouched and nothing in this version reads or upgrades it. Its
+history is not carried over; to keep reviewing from an old database, point
+`--db` or `LETSREVIEW_DB` at it, and Open refuses it with a `store: migrate
+…` error, leaving the file unchanged.
 
-Read the applied migration versions with:
+Connections run with `synchronous=NORMAL` in WAL mode: commits survive a
+crash of the application, and only a power loss can drop the most recent
+commits.
+
+Read the applied migrations with:
 
 ```sh
-sqlite3 ~/.letsreview/letsreview.db \
-  "SELECT version, name, datetime(applied_at, 'unixepoch') FROM migrations ORDER BY version;"
+sqlite3 ~/.letsreview/letsreview-v2.db \
+  "SELECT migration, batch FROM migrations ORDER BY id;"
 ```
-
-A successful `doctor` database check reports the same version as
-`schema v<N> (accepted by this binary)`.
 
 ### Data management at a glance
 

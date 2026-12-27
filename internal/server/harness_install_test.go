@@ -1,6 +1,7 @@
 package server
 
 import (
+	"go.laravel.com/web"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,9 +23,7 @@ func TestInstallHarnessAdapter(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/api/harnesses/x/install", nil)
 		req.SetPathValue("id", id)
 		req.RemoteAddr = remote
-		rec := httptest.NewRecorder()
-		(&Server{}).installHarnessAdapter(rec, req)
-		return rec.Code
+		return (&Server{}).installHarnessAdapter(web.NewRequest(req)).Status
 	}
 
 	if code := call("claude", "192.0.2.1:5000"); code != http.StatusForbidden {

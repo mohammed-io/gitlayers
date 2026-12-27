@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go.laravel.com/web"
 	"io/fs"
 	"net"
 	"net/http"
@@ -18,13 +19,16 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/mohammed-io/letsreview/internal/framework"
 	"github.com/mohammed-io/letsreview/internal/gitdiff"
 	"github.com/mohammed-io/letsreview/internal/layergen"
 	"github.com/mohammed-io/letsreview/internal/runner"
 	"github.com/mohammed-io/letsreview/internal/server/pipeline"
 	"github.com/mohammed-io/letsreview/internal/store"
+	"go.laravel.com/routing"
 )
 
 // The committed placeholder keeps the server bootable before the first
@@ -49,7 +53,13 @@ const (
 )
 
 type Server struct {
-	mux    *http.ServeMux
+	// mux registers the HTTP routes on the Laravel router (see routes).
+	mux router
+	// handler is the Laravel application that serves mux's routes.
+	handler http.Handler
+	// guard is the Host/Origin check for the address being served; nil until
+	// serving starts (see guardedHandler).
+	guard  atomic.Pointer[requestGuard]
 	store  *Store
 	static fs.FS
 	// ownsDB is true when this Server opened its own *store.DB (New): the
@@ -255,7 +265,7 @@ type eventWaiter struct {
 func NewStore() *Store {
 	dir, err := os.MkdirTemp("", "letsreview-store-")
 	if err == nil {
-		if db, dbErr := store.Open(filepath.Join(dir, "letsreview.db")); dbErr == nil {
+		if db, dbErr := store.Open(filepath.Join(dir, "letsreview-v2.db")); dbErr == nil {
 			return &Store{db: db, waiters: map[string][]eventWaiter{}}
 		}
 	}
@@ -270,7 +280,7 @@ func NewStore() *Store {
 
 // NewStoreAtPath opens a Store at an explicit database location. An empty
 // path falls through store.Open's own tiers (LETSREVIEW_DB, then the
-// default ~/.letsreview/letsreview.db) — the full resolution the `letsreview
+// default ~/.letsreview/letsreview-v2.db) — the full resolution the `letsreview
 // mcp` embedded owner wants. Unlike NewStore, a failed open is an error:
 // an explicit path that cannot be opened must surface, not silently
 // degrade to throwaway state.
@@ -293,7 +303,7 @@ func (s *Store) Path() string {
 }
 
 // DefaultStorePath resolves the store's implicit location: LETSREVIEW_DB
-// when set, otherwise ~/.letsreview/letsreview.db. Commands that must show
+// when set, otherwise ~/.letsreview/letsreview-v2.db. Commands that must show
 // or pass on a concrete path (the mcp embedded owner) use it instead of
 // relying on an empty store.Open argument.
 func DefaultStorePath() (string, error) {
@@ -304,7 +314,7 @@ func DefaultStorePath() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve home directory: %w", err)
 	}
-	return filepath.Join(home, ".letsreview", "letsreview.db"), nil
+	return filepath.Join(home, ".letsreview", "letsreview-v2.db"), nil
 }
 
 // reviewEventPayload is the JSON stored in events.payload. Review carries
@@ -387,8 +397,8 @@ func (s *Store) GetEventsAfter(sessionID string, afterSeq int64) []ReviewEvent {
 }
 
 func (s *Store) LastEventSeq() int64 {
-	var seq int64
-	if err := s.db.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM events`).Scan(&seq); err != nil {
+	seq, err := s.db.MaxEventSeq()
+	if err != nil {
 		return 0
 	}
 	return seq
@@ -471,32 +481,14 @@ func (s *Store) RegisterProject(project Project) {
 // tiebreak keeps same-second registrations in true registration order
 // (projects.id is an opaque md5 hex, not an orderable counter).
 func (s *Store) ListProjects() []Project {
-	rows, err := s.db.Query(`
-		SELECT id, path, state, created_at, last_ping
-		FROM projects
-		ORDER BY created_at, rowid
-	`)
+	projects, err := s.db.ListProjects()
 	if err != nil {
 		Log.Error("list projects", "err", err)
 		return nil
 	}
-	defer rows.Close()
-
 	list := []Project{}
-	for rows.Next() {
-		var row store.Project
-		var created, ping int64
-		if err := rows.Scan(&row.ID, &row.Path, &row.State, &created, &ping); err != nil {
-			Log.Error("list projects: scan", "err", err)
-			return nil
-		}
-		row.CreatedAt = time.Unix(created, 0).UTC()
-		row.LastPing = time.Unix(ping, 0).UTC()
-		list = append(list, storeProject(row))
-	}
-	if err := rows.Err(); err != nil {
-		Log.Error("list projects", "err", err)
-		return nil
+	for _, p := range projects {
+		list = append(list, storeProject(p))
 	}
 	return list
 }
@@ -505,16 +497,12 @@ func (s *Store) ListProjects() []Project {
 // every branch, session, run, and review row anchored to it. Reports
 // whether the project existed.
 func (s *Store) RemoveProject(projectID string) bool {
-	res, err := s.db.Exec(`DELETE FROM projects WHERE id = ?`, projectID)
+	removed, err := s.db.DeleteProject(projectID)
 	if err != nil {
 		Log.Error("remove project", "project", projectID, "err", err)
 		return false
 	}
-	removed, err := res.RowsAffected()
-	if err != nil {
-		return false
-	}
-	return removed > 0
+	return removed
 }
 
 func (s *Store) AddExplanation(projectID string, sessionID string, explanation Explanation) {
@@ -577,8 +565,8 @@ func (s *Store) GetExplanationRequests(sessionID string) []ExplanationRequest {
 }
 
 func (s *Store) FindProjectForSession(sessionID string) string {
-	var projectID string
-	if err := s.db.QueryRow(`SELECT project_id FROM sessions WHERE id = ?`, sessionID).Scan(&projectID); err != nil {
+	projectID, err := s.db.SessionProjectID(sessionID)
+	if err != nil {
 		return ""
 	}
 	return projectID
@@ -726,7 +714,6 @@ func New(repoPath string, opts ...Option) (*Server, error) {
 // NewWithStore receives one.
 func newServer(static fs.FS) *Server {
 	return &Server{
-		mux:           http.NewServeMux(),
 		static:        static,
 		staleAfter:    defaultStaleAfter,
 		sweepInterval: defaultSweepInterval,
@@ -815,7 +802,7 @@ func (s *Server) initRunner() {
 
 // WithDBPath points the server at a SQLite database file. The path is
 // resolved by internal/store: empty means LETSREVIEW_DB, then the default
-// ~/.letsreview/letsreview.db; ":memory:" opens the ephemeral database.
+// ~/.letsreview/letsreview-v2.db; ":memory:" opens the ephemeral database.
 func WithDBPath(path string) Option {
 	return func(s *Server) { s.dbPath = &path }
 }
@@ -845,9 +832,9 @@ func (s *Server) Store() *Store {
 //
 // The handle is deliberately kept (never nil-ed): pipeline callbacks can
 // still be in flight — Close does not wait for them — and a closed
-// *sql.DB just rejects their writes with errors the writers already log.
+// closed store just rejects their writes with errors the writers already log.
 // Nil-ing here would race those readers AND hand them a nil pointer to
-// panic on. sql.DB.Close is idempotent, so repeated Closes are no-ops.
+// panic on. Closing the store's pool is idempotent, so repeated Closes are no-ops.
 func (s *Server) Close() error {
 	s.reaperDone.Do(func() { close(s.reaperStop) })
 	if s.Runner != nil {
@@ -905,10 +892,11 @@ func (s *Server) ServeWithShutdown(ctx context.Context, listener net.Listener) e
 	}
 }
 
-// Handler returns the fully wrapped HTTP handler: routing plus the panic
-// recovery middleware (JSON 500 on /api/*, net/http default elsewhere).
+// Handler returns the fully wrapped HTTP handler: the Laravel application
+// that routes requests, plus the panic recovery middleware (JSON 500 on
+// /api/*, net/http default elsewhere).
 func (s *Server) Handler() http.Handler {
-	return withRecover(s.mux)
+	return withRecover(s.handler)
 }
 
 // guardedHandler pins the Host/Origin checks to the address the listener
@@ -922,10 +910,41 @@ func (s *Server) guardedHandler(ln net.Listener) http.Handler {
 		Log.Warn("serving without host pinning", "addr", ln.Addr().String())
 		return s.Handler()
 	}
-	return withRequestGuards(host, port, s.Handler())
+	s.guard.Store(newRequestGuard(host, port))
+	return s.Handler()
 }
 
+// guardMiddleware is the Host/Origin guard as Laravel middleware. The bind
+// target is known only once the listener exists, so the guard reads it from
+// the server per request; until a listener is served (tests calling Handler
+// directly) the middleware passes requests through.
+func (s *Server) guardMiddleware() web.Middleware {
+	return web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
+		if g := s.guard.Load(); g != nil {
+			if res := g.check(r); res != nil {
+				return res
+			}
+		}
+		return next(r)
+	})
+}
+
+// routes builds the Laravel application with every HTTP route registered
+// through its router. A route that fails to register is a programming
+// error (conflicting or malformed pattern), so it panics the way
+// http.ServeMux does.
 func (s *Server) routes() {
+	handler, err := framework.New(Log, func(route *routing.Router) {
+		s.mux = routeTable{route: route}
+		s.registerRoutes()
+	}, s.guardMiddleware())
+	if err != nil {
+		panic(fmt.Sprintf("server: build HTTP routes: %v", err))
+	}
+	s.handler = handler
+}
+
+func (s *Server) registerRoutes() {
 	s.registerPullRoutes()
 	s.mux.HandleFunc("GET /api/health", s.health)
 	s.mux.HandleFunc("GET /api/status", s.status)
@@ -967,7 +986,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("PUT /api/projects/{projectID}/sessions/{id}/hunks/{hunkID}/decision", s.projectSetHunkDecision)
 	s.mux.HandleFunc("DELETE /api/projects/{projectID}/sessions/{id}/hunks/{hunkID}/decision", s.projectClearHunkDecision)
 	s.mux.HandleFunc("POST /api/projects/{projectID}/sessions/{id}/hunks/{hunkID}/questions", s.projectAskHunkQuestion)
-	s.mux.HandleFunc("GET /api/projects/{projectID}/sessions/{id}/questions/{questionID}/stream", s.projectHunkQuestionStream)
+	s.mux.Handle("GET /api/projects/{projectID}/sessions/{id}/questions/{questionID}/stream", http.HandlerFunc(s.projectHunkQuestionStream))
 	s.mux.HandleFunc("POST /api/projects/{projectID}/sessions/{id}/feedback/{feedbackID}/verify", s.projectVerifyFeedback)
 	s.mux.HandleFunc("POST /api/projects/{projectID}/sessions/{id}/github/pr-comments", s.projectPostGitHubPRComments)
 
@@ -985,9 +1004,12 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/projects/{projectID}/change-stack/pipeline/inputs", s.projectPipelineInputs)
 	s.mux.HandleFunc("POST /api/projects/{projectID}/change-stack/pipeline/retry", s.projectPipelineRetry)
 	s.mux.HandleFunc("POST /api/projects/{projectID}/change-stack/pipeline/stop", s.projectPipelineStop)
-	s.mux.HandleFunc("GET /api/projects/{projectID}/change-stack/pipeline/stream", s.projectPipelineStream)
+	s.mux.Handle("GET /api/projects/{projectID}/change-stack/pipeline/stream", http.HandlerFunc(s.projectPipelineStream))
 
-	s.mux.Handle("/", s.spaHandler())
+	// The SPA catch-all is written as a wildcard. Laravel's router answers a
+	// bare "/" pattern ahead of the 405 for a path another method owns, so
+	// "/" would turn unknown API paths into 405s instead of the SPA's 404s.
+	s.mux.Handle("/{path...}", s.spaHandler())
 }
 
 func WebStaticFS() (fs.FS, error) {
@@ -1022,7 +1044,7 @@ func (s *Server) spaHandler() http.Handler {
 		// never boot the SPA at an API path, or every hash navigation after
 		// that lives under /api/… and the URL grows a stale project ID.
 		if strings.HasPrefix(path.Clean("/"+r.URL.Path), "/api/") {
-			writeError(w, http.StatusNotFound, errors.New("not found"))
+			writeResponse(w, errorResponse(http.StatusNotFound, errors.New("not found")))
 			return
 		}
 		// WEB_UI_ROOT keeps its legacy meaning: serve this static root verbatim.
@@ -1073,8 +1095,8 @@ func (s *Server) spaHandler() http.Handler {
 	})
 }
 
-func (s *Server) health(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+func (s *Server) health(r *web.Request) *web.Response {
+	return jsonResponse(http.StatusOK, map[string]string{"status": "ok"})
 }
 
 // registerProjectRow upserts the project row (id = path + current branch,
@@ -1094,7 +1116,7 @@ func (s *Server) registerProjectRow(ctx context.Context, repoPath string, projec
 	return s.store.db.GetProject(id)
 }
 
-func (s *Server) registerProject(w http.ResponseWriter, r *http.Request) {
+func (s *Server) registerProject(r *web.Request) *web.Response {
 	var req struct {
 		RepoPath string `json:"repoPath"`
 		// GenerateLayers is the joining process's own --generate-layers
@@ -1102,93 +1124,68 @@ func (s *Server) registerProject(w http.ResponseWriter, r *http.Request) {
 		GenerateLayers *bool `json:"generateLayers"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
+		return errorResponse(http.StatusBadRequest, err)
 	}
 	project, err := NewProject(req.RepoPath)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
+		return errorResponse(http.StatusBadRequest, err)
 	}
 
 	row, err := s.registerProjectRow(r.Context(), project.RepoPath, store.ProjectActive)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
 	s.autoGenerateInBackground(row.ID, req.GenerateLayers == nil || *req.GenerateLayers)
 
-	writeJSON(w, http.StatusOK, storeProject(row))
+	return jsonResponse(http.StatusOK, storeProject(row))
 }
 
-func (s *Server) heartbeatProject(w http.ResponseWriter, r *http.Request) {
+func (s *Server) heartbeatProject(r *web.Request) *web.Response {
 	projectID := r.PathValue("projectID")
 	row, err := s.store.db.GetProject(projectID)
 	if err != nil {
-		writeError(w, http.StatusNotFound, errors.New("project session not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("project session not found"))
 	}
 	if err := s.store.db.TouchProject(projectID, time.Now().UTC()); err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
 	// A heartbeat from a process the reaper already marked stale means the
 	// process came back (or its clock lagged): revive it.
 	if row.State == store.ProjectStale {
 		if err := s.store.db.SetProjectState(projectID, store.ProjectActive); err != nil {
-			writeError(w, http.StatusInternalServerError, err)
-			return
+			return errorResponse(http.StatusInternalServerError, err)
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	return jsonResponse(http.StatusOK, map[string]string{"status": "ok"})
 }
 
-func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) {
+func (s *Server) listProjects(r *web.Request) *web.Response {
 	// Stale rows stay in the database for history but are dead to the UI —
-	// the pre-SQLite server removed them from this list entirely. The rowid
-	// tiebreak keeps same-second registrations in registration order
-	// (projects.id is an opaque md5 hex, not an orderable counter).
-	rows, err := s.store.db.Query(`
-		SELECT id, path, state, created_at, last_ping
-		FROM projects
-		WHERE state <> ?
-		ORDER BY created_at, rowid
-	`, store.ProjectStale)
+	// the pre-SQLite server removed them from this list entirely.
+	projects, err := s.store.db.ListProjects()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
-	defer rows.Close()
-	list := make([]Project, 0, 4)
-	for rows.Next() {
-		var row store.Project
-		var created, ping int64
-		if err := rows.Scan(&row.ID, &row.Path, &row.State, &created, &ping); err != nil {
-			writeError(w, http.StatusInternalServerError, err)
-			return
+	list := make([]Project, 0, len(projects))
+	for _, p := range projects {
+		if p.State == store.ProjectStale {
+			continue
 		}
-		row.CreatedAt = time.Unix(created, 0).UTC()
-		row.LastPing = time.Unix(ping, 0).UTC()
-		list = append(list, storeProject(row))
+		list = append(list, storeProject(p))
 	}
-	if err := rows.Err(); err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, list)
+	return jsonResponse(http.StatusOK, list)
 }
 
 // removeProject deregisters a project: the UI's "close". The project row
 // (and via cascade its sessions, comments and runs) is deleted; the owning
 // CLI process exits on its next heartbeat 404.
-func (s *Server) removeProject(w http.ResponseWriter, r *http.Request) {
+func (s *Server) removeProject(r *web.Request) *web.Response {
 	projectID := r.PathValue("projectID")
 	if !s.store.RemoveProject(projectID) {
-		writeError(w, http.StatusNotFound, errors.New("project not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("project not found"))
 	}
 	s.releaseLargePullsForProject(projectID)
-	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+	return jsonResponse(http.StatusOK, map[string]string{"status": "deleted"})
 }
 
 // pruneStale moves unpinned projects whose last heartbeat is older than
@@ -1239,23 +1236,21 @@ func (s *Server) startReaper() {
 	})
 }
 
-func (s *Server) projectLiveDiff(w http.ResponseWriter, r *http.Request) {
-	s.liveDiffFor(w, r, r.PathValue("projectID"))
+func (s *Server) projectLiveDiff(r *web.Request) *web.Response {
+	return s.liveDiffFor(r, r.PathValue("projectID"))
 }
 
-func (s *Server) liveDiffFor(w http.ResponseWriter, r *http.Request, projectID string) {
+func (s *Server) liveDiffFor(r *web.Request, projectID string) *web.Response {
 	project, ok := s.project(projectID)
 	if !ok {
-		writeError(w, http.StatusNotFound, errors.New("project session not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("project session not found"))
 	}
 	req := s.diffRequest(project.RepoPath)
-	req.ContextLines = contextLinesFromQuery(r)
+	req.ContextLines = contextLinesFromQuery(r.Request)
 
 	raw, err := rawDiffForProject(r.Context(), project.RepoPath, req)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
+		return errorResponse(http.StatusBadRequest, err)
 	}
 	files := gitdiff.ParseUnified(raw)
 
@@ -1267,54 +1262,49 @@ func (s *Server) liveDiffFor(w http.ResponseWriter, r *http.Request, projectID s
 		"meta":    map[string]string{"repo": project.Repo, "projectID": project.ID},
 	}
 
-	writeJSON(w, http.StatusOK, result)
+	return jsonResponse(http.StatusOK, result)
 }
 
-func (s *Server) projectListSessions(w http.ResponseWriter, r *http.Request) {
-	s.listSessionsFor(w, r, r.PathValue("projectID"))
+func (s *Server) projectListSessions(r *web.Request) *web.Response {
+	return s.listSessionsFor(r, r.PathValue("projectID"))
 }
 
-func (s *Server) listSessionsFor(w http.ResponseWriter, r *http.Request, projectID string) {
+func (s *Server) listSessionsFor(r *web.Request, projectID string) *web.Response {
 	project, ok := s.project(projectID)
 	if !ok {
-		writeError(w, http.StatusNotFound, errors.New("project session not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("project session not found"))
 	}
 
 	rows, err := s.store.db.ListSessions(projectID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
 	sessions := make([]Session, 0, len(rows))
 	for _, row := range rows {
 		comments, err := s.store.db.ListComments(row.ID)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, err)
-			return
+			return errorResponse(http.StatusInternalServerError, err)
 		}
 		session := wireSession(row, project.RepoPath)
 		session.Feedback = wireComments(humanComments(comments))
 		sessions = append(sessions, session)
 	}
-	writeJSON(w, http.StatusOK, sessions)
+	return jsonResponse(http.StatusOK, sessions)
 }
 
-func (s *Server) projectCreateSession(w http.ResponseWriter, r *http.Request) {
-	s.createSessionFor(w, r, r.PathValue("projectID"))
+func (s *Server) projectCreateSession(r *web.Request) *web.Response {
+	return s.createSessionFor(r, r.PathValue("projectID"))
 }
 
-func (s *Server) createSessionFor(w http.ResponseWriter, r *http.Request, projectID string) {
+func (s *Server) createSessionFor(r *web.Request, projectID string) *web.Response {
 	project, ok := s.project(projectID)
 	if !ok {
-		writeError(w, http.StatusNotFound, errors.New("project session not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("project session not found"))
 	}
 
 	var req gitdiff.Request
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
+		return errorResponse(http.StatusBadRequest, err)
 	}
 	stackScope := req.Mode == "stack"
 	if stackScope {
@@ -1324,8 +1314,7 @@ func (s *Server) createSessionFor(w http.ResponseWriter, r *http.Request, projec
 	// restarts and re-parses into the files the UI renders.
 	raw, err := rawDiffForProject(r.Context(), project.RepoPath, req)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
+		return errorResponse(http.StatusBadRequest, err)
 	}
 	files := gitdiff.ParseUnified(raw)
 
@@ -1351,61 +1340,55 @@ func (s *Server) createSessionFor(w http.ResponseWriter, r *http.Request, projec
 		CreatedAt: time.Now().UTC(),
 	}, hunkIDs)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
 
 	session := wireSession(row, project.RepoPath)
 	session.Files = files
-	writeJSON(w, http.StatusCreated, session)
+	return jsonResponse(http.StatusCreated, session)
 }
 
-func (s *Server) projectGetSession(w http.ResponseWriter, r *http.Request) {
-	s.getSessionFor(w, r, r.PathValue("projectID"))
+func (s *Server) projectGetSession(r *web.Request) *web.Response {
+	return s.getSessionFor(r, r.PathValue("projectID"))
 }
 
-func (s *Server) getSessionFor(w http.ResponseWriter, r *http.Request, projectID string) {
+func (s *Server) getSessionFor(r *web.Request, projectID string) *web.Response {
 	session, ok := s.session(projectID, r.PathValue("id"))
 	if !ok {
-		writeError(w, http.StatusNotFound, errors.New("session not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("session not found"))
 	}
-	writeJSON(w, http.StatusOK, session)
+	return jsonResponse(http.StatusOK, session)
 }
 
-func (s *Server) projectDeleteSession(w http.ResponseWriter, r *http.Request) {
-	s.deleteSessionFor(w, r, r.PathValue("projectID"))
+func (s *Server) projectDeleteSession(r *web.Request) *web.Response {
+	return s.deleteSessionFor(r, r.PathValue("projectID"))
 }
 
-func (s *Server) deleteSessionFor(w http.ResponseWriter, r *http.Request, projectID string) {
+func (s *Server) deleteSessionFor(r *web.Request, projectID string) *web.Response {
 	sessionID := r.PathValue("id")
 
 	if _, ok := s.project(projectID); !ok {
-		writeError(w, http.StatusNotFound, errors.New("project session not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("project session not found"))
 	}
 	row, err := s.store.db.GetSession(sessionID)
 	if err != nil || row.ProjectID != projectID {
-		writeError(w, http.StatusNotFound, errors.New("session not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("session not found"))
 	}
 	if err := s.store.db.DeleteSession(sessionID); err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+	return jsonResponse(http.StatusOK, map[string]string{"status": "deleted"})
 }
 
-func (s *Server) projectExplain(w http.ResponseWriter, r *http.Request) {
-	s.explainFor(w, r, r.PathValue("projectID"))
+func (s *Server) projectExplain(r *web.Request) *web.Response {
+	return s.explainFor(r, r.PathValue("projectID"))
 }
 
-func (s *Server) explainFor(w http.ResponseWriter, r *http.Request, projectID string) {
+func (s *Server) explainFor(r *web.Request, projectID string) *web.Response {
 	sessionID := r.PathValue("id")
 	row, _, ok := s.sessionRow(projectID, sessionID)
 	if !ok {
-		writeError(w, http.StatusNotFound, errors.New("session not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("session not found"))
 	}
 
 	var req struct {
@@ -1416,22 +1399,19 @@ func (s *Server) explainFor(w http.ResponseWriter, r *http.Request, projectID st
 		Question  string `json:"question"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
+		return errorResponse(http.StatusBadRequest, err)
 	}
 	if req.HunkID != "" {
 		h, found := findReviewHunk(sessionReviewHunks(row.Diff), req.HunkID)
 		if !found {
-			writeError(w, http.StatusNotFound, errors.New("hunk not found"))
-			return
+			return errorResponse(http.StatusNotFound, errors.New("hunk not found"))
 		}
 		req.FilePath, req.StartLine, req.EndLine = h.filePath, h.start, h.end
 	}
 
 	stored, err := s.createExplanationRequest(projectID, sessionID, req.FilePath, req.StartLine, req.EndLine, req.HunkID, strings.TrimSpace(req.Question), time.Now().UTC())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
 
 	explanationReq := ExplanationRequest{
@@ -1443,47 +1423,43 @@ func (s *Server) explainFor(w http.ResponseWriter, r *http.Request, projectID st
 		Question:  stored.Question,
 		CreatedAt: stored.CreatedAt,
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	return jsonResponse(http.StatusOK, map[string]any{
 		"summary": "Explanation requested — waiting for agent response.",
 		"request": explanationReq,
 	})
 }
 
-func (s *Server) projectAddFeedback(w http.ResponseWriter, r *http.Request) {
-	s.addFeedbackFor(w, r, r.PathValue("projectID"))
+func (s *Server) projectAddFeedback(r *web.Request) *web.Response {
+	return s.addFeedbackFor(r, r.PathValue("projectID"))
 }
 
-func (s *Server) projectResolveFeedback(w http.ResponseWriter, r *http.Request) {
-	s.resolveFeedbackFor(w, r, r.PathValue("projectID"))
+func (s *Server) projectResolveFeedback(r *web.Request) *web.Response {
+	return s.resolveFeedbackFor(r, r.PathValue("projectID"))
 }
 
-func (s *Server) resolveFeedbackFor(w http.ResponseWriter, r *http.Request, projectID string) {
+func (s *Server) resolveFeedbackFor(r *web.Request, projectID string) *web.Response {
 	sessionID := r.PathValue("id")
 	feedbackID := r.PathValue("feedbackID")
 
 	if _, ok := s.project(projectID); !ok {
-		writeError(w, http.StatusNotFound, errors.New("project not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("project not found"))
 	}
 
 	comment, err := s.store.db.GetComment(feedbackID)
 	if err != nil || comment.SessionID != sessionID || comment.ProjectID != projectID {
-		writeError(w, http.StatusNotFound, errors.New("feedback not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("feedback not found"))
 	}
 	if err := s.store.db.ResolveComment(feedbackID, time.Now().UTC()); err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "resolved"})
+	return jsonResponse(http.StatusOK, map[string]string{"status": "resolved"})
 }
 
-func (s *Server) addFeedbackFor(w http.ResponseWriter, r *http.Request, projectID string) {
+func (s *Server) addFeedbackFor(r *web.Request, projectID string) *web.Response {
 	sessionID := r.PathValue("id")
 	sessionRow, _, ok := s.sessionRow(projectID, sessionID)
 	if !ok {
-		writeError(w, http.StatusNotFound, errors.New("session not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("session not found"))
 	}
 
 	var req struct {
@@ -1493,12 +1469,10 @@ func (s *Server) addFeedbackFor(w http.ResponseWriter, r *http.Request, projectI
 		Body      string `json:"body"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
+		return errorResponse(http.StatusBadRequest, err)
 	}
 	if req.Body == "" {
-		writeError(w, http.StatusBadRequest, errors.New("feedback body is required"))
-		return
+		return errorResponse(http.StatusBadRequest, errors.New("feedback body is required"))
 	}
 
 	row, err := s.store.db.AddComment(store.Comment{
@@ -1514,11 +1488,10 @@ func (s *Server) addFeedbackFor(w http.ResponseWriter, r *http.Request, projectI
 		CreatedAt: time.Now().UTC(),
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
 
-	writeJSON(w, http.StatusCreated, Feedback{
+	return jsonResponse(http.StatusCreated, Feedback{
 		ID:         row.ID,
 		SessionID:  row.SessionID,
 		FilePath:   row.FilePath,
@@ -1531,43 +1504,39 @@ func (s *Server) addFeedbackFor(w http.ResponseWriter, r *http.Request, projectI
 	})
 }
 
-func (s *Server) projectDeleteFeedback(w http.ResponseWriter, r *http.Request) {
-	s.deleteFeedbackFor(w, r, r.PathValue("projectID"))
+func (s *Server) projectDeleteFeedback(r *web.Request) *web.Response {
+	return s.deleteFeedbackFor(r, r.PathValue("projectID"))
 }
 
-func (s *Server) deleteFeedbackFor(w http.ResponseWriter, r *http.Request, projectID string) {
+func (s *Server) deleteFeedbackFor(r *web.Request, projectID string) *web.Response {
 	sessionID := r.PathValue("id")
 	if _, _, ok := s.sessionRow(projectID, sessionID); !ok {
-		writeError(w, http.StatusNotFound, errors.New("session not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("session not found"))
 	}
 
 	feedbackID := r.PathValue("feedbackID")
 	comment, err := s.store.db.GetComment(feedbackID)
 	if err != nil || comment.SessionID != sessionID || comment.ProjectID != projectID {
-		writeError(w, http.StatusNotFound, errors.New("feedback not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("feedback not found"))
 	}
 	if err := s.store.db.DeleteComment(feedbackID); err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+	return jsonResponse(http.StatusOK, map[string]string{"status": "deleted"})
 }
 
-func (s *Server) projectAgentPayload(w http.ResponseWriter, r *http.Request) {
-	s.agentPayloadFor(w, r, r.PathValue("projectID"))
+func (s *Server) projectAgentPayload(r *web.Request) *web.Response {
+	return s.agentPayloadFor(r, r.PathValue("projectID"))
 }
 
-func (s *Server) projectSubmitReview(w http.ResponseWriter, r *http.Request) {
-	s.submitReviewFor(w, r, r.PathValue("projectID"))
+func (s *Server) projectSubmitReview(r *web.Request) *web.Response {
+	return s.submitReviewFor(r, r.PathValue("projectID"))
 }
 
-func (s *Server) agentPayloadFor(w http.ResponseWriter, r *http.Request, projectID string) {
+func (s *Server) agentPayloadFor(r *web.Request, projectID string) *web.Response {
 	_, comments, ok := s.sessionRow(projectID, r.PathValue("id"))
 	if !ok {
-		writeError(w, http.StatusNotFound, errors.New("session not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("session not found"))
 	}
 
 	payload := make([]AgentComment, 0, len(comments))
@@ -1583,20 +1552,18 @@ func (s *Server) agentPayloadFor(w http.ResponseWriter, r *http.Request, project
 			ResolvedAt: feedback.ResolvedAt,
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string][]AgentComment{"comments": payload})
+	return jsonResponse(http.StatusOK, map[string][]AgentComment{"comments": payload})
 }
 
-func (s *Server) submitReviewFor(w http.ResponseWriter, r *http.Request, projectID string) {
+func (s *Server) submitReviewFor(r *web.Request, projectID string) *web.Response {
 	sessionRow, comments, ok := s.sessionRow(projectID, r.PathValue("id"))
 	if !ok {
-		writeError(w, http.StatusNotFound, errors.New("session not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("session not found"))
 	}
 
 	project, ok := s.project(projectID)
 	if !ok {
-		writeError(w, http.StatusNotFound, errors.New("project not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("project not found"))
 	}
 
 	// Only unresolved comments travel to the agent, exactly as before.
@@ -1660,8 +1627,7 @@ func (s *Server) submitReviewFor(w http.ResponseWriter, r *http.Request, project
 		Branch:   branch,
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
 	seq, err := s.store.db.SubmitReview(store.ReviewSubmission{
 		SessionID: sessionRow.ID,
@@ -1671,8 +1637,7 @@ func (s *Server) submitReviewFor(w http.ResponseWriter, r *http.Request, project
 		Comments:  agentRows,
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
 	s.store.notify(ReviewEvent{
 		Seq:       seq,
@@ -1690,7 +1655,7 @@ func (s *Server) submitReviewFor(w http.ResponseWriter, r *http.Request, project
 			Log.Error("review sink", "err", err)
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": "submitted", "sessionId": sessionRow.ID, "commentCount": len(submitted)})
+	return jsonResponse(http.StatusOK, map[string]any{"status": "submitted", "sessionId": sessionRow.ID, "commentCount": len(submitted)})
 }
 
 // sessionFiles re-parses the stored diff into the session's files.
@@ -1700,16 +1665,14 @@ func sessionFiles(row store.Session) []gitdiff.File {
 
 // projectListReviews returns the project's persisted review history, newest
 // first, rebuilt from the project's review_submitted events.
-func (s *Server) projectListReviews(w http.ResponseWriter, r *http.Request) {
+func (s *Server) projectListReviews(r *web.Request) *web.Response {
 	projectID := r.PathValue("projectID")
 	if _, ok := s.project(projectID); !ok {
-		writeError(w, http.StatusNotFound, errors.New("project not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("project not found"))
 	}
 	events, err := s.store.db.ListEvents(projectID, 0)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
 	list := []ReviewRecord{}
 	for i := len(events) - 1; i >= 0; i-- {
@@ -1733,18 +1696,17 @@ func (s *Server) projectListReviews(w http.ResponseWriter, r *http.Request) {
 			Comments:     review.Comments,
 		})
 	}
-	writeJSON(w, http.StatusOK, list)
+	return jsonResponse(http.StatusOK, list)
 }
 
-func (s *Server) projectAddExplanation(w http.ResponseWriter, r *http.Request) {
-	s.addExplanationFor(w, r, r.PathValue("projectID"))
+func (s *Server) projectAddExplanation(r *web.Request) *web.Response {
+	return s.addExplanationFor(r, r.PathValue("projectID"))
 }
 
-func (s *Server) addExplanationFor(w http.ResponseWriter, r *http.Request, projectID string) {
+func (s *Server) addExplanationFor(r *web.Request, projectID string) *web.Response {
 	sessionID := r.PathValue("id")
 	if _, _, ok := s.sessionRow(projectID, sessionID); !ok {
-		writeError(w, http.StatusNotFound, errors.New("session not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("session not found"))
 	}
 
 	var req struct {
@@ -1755,12 +1717,10 @@ func (s *Server) addExplanationFor(w http.ResponseWriter, r *http.Request, proje
 		RequestID string `json:"requestId"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
+		return errorResponse(http.StatusBadRequest, err)
 	}
 	if req.Body == "" {
-		writeError(w, http.StatusBadRequest, errors.New("explanation body is required"))
-		return
+		return errorResponse(http.StatusBadRequest, errors.New("explanation body is required"))
 	}
 
 	// Answer one open request: a specific requestId when supplied, else the
@@ -1781,8 +1741,7 @@ func (s *Server) addExplanationFor(w http.ResponseWriter, r *http.Request, proje
 		}
 	}
 	if req.RequestID != "" && matched == nil {
-		writeError(w, http.StatusNotFound, errors.New("explanation request not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("explanation request not found"))
 	}
 	hunkID, requestID := "", ""
 	if matched != nil {
@@ -1815,8 +1774,7 @@ func (s *Server) addExplanationFor(w http.ResponseWriter, r *http.Request, proje
 		RequestID: explanation.RequestID,
 		CreatedAt: explanation.CreatedAt,
 	}); err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
+		return errorResponse(http.StatusInternalServerError, err)
 	}
 	if matched != nil {
 		if err := s.store.db.ResolveExplanationRequest(matched.ID); err != nil {
@@ -1833,28 +1791,27 @@ func (s *Server) addExplanationFor(w http.ResponseWriter, r *http.Request, proje
 		Explanation: &explanation,
 	})
 
-	writeJSON(w, http.StatusCreated, explanation)
+	return jsonResponse(http.StatusCreated, explanation)
 }
 
 // projectSessionEvents adapts the route to the project-scoped serve helper.
-func (s *Server) projectSessionEvents(w http.ResponseWriter, r *http.Request) {
-	s.sessionEventsFor(w, r, r.PathValue("projectID"))
+func (s *Server) projectSessionEvents(r *web.Request) *web.Response {
+	return s.sessionEventsFor(r, r.PathValue("projectID"))
 }
 
 // sessionEventsFor serves the session's review events after a sequence
 // number: the long-poll replay source for MCP clients, backed by the
 // events table (empty list, not an error, when there is nothing new).
-func (s *Server) sessionEventsFor(w http.ResponseWriter, r *http.Request, projectID string) {
+func (s *Server) sessionEventsFor(r *web.Request, projectID string) *web.Response {
 	sessionID := r.PathValue("id")
 	if _, _, ok := s.sessionRow(projectID, sessionID); !ok {
-		writeError(w, http.StatusNotFound, errors.New("session not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("session not found"))
 	}
-	events := s.store.GetEventsAfter(sessionID, eventsAfterFromQuery(r))
+	events := s.store.GetEventsAfter(sessionID, eventsAfterFromQuery(r.Request))
 	if events == nil {
 		events = []ReviewEvent{}
 	}
-	writeJSON(w, http.StatusOK, events)
+	return jsonResponse(http.StatusOK, events)
 }
 
 // eventsAfterFromQuery parses the ?after= sequence cursor; missing or
@@ -1882,40 +1839,38 @@ func mustListRequests(db *store.DB, sessionID string) []store.ExplanationRequest
 	return rows
 }
 
-func (s *Server) projectListExplanations(w http.ResponseWriter, r *http.Request) {
-	s.listExplanationsFor(w, r, r.PathValue("projectID"))
+func (s *Server) projectListExplanations(r *web.Request) *web.Response {
+	return s.listExplanationsFor(r, r.PathValue("projectID"))
 }
 
-func (s *Server) listExplanationsFor(w http.ResponseWriter, r *http.Request, projectID string) {
+func (s *Server) listExplanationsFor(r *web.Request, projectID string) *web.Response {
 	sessionID := r.PathValue("id")
 	if _, _, ok := s.sessionRow(projectID, sessionID); !ok {
-		writeError(w, http.StatusNotFound, errors.New("session not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("session not found"))
 	}
 
 	explanations := s.store.GetExplanations(projectID, sessionID)
 	if explanations == nil {
 		explanations = []Explanation{}
 	}
-	writeJSON(w, http.StatusOK, explanations)
+	return jsonResponse(http.StatusOK, explanations)
 }
 
-func (s *Server) projectListExplanationRequests(w http.ResponseWriter, r *http.Request) {
-	s.listExplanationRequestsFor(w, r, r.PathValue("projectID"))
+func (s *Server) projectListExplanationRequests(r *web.Request) *web.Response {
+	return s.listExplanationRequestsFor(r, r.PathValue("projectID"))
 }
 
-func (s *Server) listExplanationRequestsFor(w http.ResponseWriter, r *http.Request, projectID string) {
+func (s *Server) listExplanationRequestsFor(r *web.Request, projectID string) *web.Response {
 	sessionID := r.PathValue("id")
 	if _, _, ok := s.sessionRow(projectID, sessionID); !ok {
-		writeError(w, http.StatusNotFound, errors.New("session not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("session not found"))
 	}
 
 	requests := s.store.GetExplanationRequests(sessionID)
 	if requests == nil {
 		requests = []ExplanationRequest{}
 	}
-	writeJSON(w, http.StatusOK, requests)
+	return jsonResponse(http.StatusOK, requests)
 }
 
 func (s *Server) CreateSessionForProject(ctx context.Context, projectID string, req gitdiff.Request) (*Session, error) {

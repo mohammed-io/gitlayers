@@ -9,8 +9,9 @@ package server
 
 import (
 	"context"
-	"database/sql"
+
 	"fmt"
+	"github.com/mohammed-io/letsreview/internal/store/storetest"
 	"io"
 	"io/fs"
 	"os"
@@ -82,19 +83,19 @@ func seedSweepBranch(t *testing.T, db *store.DB, projectPath, name string) sweep
 	}
 	// Explanations, requests, diagrams and events have no seed helpers the
 	// sweep depends on; raw inserts keep the cascade surface explicit.
-	if _, err := db.Exec(`INSERT INTO explanations (id, session_id, file_name, from_line, to_line, body)
+	if err := storetest.ExecErr(db, `INSERT INTO explanations (id, session_id, file_name, from_line, to_line, body)
 		VALUES (?, ?, 'main.go', 1, 2, ?)`, "sweep-expl-"+name, session.ID, "explain "+name); err != nil {
 		t.Fatalf("insert explanation for %s: %v", name, err)
 	}
-	if _, err := db.Exec(`INSERT INTO explanation_requests (id, session_id, file_name, from_line, to_line)
+	if err := storetest.ExecErr(db, `INSERT INTO explanation_requests (id, session_id, file_name, from_line, to_line)
 		VALUES (?, ?, 'main.go', 3, 4)`, "sweep-req-"+name, session.ID); err != nil {
 		t.Fatalf("insert explanation request for %s: %v", name, err)
 	}
-	if _, err := db.Exec(`INSERT INTO diagrams (pipeline_run_id, layer_id, title)
+	if err := storetest.ExecErr(db, `INSERT INTO diagrams (pipeline_run_id, layer_id, title)
 		VALUES (?, 1, ?)`, runRow, "flow "+name); err != nil {
 		t.Fatalf("insert diagram for %s: %v", name, err)
 	}
-	if _, err := db.Exec(`INSERT INTO events (type, project_id, session_id, payload)
+	if err := storetest.ExecErr(db, `INSERT INTO events (type, project_id, session_id, payload)
 		VALUES ('review_submitted', ?, ?, '{}')`, pid, session.ID); err != nil {
 		t.Fatalf("insert event for %s: %v", name, err)
 	}
@@ -104,11 +105,7 @@ func seedSweepBranch(t *testing.T, db *store.DB, projectPath, name string) sweep
 // sweepCount runs one scalar count query.
 func sweepCount(t *testing.T, db *store.DB, query string, args ...any) int {
 	t.Helper()
-	var n int
-	if err := db.QueryRow(query, args...).Scan(&n); err != nil {
-		t.Fatalf("count %q: %v", query, err)
-	}
-	return n
+	return int(storetest.Count(t, db, query, args...))
 }
 
 // captureStderr swaps os.Stderr for a pipe around fn and returns whatever
@@ -159,19 +156,15 @@ func mustWebStatic(t *testing.T) fs.FS {
 // branch_name snapshot.
 func commentAnchors(t *testing.T, db *store.DB, id string) (sessionID string, branchID int64, branchName string) {
 	t.Helper()
-	var sid sql.NullString
-	var bid sql.NullInt64
-	if err := db.QueryRow(`SELECT session_id, branch_id, branch_name FROM comments WHERE id = ?`, id).
-		Scan(&sid, &bid, &branchName); err != nil {
-		t.Fatalf("load comment %s: %v", id, err)
+	anchor := storetest.One[storetest.CommentAnchor](t, db,
+		`SELECT session_id, branch_id, branch_name FROM comments WHERE id = ?`, id)
+	if anchor.SessionID != nil {
+		sessionID = *anchor.SessionID
 	}
-	if sid.Valid {
-		sessionID = sid.String
+	if anchor.BranchID != nil {
+		branchID = *anchor.BranchID
 	}
-	if bid.Valid {
-		branchID = bid.Int64
-	}
-	return sessionID, branchID, branchName
+	return sessionID, branchID, anchor.BranchName
 }
 
 // The acceptance flow: register a project with branch data, delete the
@@ -285,7 +278,7 @@ func TestBootSweepKeepsPresentBranchesAndEmptyNames(t *testing.T) {
 	run(t, repo, "git", "commit", "-q", "-m", "feature work")
 	run(t, repo, "git", "checkout", "-q", "main")
 	// A nameless row: never swept.
-	if _, err := db.Exec(`INSERT INTO branches (project_id, name) VALUES (?, '')`, merged.projectID); err != nil {
+	if err := storetest.ExecErr(db, `INSERT INTO branches (project_id, name) VALUES (?, '')`, merged.projectID); err != nil {
 		t.Fatalf("insert empty-name branch: %v", err)
 	}
 	if err := app.Close(); err != nil {
@@ -470,7 +463,7 @@ func TestSweepBranchesDetachesBranchOnlyComments(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("add branch-only comment: %v", err)
 	}
-	if _, err := db.Exec(`UPDATE comments SET session_id = NULL WHERE id = 'branch-only-comment'`); err != nil {
+	if err := storetest.ExecErr(db, `UPDATE comments SET session_id = NULL WHERE id = 'branch-only-comment'`); err != nil {
 		t.Fatalf("detach session anchor: %v", err)
 	}
 	run(t, repo, "git", "branch", "feature")

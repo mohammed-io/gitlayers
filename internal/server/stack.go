@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"go.laravel.com/web"
 	"io"
 	"net/http"
 	"os"
@@ -271,45 +272,37 @@ type applySuggestionRequest struct {
 // suggestion code blocks. The next overview poll rebuilds the stack from the
 // changed diff, so the applied edit shows up like any other change (and the
 // pipeline card flags the run as stale).
-func (s *Server) projectApplySuggestion(w http.ResponseWriter, r *http.Request) {
+func (s *Server) projectApplySuggestion(r *web.Request) *web.Response {
 	if s.isPullProject(r.PathValue("projectID")) {
-		http.Error(w, "Pull request snapshots are read-only", http.StatusConflict)
-		return
+		return textResponse(http.StatusConflict, "Pull request snapshots are read-only")
 	}
 	project, ok := s.project(r.PathValue("projectID"))
 	if !ok {
-		http.Error(w, "project not found", http.StatusNotFound)
-		return
+		return textResponse(http.StatusNotFound, "project not found")
 	}
 	var req applySuggestionRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
-		http.Error(w, "bad request body", http.StatusBadRequest)
-		return
+		return textResponse(http.StatusBadRequest, "bad request body")
 	}
 	abs, err := resolveRepoFile(project.RepoPath, req.FilePath)
 	if errors.Is(err, errBadFilePath) {
-		http.Error(w, "bad file path", http.StatusBadRequest)
-		return
+		return textResponse(http.StatusBadRequest, "bad file path")
 	}
 	if err != nil {
-		http.Error(w, "file not found", http.StatusNotFound)
-		return
+		return textResponse(http.StatusNotFound, "file not found")
 	}
 	data, err := os.ReadFile(abs)
 	if err != nil {
-		http.Error(w, "file not found", http.StatusNotFound)
-		return
+		return textResponse(http.StatusNotFound, "file not found")
 	}
 	out, err := spliceLines(data, req.StartLine, req.EndLine, req.Code)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return textResponse(http.StatusBadRequest, err.Error())
 	}
 	if err := os.WriteFile(abs, out, 0o644); err != nil {
-		http.Error(w, "write failed", http.StatusInternalServerError)
-		return
+		return textResponse(http.StatusInternalServerError, "write failed")
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	return jsonResponse(http.StatusOK, map[string]bool{"ok": true})
 }
 
 var (
@@ -411,42 +404,40 @@ func (s *Server) currentDiffHash(ctx context.Context, projectID string) (string,
 	return entry.diffHash, true
 }
 
-func (s *Server) projectStackOverview(w http.ResponseWriter, r *http.Request) {
-	s.stackOverviewFor(w, r, r.PathValue("projectID"))
+func (s *Server) projectStackOverview(r *web.Request) *web.Response {
+	return s.stackOverviewFor(r, r.PathValue("projectID"))
 }
 
-func (s *Server) stackOverviewFor(w http.ResponseWriter, r *http.Request, projectID string) {
+func (s *Server) stackOverviewFor(r *web.Request, projectID string) *web.Response {
 	stack, _, err := s.stackFor(r.Context(), projectID)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
+		return errorResponse(http.StatusBadRequest, err)
 	}
-	writeJSON(w, http.StatusOK, stack.Summarized())
+	return jsonResponse(http.StatusOK, stack.Summarized())
 }
 
-func (s *Server) projectStackRevision(w http.ResponseWriter, r *http.Request) {
-	s.stackRevisionFor(w, r, r.PathValue("projectID"))
+func (s *Server) projectStackRevision(r *web.Request) *web.Response {
+	return s.stackRevisionFor(r, r.PathValue("projectID"))
 }
 
-func (s *Server) stackRevisionFor(w http.ResponseWriter, r *http.Request, projectID string) {
+func (s *Server) stackRevisionFor(r *web.Request, projectID string) *web.Response {
 	_, revision, err := s.stackFor(r.Context(), projectID)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
+		return errorResponse(http.StatusBadRequest, err)
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"revision": revision})
+	return jsonResponse(http.StatusOK, map[string]string{"revision": revision})
 }
 
-func (s *Server) projectStackLayer(w http.ResponseWriter, r *http.Request) {
-	s.stackLayerFor(w, r, r.PathValue("projectID"))
+func (s *Server) projectStackLayer(r *web.Request) *web.Response {
+	return s.stackLayerFor(r, r.PathValue("projectID"))
 }
 
-func (s *Server) projectStackFile(w http.ResponseWriter, r *http.Request) {
-	s.stackFileFor(w, r, r.PathValue("projectID"))
+func (s *Server) projectStackFile(r *web.Request) *web.Response {
+	return s.stackFileFor(r, r.PathValue("projectID"))
 }
 
-func (s *Server) projectStackFiles(w http.ResponseWriter, r *http.Request) {
-	s.stackFilesFor(w, r, r.PathValue("projectID"))
+func (s *Server) projectStackFiles(r *web.Request) *web.Response {
+	return s.stackFilesFor(r, r.PathValue("projectID"))
 }
 
 // stackFilesFor serves every changed file WITH its full diff in one
@@ -454,66 +445,59 @@ func (s *Server) projectStackFiles(w http.ResponseWriter, r *http.Request) {
 // overview stays summarized (diffs stripped) to keep it small, and files
 // must never be fetched one by one. The single-file endpoint remains as a
 // fallback for cards that arrive without a diff.
-func (s *Server) stackFilesFor(w http.ResponseWriter, r *http.Request, projectID string) {
+func (s *Server) stackFilesFor(r *web.Request, projectID string) *web.Response {
 	stack, _, err := s.stackFor(r.Context(), projectID)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
+		return errorResponse(http.StatusBadRequest, err)
 	}
 	files := make([]changestack.File, 0, 256)
 	for i := range stack.Layers {
 		files = append(files, stack.Layers[i].Files...)
 	}
-	writeJSON(w, http.StatusOK, map[string][]changestack.File{"files": files})
+	return jsonResponse(http.StatusOK, map[string][]changestack.File{"files": files})
 }
 
 // stackFileFor serves one file's full diff (sections included) no matter
 // which layer holds it — the layer-independent files view fetches this on
 // file selection.
-func (s *Server) stackFileFor(w http.ResponseWriter, r *http.Request, projectID string) {
+func (s *Server) stackFileFor(r *web.Request, projectID string) *web.Response {
 	stack, _, err := s.stackFor(r.Context(), projectID)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
+		return errorResponse(http.StatusBadRequest, err)
 	}
 	file, ok := stack.FullFile(r.PathValue("path"))
 	if !ok {
-		writeError(w, http.StatusNotFound, errors.New("file not found in this diff"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("file not found in this diff"))
 	}
-	writeJSON(w, http.StatusOK, map[string]changestack.File{"file": file})
+	return jsonResponse(http.StatusOK, map[string]changestack.File{"file": file})
 }
 
-func (s *Server) stackLayerFor(w http.ResponseWriter, r *http.Request, projectID string) {
+func (s *Server) stackLayerFor(r *web.Request, projectID string) *web.Response {
 	stack, _, err := s.stackFor(r.Context(), projectID)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
+		return errorResponse(http.StatusBadRequest, err)
 	}
 	id, err := strconv.Atoi(r.PathValue("id"))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, errors.New("layer id must be a number"))
-		return
+		return errorResponse(http.StatusBadRequest, errors.New("layer id must be a number"))
 	}
 	layer, ok := stack.FullLayer(id)
 	if !ok {
-		writeError(w, http.StatusNotFound, errors.New("layer not found"))
-		return
+		return errorResponse(http.StatusNotFound, errors.New("layer not found"))
 	}
-	writeJSON(w, http.StatusOK, map[string]changestack.Layer{"layer": layer})
+	return jsonResponse(http.StatusOK, map[string]changestack.Layer{"layer": layer})
 }
 
-func (s *Server) projectStackBlast(w http.ResponseWriter, r *http.Request) {
-	s.stackBlastFor(w, r, r.PathValue("projectID"))
+func (s *Server) projectStackBlast(r *web.Request) *web.Response {
+	return s.stackBlastFor(r, r.PathValue("projectID"))
 }
 
-func (s *Server) stackBlastFor(w http.ResponseWriter, r *http.Request, projectID string) {
+func (s *Server) stackBlastFor(r *web.Request, projectID string) *web.Response {
 	stack, _, err := s.stackFor(r.Context(), projectID)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
+		return errorResponse(http.StatusBadRequest, err)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	return jsonResponse(http.StatusOK, map[string]any{
 		"stats":            stack.BlastStats,
 		"nodes":            stack.BlastNodes,
 		"edges":            stack.BlastEdges,

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"github.com/mohammed-io/letsreview/internal/store/storetest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -122,9 +123,8 @@ func TestRestartKeepsPullSnapshotRunsAndBranch(t *testing.T) {
 	if runs[0].State != store.RunErrored {
 		t.Fatalf("interrupted PR run state = %q, want errored", runs[0].State)
 	}
-	var branches int
-	if err := reopened.QueryRow(`SELECT COUNT(*) FROM branches WHERE project_id = ?`, pid).Scan(&branches); err != nil || branches != 1 {
-		t.Fatalf("PR snapshot branch rows = %d, %v; want 1", branches, err)
+	if branches := storetest.Count(t, reopened, `SELECT COUNT(*) FROM branches WHERE project_id = ?`, pid); branches != 1 {
+		t.Fatalf("PR snapshot branch rows = %d; want 1", branches)
 	}
 	if _, bs, err := reopened.LatestRunArtifact(pid, store.ArtifactLayers); err != nil || string(bs) != restartLayersJSON {
 		t.Fatalf("PR snapshot layers after restart: %v (%d bytes)", err, len(bs))

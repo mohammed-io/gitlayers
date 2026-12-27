@@ -1,15 +1,15 @@
 package server
 
 import (
-	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mohammed-io/letsreview/internal/proc"
+	"go.laravel.com/web"
+	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -23,31 +23,6 @@ import (
 // interactive flow is documented in GITHUB-API.md at the repo root.
 
 const githubPendingStaleAfter = 2 * time.Minute
-
-const githubDeliverySchema = `CREATE TABLE IF NOT EXISTS github_comment_deliveries (
-	dedup_key TEXT PRIMARY KEY,
-	project_id TEXT NOT NULL,
-	session_id TEXT NOT NULL,
-	comment_id TEXT NOT NULL,
-	repo_full_name TEXT NOT NULL,
-	pr_number INTEGER NOT NULL,
-	commit_id TEXT NOT NULL,
-	path TEXT NOT NULL,
-	side TEXT NOT NULL,
-	start_line INTEGER NOT NULL DEFAULT 0,
-	line INTEGER NOT NULL,
-	body TEXT NOT NULL,
-	status TEXT NOT NULL,
-	github_comment_id TEXT NOT NULL DEFAULT '',
-	html_url TEXT NOT NULL DEFAULT '',
-	error TEXT NOT NULL DEFAULT '',
-	attempts INTEGER NOT NULL DEFAULT 0,
-	created_at INTEGER NOT NULL,
-	updated_at INTEGER NOT NULL
-)`
-
-const githubDeliveryIndex = `CREATE INDEX IF NOT EXISTS idx_github_deliveries_session
-	ON github_comment_deliveries(session_id, comment_id)`
 
 // githubBackendFor is the transport factory; tests replace it with a fake
 // so no real gh/API call ever happens in unit tests.
@@ -120,69 +95,61 @@ type githubErrorResponse struct {
 	Errors    []githubCoordinateError `json:"errors,omitempty"`
 }
 
-func writeGitHubError(w http.ResponseWriter, status int, body githubErrorResponse) {
-	writeJSON(w, status, body)
+func writeGitHubError(status int, body githubErrorResponse) *web.Response {
+	return jsonResponse(status, body)
 }
 
-func writeGitHubSimpleError(w http.ResponseWriter, status int, code, message string) {
-	writeGitHubError(w, status, githubErrorResponse{Error: message, Code: code})
+func writeGitHubSimpleError(status int, code, message string) *web.Response {
+	return writeGitHubError(status, githubErrorResponse{Error: message, Code: code})
 }
 
 // projectPostGitHubPRComments posts selected unresolved human feedback as
 // inline GitHub PR review comments. It is the only GitHub delivery route.
-func (s *Server) projectPostGitHubPRComments(w http.ResponseWriter, r *http.Request) {
+func (s *Server) projectPostGitHubPRComments(r *web.Request) *web.Response {
 	projectID := r.PathValue("projectID")
 	sessionID := r.PathValue("id")
 
 	var req githubPRCommentsRequest
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	decoder := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
 	if err := decoder.Decode(&req); err != nil {
-		writeGitHubSimpleError(w, http.StatusBadRequest, "invalid_request", "invalid JSON request body")
-		return
+		return writeGitHubSimpleError(http.StatusBadRequest, "invalid_request", "invalid JSON request body")
 	}
 	pullRef, err := githubpr.ParsePullField(req.PR)
 	if err != nil {
-		writeGitHubSimpleError(w, http.StatusBadRequest, "invalid_request", err.Error())
-		return
+		return writeGitHubSimpleError(http.StatusBadRequest, "invalid_request", err.Error())
 	}
 	transport, err := githubpr.NormalizeTransport(req.Transport)
 	if err != nil {
-		writeGitHubSimpleError(w, http.StatusBadRequest, "invalid_request", err.Error())
-		return
+		return writeGitHubSimpleError(http.StatusBadRequest, "invalid_request", err.Error())
 	}
 	sides := make(map[string]string, len(req.Sides))
 	for commentID, side := range req.Sides {
 		normalized := strings.ToUpper(strings.TrimSpace(side))
 		if normalized != githubpr.SideLeft && normalized != githubpr.SideRight {
-			writeGitHubSimpleError(w, http.StatusBadRequest, "invalid_request", fmt.Sprintf("sides[%q] must be LEFT or RIGHT", commentID))
-			return
+			return writeGitHubSimpleError(http.StatusBadRequest, "invalid_request", fmt.Sprintf("sides[%q] must be LEFT or RIGHT", commentID))
 		}
 		sides[commentID] = normalized
 	}
 
 	project, ok := s.project(projectID)
 	if !ok {
-		writeGitHubSimpleError(w, http.StatusNotFound, "project_not_found", "project not found")
-		return
+		return writeGitHubSimpleError(http.StatusNotFound, "project_not_found", "project not found")
 	}
 	_, comments, ok := s.sessionRow(projectID, sessionID)
 	if !ok {
-		writeGitHubSimpleError(w, http.StatusNotFound, "session_not_found", "session not found")
-		return
+		return writeGitHubSimpleError(http.StatusNotFound, "session_not_found", "session not found")
 	}
 
 	selected, errResp := selectGitHubComments(comments, req.CommentIDs)
 	if errResp != nil {
-		writeGitHubError(w, http.StatusNotFound, *errResp)
-		return
+		return writeGitHubError(http.StatusNotFound, *errResp)
 	}
 	if len(selected) == 0 {
-		writeJSON(w, http.StatusOK, githubPRCommentsResponse{
+		return jsonResponse(http.StatusOK, githubPRCommentsResponse{
 			Status:    "nothing_to_post",
 			Transport: transport,
 			Results:   []githubDeliveryResult{},
 		})
-		return
 	}
 
 	ctx := r.Context()
@@ -192,43 +159,38 @@ func (s *Server) projectPostGitHubPRComments(w http.ResponseWriter, r *http.Requ
 	// claim is written until every check passes.
 	localRepo, localHead, srcErr := publishSourceFor(ctx, project.RepoPath)
 	if srcErr != nil {
-		writeGitHubError(w, http.StatusConflict, *srcErr)
-		return
+		return writeGitHubError(http.StatusConflict, *srcErr)
 	}
 
 	backend, err := githubBackendFor(transport, os.Getenv, localRepo.Host)
 	if err != nil {
 		if errors.Is(err, githubpr.ErrTransportUnavailable) {
-			writeGitHubError(w, http.StatusServiceUnavailable, githubErrorResponse{
+			return writeGitHubError(http.StatusServiceUnavailable, githubErrorResponse{
 				Error:  "GitHub API transport is unavailable: GITHUB_TOKEN (or GH_TOKEN) is not set",
 				Code:   "transport_unavailable",
 				Reason: "token_missing",
 			})
-			return
 		}
-		writeGitHubError(w, http.StatusServiceUnavailable, githubErrorResponse{
+		return writeGitHubError(http.StatusServiceUnavailable, githubErrorResponse{
 			Error:  githubpr.SanitizeError(err.Error()),
 			Code:   "transport_unavailable",
 			Reason: "unavailable",
 		})
-		return
 	}
 
 	pr, err := backend.GetPullRequest(ctx, localRepo, pullRef.Number)
 	if err != nil {
 		if errors.Is(err, githubpr.ErrGHNotFound) || errors.Is(err, githubpr.ErrTransportUnavailable) {
-			writeGitHubError(w, http.StatusServiceUnavailable, githubErrorResponse{
+			return writeGitHubError(http.StatusServiceUnavailable, githubErrorResponse{
 				Error:  "GitHub CLI (gh) was not found in PATH; install gh or use transport \"api\" with GITHUB_TOKEN",
 				Code:   "transport_unavailable",
 				Reason: "gh_not_found",
 			})
-			return
 		}
-		writeGitHubError(w, http.StatusBadGateway, githubErrorResponse{
+		return writeGitHubError(http.StatusBadGateway, githubErrorResponse{
 			Error: "could not load pull request from GitHub: " + githubpr.SanitizeError(err.Error()),
 			Code:  "github_unavailable",
 		})
-		return
 	}
 	// Verify the PR belongs to this repo. A PR URL in the request must name
 	// the same local repo too.
@@ -240,20 +202,19 @@ func (s *Server) projectPostGitHubPRComments(w http.ResponseWriter, r *http.Requ
 		if pullRef.Repo != nil {
 			details["prUrlRepo"] = pullRef.Repo.FullName()
 		}
-		writeGitHubError(w, http.StatusConflict, githubErrorResponse{
+		return writeGitHubError(http.StatusConflict, githubErrorResponse{
 			Error:   "pull request repository does not match the local repository origin",
 			Code:    "pr_verification_failed",
 			Reason:  "repo_mismatch",
 			Details: details,
 		})
-		return
 	}
 	if pr.State != "open" || pr.Merged {
 		state := pr.State
 		if state == "" {
 			state = "unknown"
 		}
-		writeGitHubError(w, http.StatusConflict, githubErrorResponse{
+		return writeGitHubError(http.StatusConflict, githubErrorResponse{
 			Error:  "pull request is not open",
 			Code:   "pr_verification_failed",
 			Reason: "pr_not_open",
@@ -262,10 +223,9 @@ func (s *Server) projectPostGitHubPRComments(w http.ResponseWriter, r *http.Requ
 				"merged": pr.Merged,
 			},
 		})
-		return
 	}
 	if !strings.EqualFold(strings.TrimSpace(localHead), strings.TrimSpace(pr.HeadSHA)) {
-		writeGitHubError(w, http.StatusConflict, githubErrorResponse{
+		return writeGitHubError(http.StatusConflict, githubErrorResponse{
 			Error:  "local HEAD does not match the pull request head commit",
 			Code:   "pr_verification_failed",
 			Reason: "commit_mismatch",
@@ -274,24 +234,21 @@ func (s *Server) projectPostGitHubPRComments(w http.ResponseWriter, r *http.Requ
 				"prHead":    pr.HeadSHA,
 			},
 		})
-		return
 	}
 
 	files, err := backend.ListPullRequestFiles(ctx, localRepo, pr.Number)
 	if err != nil {
 		if errors.Is(err, githubpr.ErrGHNotFound) || errors.Is(err, githubpr.ErrTransportUnavailable) {
-			writeGitHubError(w, http.StatusServiceUnavailable, githubErrorResponse{
+			return writeGitHubError(http.StatusServiceUnavailable, githubErrorResponse{
 				Error:  "GitHub CLI (gh) was not found in PATH; install gh or use transport \"api\" with GITHUB_TOKEN",
 				Code:   "transport_unavailable",
 				Reason: "gh_not_found",
 			})
-			return
 		}
-		writeGitHubError(w, http.StatusBadGateway, githubErrorResponse{
+		return writeGitHubError(http.StatusBadGateway, githubErrorResponse{
 			Error: "could not load pull request files from GitHub: " + githubpr.SanitizeError(err.Error()),
 			Code:  "github_unavailable",
 		})
-		return
 	}
 
 	type plannedDelivery struct {
@@ -341,17 +298,11 @@ func (s *Server) projectPostGitHubPRComments(w http.ResponseWriter, r *http.Requ
 		})
 	}
 	if len(coordErrors) > 0 {
-		writeGitHubError(w, http.StatusUnprocessableEntity, githubErrorResponse{
+		return writeGitHubError(http.StatusUnprocessableEntity, githubErrorResponse{
 			Error:  "one or more comments cannot be anchored in the pull request diff",
 			Code:   "invalid_coordinates",
 			Errors: coordErrors,
 		})
-		return
-	}
-
-	if err := ensureGitHubDeliveryTable(s.store.db); err != nil {
-		writeGitHubSimpleError(w, http.StatusInternalServerError, "internal_error", "failed to initialize GitHub delivery state")
-		return
 	}
 
 	response := githubPRCommentsResponse{
@@ -405,8 +356,7 @@ func (s *Server) projectPostGitHubPRComments(w http.ResponseWriter, r *http.Requ
 		}
 		existing, claim, err := claimGitHubDelivery(s.store.db, record, now)
 		if err != nil {
-			writeGitHubSimpleError(w, http.StatusInternalServerError, "internal_error", "failed to record GitHub delivery state")
-			return
+			return writeGitHubSimpleError(http.StatusInternalServerError, "internal_error", "failed to record GitHub delivery state")
 		}
 		baseResult := githubDeliveryResult{
 			CommentID: comment.ID,
@@ -465,7 +415,7 @@ func (s *Server) projectPostGitHubPRComments(w http.ResponseWriter, r *http.Requ
 	default:
 		response.Status = "up_to_date"
 	}
-	writeJSON(w, http.StatusOK, response)
+	return jsonResponse(http.StatusOK, response)
 }
 
 // selectGitHubComments resolves the request's comment ids against the
@@ -552,161 +502,43 @@ func publishSourceFor(ctx context.Context, repoPath string) (githubpr.Repo, stri
 func gitOutput(parent context.Context, dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	res, err := proc.Run(ctx, "git", args, proc.Options{Dir: dir})
 	if err != nil {
-		msg := strings.TrimSpace(stderr.String())
+		msg := strings.TrimSpace(string(res.Stderr))
 		if msg == "" {
 			msg = err.Error()
 		}
 		return "", errors.New(msg)
 	}
-	return strings.TrimSpace(string(out)), nil
+	return strings.TrimSpace(string(res.Stdout)), nil
 }
 
 // ---------------------------------------------------------------------------
 // Persistent delivery dedup (SQLite; lazily created so no store migration
 // edits are needed and no secrets are stored).
 
-type githubDeliveryRecord struct {
-	DedupKey        string
-	ProjectID       string
-	SessionID       string
-	CommentID       string
-	RepoFullName    string
-	PRNumber        int
-	CommitID        string
-	Path            string
-	Side            string
-	StartLine       int
-	Line            int
-	Body            string
-	Status          string
-	GitHubCommentID string
-	HTMLURL         string
-	Error           string
-	Attempts        int
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
-}
+// githubDeliveryRecord is one posted inline comment as the store keeps it.
+type githubDeliveryRecord = store.GitHubDelivery
 
-type githubClaim int
+// githubClaim is the outcome of claiming a delivery's dedup key.
+type githubClaim = store.GitHubClaim
 
 const (
-	githubClaimAcquired githubClaim = iota
-	githubClaimAlreadyPosted
-	githubClaimInProgress
+	githubClaimAcquired      = store.GitHubClaimAcquired
+	githubClaimAlreadyPosted = store.GitHubClaimAlreadyPosted
+	githubClaimInProgress    = store.GitHubClaimInProgress
 )
 
-func ensureGitHubDeliveryTable(db *store.DB) error {
-	if _, err := db.Exec(githubDeliverySchema); err != nil {
-		return err
-	}
-	if _, err := db.Exec(githubDeliveryIndex); err != nil {
-		return err
-	}
-	return nil
-}
-
-// claimGitHubDelivery atomically claims a dedup key for a posting attempt.
-// A posted key is never claimed again; a fresh pending claim returns
-// in_progress; failed or stale pending claims are re-claimed.
+// claimGitHubDelivery claims a dedup key for a posting attempt. A pending
+// claim older than githubPendingStaleAfter counts as abandoned.
 func claimGitHubDelivery(db *store.DB, rec githubDeliveryRecord, now time.Time) (githubDeliveryRecord, githubClaim, error) {
-	staleCutoff := now.Add(-githubPendingStaleAfter).Unix()
-	result, err := db.Exec(
-		`INSERT INTO github_comment_deliveries (
-			dedup_key, project_id, session_id, comment_id, repo_full_name, pr_number,
-			commit_id, path, side, start_line, line, body, status, github_comment_id,
-			html_url, error, attempts, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', '', '', 1, ?, ?)
-		ON CONFLICT(dedup_key) DO UPDATE SET
-			project_id = excluded.project_id,
-			session_id = excluded.session_id,
-			comment_id = excluded.comment_id,
-			repo_full_name = excluded.repo_full_name,
-			pr_number = excluded.pr_number,
-			commit_id = excluded.commit_id,
-			path = excluded.path,
-			side = excluded.side,
-			start_line = excluded.start_line,
-			line = excluded.line,
-			body = excluded.body,
-			status = 'pending',
-			error = '',
-			attempts = github_comment_deliveries.attempts + 1,
-			updated_at = excluded.updated_at
-		WHERE github_comment_deliveries.status != 'posted'
-			AND (github_comment_deliveries.status != 'pending' OR github_comment_deliveries.updated_at <= ?)`,
-		rec.DedupKey, rec.ProjectID, rec.SessionID, rec.CommentID, rec.RepoFullName, rec.PRNumber,
-		rec.CommitID, rec.Path, rec.Side, rec.StartLine, rec.Line, rec.Body,
-		rec.CreatedAt.Unix(), rec.UpdatedAt.Unix(), staleCutoff,
-	)
-	if err != nil {
-		return githubDeliveryRecord{}, githubClaimAcquired, err
-	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return githubDeliveryRecord{}, githubClaimAcquired, err
-	}
-	if affected > 0 {
-		return githubDeliveryRecord{}, githubClaimAcquired, nil
-	}
-	existing, found, err := getGitHubDelivery(db, rec.DedupKey)
-	if err != nil {
-		return githubDeliveryRecord{}, githubClaimAcquired, err
-	}
-	if !found {
-		return githubDeliveryRecord{}, githubClaimAcquired, sql.ErrNoRows
-	}
-	if existing.Status == "posted" {
-		return existing, githubClaimAlreadyPosted, nil
-	}
-	return existing, githubClaimInProgress, nil
-}
-
-func getGitHubDelivery(db *store.DB, dedupKey string) (githubDeliveryRecord, bool, error) {
-	var rec githubDeliveryRecord
-	var createdAt, updatedAt int64
-	err := db.QueryRow(
-		`SELECT dedup_key, project_id, session_id, comment_id, repo_full_name, pr_number,
-			commit_id, path, side, start_line, line, body, status, github_comment_id,
-			html_url, error, attempts, created_at, updated_at
-		FROM github_comment_deliveries WHERE dedup_key = ?`, dedupKey,
-	).Scan(
-		&rec.DedupKey, &rec.ProjectID, &rec.SessionID, &rec.CommentID, &rec.RepoFullName, &rec.PRNumber,
-		&rec.CommitID, &rec.Path, &rec.Side, &rec.StartLine, &rec.Line, &rec.Body, &rec.Status,
-		&rec.GitHubCommentID, &rec.HTMLURL, &rec.Error, &rec.Attempts, &createdAt, &updatedAt,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return githubDeliveryRecord{}, false, nil
-	}
-	if err != nil {
-		return githubDeliveryRecord{}, false, err
-	}
-	rec.CreatedAt = time.Unix(createdAt, 0).UTC()
-	rec.UpdatedAt = time.Unix(updatedAt, 0).UTC()
-	return rec, true, nil
+	return db.ClaimGitHubDelivery(rec, now.Add(-githubPendingStaleAfter))
 }
 
 func markGitHubDeliveryPosted(db *store.DB, dedupKey, githubCommentID, htmlURL string, now time.Time) error {
-	_, err := db.Exec(
-		`UPDATE github_comment_deliveries
-		SET status = 'posted', github_comment_id = ?, html_url = ?, error = '', updated_at = ?
-		WHERE dedup_key = ?`,
-		githubCommentID, htmlURL, now.Unix(), dedupKey,
-	)
-	return err
+	return db.MarkGitHubDeliveryPosted(dedupKey, githubCommentID, htmlURL, now)
 }
 
 func markGitHubDeliveryFailed(db *store.DB, dedupKey, message string, now time.Time) error {
-	_, err := db.Exec(
-		`UPDATE github_comment_deliveries
-		SET status = 'failed', error = ?, updated_at = ?
-		WHERE dedup_key = ? AND status = 'pending'`,
-		message, now.Unix(), dedupKey,
-	)
-	return err
+	return db.MarkGitHubDeliveryFailed(dedupKey, message, now)
 }

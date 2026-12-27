@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go.laravel.com/web"
 	"io/fs"
 	"net/http"
 	"os"
@@ -324,23 +325,21 @@ func dirSize(root string) int64 {
 
 // ---- HTTP -----------------------------------------------------------------
 
-func (s *Server) handleLargePullWorktrees(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleLargePullWorktrees(r *web.Request) *web.Response {
 	root, err := s.largePullRoot()
 	if err != nil {
-		writePullError(w, newPullClientError(http.StatusInternalServerError, "workspace_error", err.Error()))
-		return
+		return writePullError(newPullClientError(http.StatusInternalServerError, "workspace_error", err.Error()))
 	}
 	entries, err := readLargePullRegistry(root)
 	if err != nil {
-		writePullError(w, newPullClientError(http.StatusInternalServerError, "registry_error", err.Error()))
-		return
+		return writePullError(newPullClientError(http.StatusInternalServerError, "registry_error", err.Error()))
 	}
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].CreatedAt.Before(entries[j].CreatedAt) })
 	views := make([]largePullWorktreeView, 0, len(entries))
 	for _, e := range entries {
 		views = append(views, s.largePullWorktreeView(root, e))
 	}
-	writeJSON(w, http.StatusOK, views)
+	return jsonResponse(http.StatusOK, views)
 }
 
 func (s *Server) largePullWorktreeView(root string, e largePullWorktree) largePullWorktreeView {
@@ -359,17 +358,15 @@ func (s *Server) largePullWorktreeView(root string, e largePullWorktree) largePu
 	}
 }
 
-func (s *Server) handleLargePullWorktreeDelete(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleLargePullWorktreeDelete(r *web.Request) *web.Response {
 	root, err := s.largePullRoot()
 	if err != nil {
-		writePullError(w, newPullClientError(http.StatusInternalServerError, "workspace_error", err.Error()))
-		return
+		return writePullError(newPullClientError(http.StatusInternalServerError, "workspace_error", err.Error()))
 	}
 	id := r.PathValue("id")
 	entries, err := readLargePullRegistry(root)
 	if err != nil {
-		writePullError(w, newPullClientError(http.StatusInternalServerError, "registry_error", err.Error()))
-		return
+		return writePullError(newPullClientError(http.StatusInternalServerError, "registry_error", err.Error()))
 	}
 	idx := -1
 	for i, e := range entries {
@@ -379,21 +376,17 @@ func (s *Server) handleLargePullWorktreeDelete(w http.ResponseWriter, r *http.Re
 		}
 	}
 	if idx < 0 {
-		writePullError(w, newPullClientError(http.StatusNotFound, "not_found", "pull worktree not found"))
-		return
+		return writePullError(newPullClientError(http.StatusNotFound, "not_found", "pull worktree not found"))
 	}
 	entry := entries[idx]
 	if s.largePullEntryBusy(entry) {
-		writePullError(w, newPullClientError(http.StatusConflict, "job_running", "a checkout job is running for this repository; cancel it first"))
-		return
+		return writePullError(newPullClientError(http.StatusConflict, "job_running", "a checkout job is running for this repository; cancel it first"))
 	}
 	if err := s.removeLargePullEntry(r.Context(), root, entry); err != nil {
 		if errors.Is(err, errLargePullRefused) {
-			writePullError(w, newPullClientError(http.StatusConflict, "delete_refused", err.Error()))
-			return
+			return writePullError(newPullClientError(http.StatusConflict, "delete_refused", err.Error()))
 		}
-		writePullError(w, newPullClientError(http.StatusInternalServerError, "delete_failed", err.Error()))
-		return
+		return writePullError(newPullClientError(http.StatusInternalServerError, "delete_failed", err.Error()))
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted", "id": id})
+	return jsonResponse(http.StatusOK, map[string]string{"status": "deleted", "id": id})
 }

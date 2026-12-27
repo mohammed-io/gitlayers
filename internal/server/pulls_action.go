@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"go.laravel.com/web"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -533,88 +534,74 @@ func (s *Server) pullMetaProvider() (PullMetaProvider, error) {
 }
 
 // handlePullDetail reads PR metadata for POST /api/pulls/detail {url}.
-func (s *Server) handlePullDetail(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handlePullDetail(r *web.Request) *web.Response {
 	var req pullURLRequest
-	if err := decodePullJSON(r, &req); err != nil {
-		writePullError(w, err)
-		return
+	if err := decodePullJSON(r.Request, &req); err != nil {
+		return writePullError(err)
 	}
 	target, err := pullPRTarget(req.URL)
 	if err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
 	provider, err := s.pullMetaProvider()
 	if err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
 	meta, err := provider.GetPullMeta(r.Context(), target.Owner, target.Repo, target.Number)
 	if err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
-	writeJSON(w, http.StatusOK, meta)
+	return jsonResponse(http.StatusOK, meta)
 }
 
 // handlePullOptions lists assignable users, labels and open milestones for the
 // repository behind {url}.
-func (s *Server) handlePullOptions(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handlePullOptions(r *web.Request) *web.Response {
 	var req pullURLRequest
-	if err := decodePullJSON(r, &req); err != nil {
-		writePullError(w, err)
-		return
+	if err := decodePullJSON(r.Request, &req); err != nil {
+		return writePullError(err)
 	}
 	target, err := parsePullTarget(req.URL)
 	if err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
 	provider, err := s.pullMetaProvider()
 	if err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
 	options, err := provider.ListPullOptions(r.Context(), target.Owner, target.Repo)
 	if err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
-	writeJSON(w, http.StatusOK, options)
+	return jsonResponse(http.StatusOK, options)
 }
 
 // handlePullAction applies one write to the PR and answers with fresh metadata
 // plus the action's output (revertUrl; empty for other actions).
-func (s *Server) handlePullAction(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handlePullAction(r *web.Request) *web.Response {
 	var req pullActionRequest
-	if err := decodePullJSON(r, &req); err != nil {
-		writePullError(w, err)
-		return
+	if err := decodePullJSON(r.Request, &req); err != nil {
+		return writePullError(err)
 	}
 	target, err := pullPRTarget(req.URL)
 	if err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
 	act, err := pullActionFromRequest(req)
 	if err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
 	provider, err := s.pullMetaProvider()
 	if err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
 	result, err := provider.ApplyPullAction(r.Context(), target.Owner, target.Repo, target.Number, act)
 	if err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
 	meta, err := provider.GetPullMeta(r.Context(), target.Owner, target.Repo, target.Number)
 	if err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
-	writeJSON(w, http.StatusOK, pullActionResponse{PullMeta: meta, RevertURL: result.RevertURL})
+	return jsonResponse(http.StatusOK, pullActionResponse{PullMeta: meta, RevertURL: result.RevertURL})
 }

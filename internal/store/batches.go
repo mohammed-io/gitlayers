@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"fmt"
 )
 
@@ -26,7 +27,7 @@ func (d *DB) SaveBatch(runRowID int64, pass string, row BatchRow) error {
 	if row.Status != BatchDone && row.Status != BatchFailed {
 		return fmt.Errorf("store: batch status %q", row.Status)
 	}
-	_, err := d.Exec(`
+	_, err := execRows(d.bind(context.Background()), `
 		INSERT INTO pipeline_batches (run_row_id, pass, batch_key, label, status, result, error, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, unixepoch())
 		ON CONFLICT (run_row_id, pass, batch_key) DO UPDATE SET
@@ -39,11 +40,20 @@ func (d *DB) SaveBatch(runRowID int64, pass string, row BatchRow) error {
 	return nil
 }
 
+// batchRow scans a pipeline_batches row; BatchRow itself has no db tags.
+type batchRow struct {
+	Key    string `db:"key"`
+	Label  string `db:"label"`
+	Status string `db:"status"`
+	Result string `db:"result"`
+	Error  string `db:"error"`
+}
+
 // ListBatches returns one run's saved batches of a pass, in the order they
 // were first saved.
 func (d *DB) ListBatches(runRowID int64, pass string) ([]BatchRow, error) {
-	rows, err := d.Query(`
-		SELECT batch_key, label, status, result, error
+	rows, err := selectRows[batchRow](d.bind(context.Background()), `
+		SELECT batch_key AS key, label, status, result, error
 		FROM pipeline_batches
 		WHERE run_row_id = ? AND pass = ?
 		ORDER BY rowid
@@ -51,22 +61,17 @@ func (d *DB) ListBatches(runRowID int64, pass string) ([]BatchRow, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: list batches %s of run %d: %w", pass, runRowID, err)
 	}
-	defer rows.Close()
-	var out []BatchRow
-	for rows.Next() {
-		var r BatchRow
-		if err := rows.Scan(&r.Key, &r.Label, &r.Status, &r.Result, &r.Error); err != nil {
-			return nil, fmt.Errorf("store: scan batch: %w", err)
-		}
-		out = append(out, r)
+	out := make([]BatchRow, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, BatchRow(r))
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // ClearBatches discards one run's saved batches of a pass: the Retry action,
 // which re-runs every batch of the step.
 func (d *DB) ClearBatches(runRowID int64, pass string) error {
-	if _, err := d.Exec(`DELETE FROM pipeline_batches WHERE run_row_id = ? AND pass = ?`, runRowID, pass); err != nil {
+	if _, err := execRows(d.bind(context.Background()), `DELETE FROM pipeline_batches WHERE run_row_id = ? AND pass = ?`, runRowID, pass); err != nil {
 		return fmt.Errorf("store: clear batches %s of run %d: %w", pass, runRowID, err)
 	}
 	return nil

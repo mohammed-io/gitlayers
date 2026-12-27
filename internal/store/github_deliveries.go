@@ -1,0 +1,149 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// GitHubDelivery is one inline review comment posted to a GitHub pull request.
+// DedupKey names the comment's identity, so a posted comment is never posted
+// twice. A pending row whose attempt has gone stale may be claimed again.
+type GitHubDelivery struct {
+	DedupKey        string    `db:"dedup_key"`
+	ProjectID       string    `db:"project_id"`
+	SessionID       string    `db:"session_id"`
+	CommentID       string    `db:"comment_id"`
+	RepoFullName    string    `db:"repo_full_name"`
+	PRNumber        int       `db:"pr_number"`
+	CommitID        string    `db:"commit_id"`
+	Path            string    `db:"path"`
+	Side            string    `db:"side"`
+	StartLine       int       `db:"start_line"`
+	Line            int       `db:"line"`
+	Body            string    `db:"body"`
+	Status          string    `db:"status"`
+	GitHubCommentID string    `db:"github_comment_id"`
+	HTMLURL         string    `db:"html_url"`
+	Error           string    `db:"error"`
+	Attempts        int       `db:"attempts"`
+	CreatedAt       time.Time `db:"-"`
+	UpdatedAt       time.Time `db:"-"`
+}
+
+// GitHubClaim is the outcome of ClaimGitHubDelivery.
+type GitHubClaim int
+
+const (
+	// GitHubClaimAcquired: this caller owns the posting attempt.
+	GitHubClaimAcquired GitHubClaim = iota
+	// GitHubClaimAlreadyPosted: the comment was posted before.
+	GitHubClaimAlreadyPosted
+	// GitHubClaimInProgress: another attempt holds a fresh pending claim.
+	GitHubClaimInProgress
+)
+
+// githubDeliveryRow is a github_comment_deliveries row as stored: timestamps
+// are Unix seconds.
+type githubDeliveryRow struct {
+	GitHubDelivery
+	CreatedAt int64 `db:"created_at"`
+	UpdatedAt int64 `db:"updated_at"`
+}
+
+func (r githubDeliveryRow) delivery() GitHubDelivery {
+	out := r.GitHubDelivery
+	out.CreatedAt = time.Unix(r.CreatedAt, 0).UTC()
+	out.UpdatedAt = time.Unix(r.UpdatedAt, 0).UTC()
+	return out
+}
+
+const githubDeliveryColumns = `dedup_key, project_id, session_id, comment_id, repo_full_name, pr_number,` +
+	` commit_id, path, side, start_line, line, body, status, github_comment_id,` +
+	` html_url, error, attempts, created_at, updated_at`
+
+// ClaimGitHubDelivery atomically claims rec's dedup key for a posting attempt.
+// A posted key is never claimed again; a fresh pending claim reports in
+// progress; failed or stale pending claims are re-claimed (attempts bump).
+// staleBefore is the cutoff below which a pending claim counts as abandoned.
+func (d *DB) ClaimGitHubDelivery(rec GitHubDelivery, staleBefore time.Time) (GitHubDelivery, GitHubClaim, error) {
+	ctx := d.bind(context.Background())
+	affected, err := execRows(ctx, `
+		INSERT INTO github_comment_deliveries (
+			dedup_key, project_id, session_id, comment_id, repo_full_name, pr_number,
+			commit_id, path, side, start_line, line, body, status, github_comment_id,
+			html_url, error, attempts, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', '', '', 1, ?, ?)
+		ON CONFLICT(dedup_key) DO UPDATE SET
+			project_id = excluded.project_id,
+			session_id = excluded.session_id,
+			comment_id = excluded.comment_id,
+			repo_full_name = excluded.repo_full_name,
+			pr_number = excluded.pr_number,
+			commit_id = excluded.commit_id,
+			path = excluded.path,
+			side = excluded.side,
+			start_line = excluded.start_line,
+			line = excluded.line,
+			body = excluded.body,
+			status = 'pending',
+			error = '',
+			attempts = github_comment_deliveries.attempts + 1,
+			updated_at = excluded.updated_at
+		WHERE github_comment_deliveries.status != 'posted'
+			AND (github_comment_deliveries.status != 'pending' OR github_comment_deliveries.updated_at <= ?)`,
+		rec.DedupKey, rec.ProjectID, rec.SessionID, rec.CommentID, rec.RepoFullName, rec.PRNumber,
+		rec.CommitID, rec.Path, rec.Side, rec.StartLine, rec.Line, rec.Body,
+		rec.CreatedAt.Unix(), rec.UpdatedAt.Unix(), staleBefore.Unix(),
+	)
+	if err != nil {
+		return GitHubDelivery{}, GitHubClaimAcquired, err
+	}
+	if affected > 0 {
+		return GitHubDelivery{}, GitHubClaimAcquired, nil
+	}
+	existing, err := d.GetGitHubDelivery(rec.DedupKey)
+	if err != nil {
+		return GitHubDelivery{}, GitHubClaimAcquired, err
+	}
+	if existing.Status == "posted" {
+		return existing, GitHubClaimAlreadyPosted, nil
+	}
+	return existing, GitHubClaimInProgress, nil
+}
+
+// GetGitHubDelivery returns the delivery for dedupKey, or ErrNotFound.
+func (d *DB) GetGitHubDelivery(dedupKey string) (GitHubDelivery, error) {
+	row, err := selectRow[githubDeliveryRow](d.bind(context.Background()),
+		`SELECT `+githubDeliveryColumns+` FROM github_comment_deliveries WHERE dedup_key = ?`, dedupKey)
+	if errors.Is(err, ErrNotFound) {
+		return GitHubDelivery{}, ErrNotFound
+	}
+	if err != nil {
+		return GitHubDelivery{}, err
+	}
+	return row.delivery(), nil
+}
+
+// MarkGitHubDeliveryPosted records the GitHub comment a successful post created.
+func (d *DB) MarkGitHubDeliveryPosted(dedupKey, githubCommentID, htmlURL string, at time.Time) error {
+	_, err := execRows(d.bind(context.Background()), `
+		UPDATE github_comment_deliveries
+		SET status = 'posted', github_comment_id = ?, html_url = ?, error = '', updated_at = ?
+		WHERE dedup_key = ?`,
+		githubCommentID, htmlURL, at.Unix(), dedupKey,
+	)
+	return err
+}
+
+// MarkGitHubDeliveryFailed records a failed post attempt. It only applies to a
+// pending claim, so a posted comment is never downgraded.
+func (d *DB) MarkGitHubDeliveryFailed(dedupKey, message string, at time.Time) error {
+	_, err := execRows(d.bind(context.Background()), `
+		UPDATE github_comment_deliveries
+		SET status = 'failed', error = ?, updated_at = ?
+		WHERE dedup_key = ? AND status = 'pending'`,
+		message, at.Unix(), dedupKey,
+	)
+	return err
+}

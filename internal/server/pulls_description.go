@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go.laravel.com/web"
 	"net/http"
 	"net/url"
 	"strings"
@@ -43,45 +44,38 @@ func (e *pullDescriptionConflictError) Error() string {
 
 // handlePullDescription edits a PR body on GitHub only when the current body
 // still equals expectedBody. The request is a no-op on conflict (409).
-func (s *Server) handlePullDescription(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handlePullDescription(r *web.Request) *web.Response {
 	var req pullDescriptionRequest
-	if err := decodePullJSON(r, &req); err != nil {
-		writePullError(w, err)
-		return
+	if err := decodePullJSON(r.Request, &req); err != nil {
+		return writePullError(err)
 	}
 	target, err := parsePullTarget(req.URL)
 	if err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
 	if target.Kind != "pull" {
-		writePullError(w, newPullClientError(http.StatusBadRequest, "invalid_url", "description edits require a pull request URL: github.com/{owner}/{repo}/pull/{number}"))
-		return
+		return writePullError(newPullClientError(http.StatusBadRequest, "invalid_url", "description edits require a pull request URL: github.com/{owner}/{repo}/pull/{number}"))
 	}
 	if err := validatePullDescriptionRequest(req); err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
 	provider, err := s.pullProvider()
 	if err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
 	updated, warnings, err := s.updatePullDescription(r.Context(), provider, target, *req.ExpectedBody, *req.Body)
 	var conflict *pullDescriptionConflictError
 	if errors.As(err, &conflict) {
-		writeJSON(w, http.StatusConflict, pullDescriptionConflictResponse{
+		return jsonResponse(http.StatusConflict, pullDescriptionConflictResponse{
 			Error: conflict.Error(),
 			Code:  "conflict",
 			Body:  conflict.current,
 		})
-		return
 	}
 	if err != nil {
-		writePullError(w, err)
-		return
+		return writePullError(err)
 	}
-	writeJSON(w, http.StatusOK, pullDescriptionResponse{Body: updated, Warnings: warnings})
+	return jsonResponse(http.StatusOK, pullDescriptionResponse{Body: updated, Warnings: warnings})
 }
 
 func validatePullDescriptionRequest(req pullDescriptionRequest) error {

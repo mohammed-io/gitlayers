@@ -179,8 +179,7 @@ func getCatalog(t *testing.T, provider, query string) (int, catalogResponse) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/api/settings/models/"+provider+query, nil)
 	req.SetPathValue("provider", provider)
-	rec := httptest.NewRecorder()
-	(&Server{}).modelCatalog(rec, req)
+	rec := callHandler((&Server{}).modelCatalog, req)
 	var body catalogResponse
 	if rec.Code == http.StatusOK {
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {

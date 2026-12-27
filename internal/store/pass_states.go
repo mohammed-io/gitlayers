@@ -1,7 +1,7 @@
 package store
 
 import (
-	"database/sql"
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -104,24 +104,17 @@ var passStateSQL = map[string]string{
 // does not have one yet. Existing rows are untouched, so calling it again
 // never resets a pass.
 func (d *DB) EnsurePassStates(runRowID int64, passes []string, at time.Time) error {
-	tx, err := d.Begin()
-	if err != nil {
-		return fmt.Errorf("store: begin pass states: %w", err)
-	}
-	defer tx.Rollback() // no-op after Commit
-
-	for _, pass := range passes {
-		if _, err := tx.Exec(`
-			INSERT OR IGNORE INTO pipeline_pass_states (run_row_id, pass, state, not_started_at)
-			VALUES (?, ?, ?, ?)
-		`, runRowID, pass, PassStateNotStarted, at.UnixMilli()); err != nil {
-			return fmt.Errorf("store: ensure pass %s of run %d: %w", pass, runRowID, err)
+	return d.inTx(func(ctx context.Context) error {
+		for _, pass := range passes {
+			if _, err := execRows(ctx, `
+				INSERT OR IGNORE INTO pipeline_pass_states (run_row_id, pass, state, not_started_at)
+				VALUES (?, ?, ?, ?)
+			`, runRowID, pass, PassStateNotStarted, at.UnixMilli()); err != nil {
+				return fmt.Errorf("store: ensure pass %s of run %d: %w", pass, runRowID, err)
+			}
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("store: commit pass states of run %d: %w", runRowID, err)
-	}
-	return nil
+		return nil
+	})
 }
 
 // TransitionPassState moves one pass of a run to state to, stamping the
@@ -142,57 +135,49 @@ func (d *DB) TransitionPassState(runRowID int64, pass, to string, at time.Time, 
 		upd.reason = FailureError
 	}
 
-	tx, err := d.Begin()
-	if err != nil {
-		return fmt.Errorf("store: begin pass transition: %w", err)
-	}
-	defer tx.Rollback() // no-op after Commit
+	return d.inTx(func(ctx context.Context) error {
+		from, err := selectRow[string](ctx, `SELECT state FROM pipeline_pass_states WHERE run_row_id = ? AND pass = ?`,
+			runRowID, pass)
+		switch {
+		case errors.Is(err, ErrNotFound):
+			return fmt.Errorf("store: pass %s of run %d: %w", pass, runRowID, ErrNotFound)
+		case err != nil:
+			return fmt.Errorf("store: read pass %s of run %d: %w", pass, runRowID, err)
+		}
+		if !ValidPassStateTransition(from, to) {
+			return fmt.Errorf("%w: pass %s of run %d goes %q → %q",
+				ErrInvalidTransition, pass, runRowID, from, to)
+		}
 
-	var from string
-	err = tx.QueryRow(`SELECT state FROM pipeline_pass_states WHERE run_row_id = ? AND pass = ?`,
-		runRowID, pass).Scan(&from)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return fmt.Errorf("store: pass %s of run %d: %w", pass, runRowID, ErrNotFound)
-	case err != nil:
-		return fmt.Errorf("store: read pass %s of run %d: %w", pass, runRowID, err)
-	}
-	if !ValidPassStateTransition(from, to) {
-		return fmt.Errorf("%w: pass %s of run %d goes %q → %q",
-			ErrInvalidTransition, pass, runRowID, from, to)
-	}
-
-	ms := at.UnixMilli()
-	var args []any
-	switch to {
-	case PassStateStarting:
-		args = []any{to, ms, ms, runRowID, pass}
-	case PassStateCompleted:
-		args = []any{to, ms, runRowID, pass}
-	case PassStateFailed:
-		args = []any{to, ms, upd.reason, upd.message, runRowID, pass}
-	}
-	if _, err := tx.Exec(stmt, args...); err != nil {
-		return fmt.Errorf("store: transition pass %s of run %d to %q: %w", pass, runRowID, to, err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("store: commit pass %s of run %d transition: %w", pass, runRowID, err)
-	}
-	return nil
+		ms := at.UnixMilli()
+		var args []any
+		switch to {
+		case PassStateStarting:
+			args = []any{to, ms, ms, runRowID, pass}
+		case PassStateCompleted:
+			args = []any{to, ms, runRowID, pass}
+		case PassStateFailed:
+			args = []any{to, ms, upd.reason, upd.message, runRowID, pass}
+		}
+		if _, err := execRows(ctx, stmt, args...); err != nil {
+			return fmt.Errorf("store: transition pass %s of run %d to %q: %w", pass, runRowID, to, err)
+		}
+		return nil
+	})
 }
 
 // TouchPassHeartbeat records liveness for a pass that is starting. A pass
 // in any other state (or with no row) is rejected: a heartbeat from a pass
 // that is not running would hide a stall.
 func (d *DB) TouchPassHeartbeat(runRowID int64, pass string, at time.Time) error {
-	res, err := d.Exec(`
+	n, err := execRows(d.bind(context.Background()), `
 		UPDATE pipeline_pass_states SET last_progress_heartbeat_at = ?
 		WHERE run_row_id = ? AND pass = ? AND state = ?
 	`, at.UnixMilli(), runRowID, pass, PassStateStarting)
 	if err != nil {
 		return fmt.Errorf("store: heartbeat pass %s of run %d: %w", pass, runRowID, err)
 	}
-	if n, err := res.RowsAffected(); err == nil && n == 0 {
+	if n == 0 {
 		return fmt.Errorf("%w: pass %s of run %d is not starting", ErrInvalidTransition, pass, runRowID)
 	}
 	return nil
@@ -201,7 +186,7 @@ func (d *DB) TouchPassHeartbeat(runRowID int64, pass string, at time.Time) error
 // ListPassStates returns the lifecycle rows of one run in insertion order
 // (the pass order the run was created with).
 func (d *DB) ListPassStates(runRowID int64) ([]PassStateRecord, error) {
-	rows, err := d.Query(`
+	rows, err := selectRows[passStateRow](d.bind(context.Background()), `
 		SELECT `+passStateColumns+`
 		FROM pipeline_pass_states
 		WHERE run_row_id = ?
@@ -210,23 +195,13 @@ func (d *DB) ListPassStates(runRowID int64) ([]PassStateRecord, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: list pass states of run %d: %w", runRowID, err)
 	}
-	defer rows.Close()
-
-	var out []PassStateRecord
-	for rows.Next() {
-		r, err := scanPassState(rows.Scan)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	return passStateRecords(rows), nil
 }
 
 // StalledPassStates returns the passes still marked starting whose last
 // heartbeat (or, lacking one, their start time) is before cutoff.
 func (d *DB) StalledPassStates(cutoff time.Time) ([]PassStateRecord, error) {
-	rows, err := d.Query(`
+	rows, err := selectRows[passStateRow](d.bind(context.Background()), `
 		SELECT `+passStateColumns+`
 		FROM pipeline_pass_states
 		WHERE state = ? AND COALESCE(last_progress_heartbeat_at, starting_at, 0) < ?
@@ -235,17 +210,7 @@ func (d *DB) StalledPassStates(cutoff time.Time) ([]PassStateRecord, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: list stalled passes: %w", err)
 	}
-	defer rows.Close()
-
-	var out []PassStateRecord
-	for rows.Next() {
-		r, err := scanPassState(rows.Scan)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	return passStateRecords(rows), nil
 }
 
 // ClaimAutoRetry spends the automatic retry of one pass of a run. It
@@ -254,42 +219,56 @@ func (d *DB) StalledPassStates(cutoff time.Time) ([]PassStateRecord, error) {
 // never retries again. A missing pass reports false. The check and the
 // write are one statement, so concurrent watchdog ticks cannot both win it.
 func (d *DB) ClaimAutoRetry(runRowID int64, pass string) (bool, error) {
-	res, err := d.Exec(`
+	n, err := execRows(d.bind(context.Background()), `
 		UPDATE pipeline_pass_states SET auto_retried = 1
 		WHERE run_row_id = ? AND pass = ? AND auto_retried = 0
 	`, runRowID, pass)
 	if err != nil {
 		return false, fmt.Errorf("store: claim auto retry of run %d: %w", runRowID, err)
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, fmt.Errorf("store: claim auto retry of run %d: %w", runRowID, err)
-	}
 	return n == 1, nil
 }
 
-func scanPassState(scan func(...any) error) (PassStateRecord, error) {
-	var r PassStateRecord
-	var notStarted, starting, completed, failed, heartbeat sql.NullInt64
-	err := scan(&r.RunRowID, &r.Pass, &r.State, &r.FailureReason, &r.ErrorMessage,
-		&notStarted, &starting, &completed, &failed, &heartbeat)
-	if err != nil {
-		return PassStateRecord{}, fmt.Errorf("store: scan pass state: %w", err)
+// passStateRow scans a pipeline_pass_states row; timestamps are Unix
+// milliseconds and NULL until the pass enters that state.
+type passStateRow struct {
+	RunRowID      int64  `db:"run_row_id"`
+	Pass          string `db:"pass"`
+	State         string `db:"state"`
+	FailureReason string `db:"failure_reason"`
+	ErrorMessage  string `db:"error_message"`
+	NotStartedAt  *int64 `db:"not_started_at"`
+	StartingAt    *int64 `db:"starting_at"`
+	CompletedAt   *int64 `db:"completed_at"`
+	FailedAt      *int64 `db:"failed_at"`
+	Heartbeat     *int64 `db:"last_progress_heartbeat_at"`
+}
+
+func passStateRecords(rows []passStateRow) []PassStateRecord {
+	out := make([]PassStateRecord, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, PassStateRecord{
+			RunRowID:                r.RunRowID,
+			Pass:                    r.Pass,
+			State:                   r.State,
+			FailureReason:           r.FailureReason,
+			ErrorMessage:            r.ErrorMessage,
+			NotStartedAt:            nullUnixMilli(r.NotStartedAt),
+			StartingAt:              nullUnixMilli(r.StartingAt),
+			CompletedAt:             nullUnixMilli(r.CompletedAt),
+			FailedAt:                nullUnixMilli(r.FailedAt),
+			LastProgressHeartbeatAt: nullUnixMilli(r.Heartbeat),
+		})
 	}
-	r.NotStartedAt = nullUnixMilli(notStarted)
-	r.StartingAt = nullUnixMilli(starting)
-	r.CompletedAt = nullUnixMilli(completed)
-	r.FailedAt = nullUnixMilli(failed)
-	r.LastProgressHeartbeatAt = nullUnixMilli(heartbeat)
-	return r, nil
+	return out
 }
 
 // nullUnixMilli converts a nullable Unix-milliseconds column to a UTC time
 // pointer, nil while NULL.
-func nullUnixMilli(v sql.NullInt64) *time.Time {
-	if !v.Valid {
+func nullUnixMilli(v *int64) *time.Time {
+	if v == nil {
 		return nil
 	}
-	t := time.UnixMilli(v.Int64).UTC()
+	t := time.UnixMilli(*v).UTC()
 	return &t
 }

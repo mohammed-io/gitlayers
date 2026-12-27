@@ -1,11 +1,11 @@
 package layergen
 
 import (
+	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"github.com/mohammed-io/letsreview/internal/proc"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -17,16 +17,16 @@ func stageDocumentation(repo, inputs string) ([]string, error) {
 	if repo == "" {
 		return nil, nil
 	}
-	if err := exec.Command("git", "-C", repo, "rev-parse", "--show-toplevel").Run(); err != nil {
+	ctx := context.Background()
+	if _, err := proc.Run(ctx, "git", []string{"-C", repo, "rev-parse", "--show-toplevel"}, proc.Options{}); err != nil {
 		return nil, nil
 	}
-	cmd := exec.Command("git", "-C", repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.md", "*.MD", "*.Md")
-	raw, err := cmd.Output()
+	res, err := proc.Run(ctx, "git", []string{"-C", repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.md", "*.MD", "*.Md"}, proc.Options{})
+	raw := res.Stdout
 	if err != nil {
 		// Not a git repository (exit 128): there is no Git-visible
 		// documentation to snapshot — skip, the same as an empty repo.
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && strings.Contains(string(exitErr.Stderr), "not a git repository") {
+		if exit, ok := proc.IsExit(err); ok && strings.Contains(string(exit.Stderr), "not a git repository") {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("list project documentation: %w", err)

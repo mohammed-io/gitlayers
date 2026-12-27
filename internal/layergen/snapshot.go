@@ -7,13 +7,14 @@ package layergen
 // deliberately starts a new snapshot from the current working tree.
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/mohammed-io/letsreview/internal/proc"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -203,9 +204,9 @@ func gitLetsreviewDir(repo string) (string, bool) {
 }
 
 func runGitPath(repo, name string) (string, error) {
-	out, err := exec.Command("git", "-C", repo, "rev-parse", "--git-path", name).Output()
+	res, err := proc.Run(context.Background(), "git", []string{"-C", repo, "rev-parse", "--git-path", name}, proc.Options{})
 	if err != nil {
 		return "", err
 	}
-	return string(out), nil
+	return string(res.Stdout), nil
 }

@@ -1,8 +1,7 @@
 package store
 
 import (
-	"database/sql"
-	"errors"
+	"context"
 	"fmt"
 	"time"
 )
@@ -18,11 +17,30 @@ type Branch struct {
 	LastSeenAt time.Time
 }
 
+// branchRow is a branches row as stored: timestamps are Unix seconds.
+type branchRow struct {
+	ID         int64  `db:"id"`
+	ProjectID  string `db:"project_id"`
+	Name       string `db:"name"`
+	CreatedAt  int64  `db:"created_at"`
+	LastSeenAt int64  `db:"last_seen_at"`
+}
+
+func (r branchRow) branch() Branch {
+	return Branch{
+		ID:         r.ID,
+		ProjectID:  r.ProjectID,
+		Name:       r.Name,
+		CreatedAt:  time.Unix(r.CreatedAt, 0).UTC(),
+		LastSeenAt: time.Unix(r.LastSeenAt, 0).UTC(),
+	}
+}
+
 // UpsertBranch registers name under projectID: the first call creates the
 // row, later calls refresh last_seen_at. Idempotent per (project_id, name);
 // an unknown project violates the foreign key and errors.
 func (d *DB) UpsertBranch(projectID, name string) (Branch, error) {
-	if _, err := d.Exec(`
+	if _, err := execRows(d.bind(context.Background()), `
 		INSERT INTO branches (project_id, name)
 		VALUES (?, ?)
 		ON CONFLICT (project_id, name) DO UPDATE SET
@@ -35,20 +53,13 @@ func (d *DB) UpsertBranch(projectID, name string) (Branch, error) {
 
 // GetBranch returns the branch row for (projectID, name), or ErrNotFound.
 func (d *DB) GetBranch(projectID, name string) (Branch, error) {
-	var b Branch
-	var created, seen int64
-	err := d.QueryRow(`
+	row, err := selectRow[branchRow](d.bind(context.Background()), `
 		SELECT id, project_id, name, created_at, last_seen_at
 		FROM branches
 		WHERE project_id = ? AND name = ?
-	`, projectID, name).Scan(&b.ID, &b.ProjectID, &b.Name, &created, &seen)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return Branch{}, fmt.Errorf("store: branch %q of %s: %w", name, projectID, ErrNotFound)
-	case err != nil:
-		return Branch{}, fmt.Errorf("store: get branch %q of %s: %w", name, projectID, err)
+	`, projectID, name)
+	if err != nil {
+		return Branch{}, fmt.Errorf("store: branch %q of %s: %w", name, projectID, err)
 	}
-	b.CreatedAt = time.Unix(created, 0).UTC()
-	b.LastSeenAt = time.Unix(seen, 0).UTC()
-	return b, nil
+	return row.branch(), nil
 }

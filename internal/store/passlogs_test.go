@@ -11,7 +11,7 @@ import (
 // keep the tail when the cap is exceeded, and report ErrNotFound for a
 // pass that never logged.
 func TestPassLogRoundTripAndCap(t *testing.T) {
-	db := openFile(t, nil)
+	db := openFile(t)
 	projectID, branchID := seedProjectBranch(t, db, t.TempDir(), "main")
 	rowID := seedRun(t, db, projectID, branchID, "runlog1", time.Now())
 
@@ -71,7 +71,7 @@ func TestPassLogRoundTripAndCap(t *testing.T) {
 }
 
 func TestAppendPassLogJoinsStreamedChunksUnchanged(t *testing.T) {
-	db := openFile(t, nil)
+	db := openFile(t)
 	projectID, branchID := seedProjectBranch(t, db, t.TempDir(), "main")
 	rowID := seedRun(t, db, projectID, branchID, "runchunks", time.Now())
 	for _, chunk := range []string{"a React", " test-tooling dependency"} {

@@ -8,6 +8,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"github.com/mohammed-io/letsreview/internal/store/storetest"
 	"io"
 	"net"
 	"net/http"
@@ -112,6 +113,14 @@ func TestDoctorHealthySetupPasses(t *testing.T) {
 	t.Setenv("HOME", home)
 	writeConfig(t, filepath.Join(home, ".letsreview", "config.toml"), "[harness]\nname = \"agy\"\n")
 	t.Setenv("PATH", fakeBinDir(t, map[string]string{"agy": agyVersionScript}))
+	// The fake agy is written just before doctor runs it, so its first exec
+	// can stall for seconds on macOS (new executables are assessed on first
+	// run), and a loaded machine makes that worse. A stalled probe only turns
+	// the version into "unknown" (still a PASS); the budget is widened so this
+	// test checks the version, not the clock.
+	prevBudget := harnessProbeBudget
+	harnessProbeBudget = time.Minute
+	t.Cleanup(func() { harnessProbeBudget = prevBudget })
 
 	dbPath := filepath.Join(t.TempDir(), "healthy.db")
 	db, err := store.Open(dbPath)
@@ -136,8 +145,7 @@ func TestDoctorHealthySetupPasses(t *testing.T) {
 		"config",
 		"global config parsed",
 		"database",
-		"schema v",
-		"(accepted by this binary)",
+		"schema migrated",
 		"lock acquired (no other holder)",
 		"size on disk",
 		"harness agy",
@@ -190,10 +198,7 @@ func TestDoctorLockedDatabaseNamesHolderPID(t *testing.T) {
 	}
 
 	// The refused doctor never disturbed the owner's data.
-	var runs int
-	if err := owner.QueryRow(`SELECT COUNT(*) FROM pipeline_runs`).Scan(&runs); err != nil {
-		t.Fatalf("count runs via owner: %v", err)
-	}
+	runs := storetest.Count(t, owner, `SELECT COUNT(*) FROM pipeline_runs`)
 	if runs != 1 {
 		t.Fatalf("doctor must not touch a locked database: %d runs, want 1", runs)
 	}
