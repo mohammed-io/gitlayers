@@ -1,3 +1,11 @@
+## [v0.0.7] - 2026-12-27
+
+[Full Changelog](https://github.com/mohammed-io/letsreview/compare/v0.0.6...v0.0.7)
+
+### Fixed
+- pin test repos to main branch for CI ([0d795b2](https://github.com/mohammed-io/letsreview/commit/0d795b2e4bdee9d8e403433fbdb4e3fb6ca302cc))
+
+
 ## [v0.0.6] - 2026-12-27
 
 [Full Changelog](https://github.com/mohammed-io/letsreview/compare/v0.0.5...v0.0.6)
