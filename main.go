@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mohammed-io/letsreview/internal/proc"
 	"io"
 	"net"
 	"net/http"
@@ -849,7 +850,7 @@ func runInit(stdout io.Writer, global bool, force bool, args []string) error {
 // letting git itself decide via `git rev-parse --git-dir` (the same way the
 // rest of the CLI relies on existing repos).
 func checkGitRepo(dir string) error {
-	if err := exec.Command("git", "-C", dir, "rev-parse", "--git-dir").Run(); err != nil {
+	if _, err := proc.Run(context.Background(), "git", []string{"-C", dir, "rev-parse", "--git-dir"}, proc.Options{}); err != nil {
 		return fmt.Errorf("%s is not a git repository; a project config belongs inside one — run `git init` first, or use -g to write the global config", dir)
 	}
 	return nil

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mohammed-io/letsreview/internal/proc"
 	"io"
 	"net/http"
 	"net/url"
@@ -47,14 +48,9 @@ func (ExecRunner) Run(ctx context.Context, stdin []byte, args ...string) ([]byte
 	if _, err := exec.LookPath("gh"); err != nil {
 		return nil, nil, ErrGHNotFound
 	}
-	cmd := exec.CommandContext(ctx, "gh", args...)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdin = bytes.NewReader(stdin)
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
-	out := stdout.Bytes()
-	errOut := stderr.Bytes()
+	res, err := proc.Run(ctx, "gh", args, proc.Options{Stdin: stdin})
+	out := res.Stdout
+	errOut := res.Stderr
 	if len(out) > maxGHOutputBytes {
 		out = out[:maxGHOutputBytes]
 	}

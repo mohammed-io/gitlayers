@@ -3,8 +3,8 @@ package server
 import (
 	"context"
 	"fmt"
+	"github.com/mohammed-io/letsreview/internal/proc"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -141,9 +141,9 @@ func sweepBranchRow(db *store.DB, branchID int64, path, name string, live bool) 
 // failure also reports false — the sweep's contract is "unverifiable
 // means finished".
 func branchRefExists(ctx context.Context, repoPath, name string) bool {
-	cmd := exec.CommandContext(ctx, "git", "-C", repoPath,
-		"rev-parse", "--verify", "--quiet", "refs/heads/"+name)
-	return cmd.Run() == nil
+	_, err := proc.Run(ctx, "git", []string{"-C", repoPath,
+		"rev-parse", "--verify", "--quiet", "refs/heads/" + name}, proc.Options{})
+	return err == nil
 }
 
 // branchMerged reports whether name appears in `git branch --merged <base>`
@@ -162,11 +162,11 @@ func branchMerged(ctx context.Context, repoPath, name string) bool {
 	if base == "" {
 		return false
 	}
-	out, err := exec.CommandContext(ctx, "git", "-C", repoPath, "branch", "--merged", base).Output()
+	res, err := proc.Run(ctx, "git", []string{"-C", repoPath, "branch", "--merged", base}, proc.Options{})
 	if err != nil {
 		return false
 	}
-	for _, line := range strings.Split(string(out), "\n") {
+	for _, line := range strings.Split(string(res.Stdout), "\n") {
 		line = strings.TrimSpace(line)
 		line = strings.TrimLeft(line, "*+ ")
 		if line == name {

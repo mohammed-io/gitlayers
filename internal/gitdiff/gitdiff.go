@@ -5,8 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/mohammed-io/letsreview/internal/proc"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -411,13 +411,10 @@ func CheckIgnore(ctx context.Context, repo string, paths []string) map[string]bo
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "git", "-C", repo, "check-ignore", "--no-index", "-z", "--stdin")
-	cmd.Stdin = strings.NewReader(strings.Join(paths, "\n"))
-	var stdout bytes.Buffer
-	cmd.Stdout = &stdout
 	// Exit 1 means "no path is ignored" — not an error for this purpose.
-	_ = cmd.Run()
-	for _, p := range strings.Split(stdout.String(), "\x00") {
+	res, _ := proc.Run(ctx, "git", []string{"-C", repo, "check-ignore", "--no-index", "-z", "--stdin"},
+		proc.Options{Stdin: []byte(strings.Join(paths, "\n"))})
+	for _, p := range strings.Split(string(res.Stdout), "\x00") {
 		if p = strings.TrimSpace(p); p != "" {
 			out[p] = true
 		}
@@ -429,19 +426,15 @@ func runGit(parent context.Context, repo string, args ...string) (string, error)
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = repo
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	output, err := cmd.Output()
+	res, err := proc.Run(ctx, "git", args, proc.Options{Dir: repo})
 	if err != nil {
-		msg := strings.TrimSpace(stderr.String())
+		msg := strings.TrimSpace(string(res.Stderr))
 		if msg == "" {
 			msg = err.Error()
 		}
 		return "", errors.New(msg)
 	}
-	return string(output), nil
+	return string(res.Stdout), nil
 }
 
 func parseHunkStart(header string) (int, int) {

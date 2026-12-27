@@ -6,12 +6,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/mohammed-io/letsreview/internal/proc"
 	"io"
-	"os"
-	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // git runner for large pull request checkouts. Every command runs with LC_ALL=C
@@ -84,37 +84,20 @@ func gitSubcommand(args []string) string {
 }
 
 // runLargeGit runs git in dir and returns stdout. onProgress receives each
-// parsed progress line from stderr. maxOut caps stdout (0 = unlimited).
+// parsed progress line from stderr while git runs. maxOut caps stdout (0 =
+// unlimited). No timeout applies: a clone or fetch of a large repository runs
+// as long as ctx allows.
 func runLargeGit(ctx context.Context, dir string, maxOut int, onProgress func(label string, pct int), args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	out := &capBuffer{max: maxOut}
-	cmd.Stdout = out
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return "", err
-	}
-	if err := cmd.Start(); err != nil {
-		return "", fmt.Errorf("start git: %w", err)
-	}
-	var last string
-	sc := bufio.NewScanner(stderr)
-	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
-	sc.Split(splitGitLines)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
-		}
-		if label, pct, ok := parseGitProgress(line); ok && onProgress != nil {
-			onProgress(label, pct)
-		}
-		last = line
-	}
-	// Drain anything the scanner stopped on so git never blocks on stderr.
-	_, _ = io.Copy(io.Discard, stderr)
-	waitErr := cmd.Wait()
+	progress, last, done := scanProgress(onProgress)
+	_, waitErr := proc.Run(ctx, "git", args, proc.Options{
+		Dir:    dir,
+		Env:    []string{"GIT_TERMINAL_PROMPT=0", "LC_ALL=C"},
+		Stdout: out,
+		Stderr: progress,
+	})
+	_ = progress.Close()
+	done()
 	if out.over {
 		return "", errOutputTooLarge
 	}
@@ -122,13 +105,53 @@ func runLargeGit(ctx context.Context, dir string, maxOut int, onProgress func(la
 		return "", ctxErr
 	}
 	if waitErr != nil {
-		msg := last
+		if _, exited := proc.IsExit(waitErr); !exited {
+			return "", fmt.Errorf("start git: %w", waitErr)
+		}
+		msg := last()
 		if msg == "" {
 			msg = waitErr.Error()
 		}
 		return "", fmt.Errorf("git %s: %s", gitSubcommand(args), msg)
 	}
 	return out.buf.String(), nil
+}
+
+// scanProgress returns a writer that splits git's stderr into lines and
+// reports each progress line to onProgress as it arrives, plus a function that
+// returns the last non-empty line and one that waits for the scan to finish
+// (call after closing the writer).
+func scanProgress(onProgress func(label string, pct int)) (io.WriteCloser, func() string, func()) {
+	pr, pw := io.Pipe()
+	var mu sync.Mutex
+	var last string
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		sc := bufio.NewScanner(pr)
+		sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
+		sc.Split(splitGitLines)
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			if line == "" {
+				continue
+			}
+			if label, pct, ok := parseGitProgress(line); ok && onProgress != nil {
+				onProgress(label, pct)
+			}
+			mu.Lock()
+			last = line
+			mu.Unlock()
+		}
+		// Drain anything the scanner stopped on so git never blocks on stderr.
+		_, _ = io.Copy(io.Discard, pr)
+	}()
+	lastLine := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return last
+	}
+	return pw, lastLine, func() { <-finished }
 }
 
 // gitOutputTrimmed runs a quiet git command and returns trimmed stdout.

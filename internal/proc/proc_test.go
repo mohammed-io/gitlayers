@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -201,5 +202,14 @@ func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 func TestIsExitRejectsOtherErrors(t *testing.T) {
 	if _, ok := IsExit(errors.New("boom")); ok {
 		t.Fatal("a plain error is not an exit")
+	}
+}
+
+// A missing program is still reported as exec.ErrNotFound, which callers
+// test with errors.Is to say "install this tool".
+func TestMissingProgramMatchesExecErrNotFound(t *testing.T) {
+	_, err := Run(context.Background(), "definitely-not-a-real-binary-xyz", nil, Options{})
+	if !errors.Is(err, exec.ErrNotFound) {
+		t.Fatalf("missing program error = %v, want exec.ErrNotFound", err)
 	}
 }

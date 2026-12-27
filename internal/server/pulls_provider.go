@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mohammed-io/letsreview/internal/proc"
 	"io"
 	"net/http"
 	"net/url"
@@ -623,15 +624,8 @@ func runGHCommand(ctx context.Context, args ...string) ([]byte, []byte, error) {
 func runGHCommandWithStdin(ctx context.Context, stdin []byte, args ...string) ([]byte, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, pullDefaultHTTPTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "gh", args...)
-	var stdout, stderr bytes.Buffer
-	if stdin != nil {
-		cmd.Stdin = bytes.NewReader(stdin)
-	}
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
-	return stdout.Bytes(), stderr.Bytes(), err
+	res, err := proc.Run(ctx, "gh", args, proc.Options{Stdin: stdin})
+	return res.Stdout, res.Stderr, err
 }
 
 func (p *ghCLIProvider) exec(ctx context.Context, stdin []byte, args ...string) ([]byte, []byte, error) {
