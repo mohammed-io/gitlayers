@@ -750,7 +750,9 @@ func makeRepo(t *testing.T) string {
 	t.Helper()
 
 	dir := t.TempDir()
-	run(t, dir, "git", "init")
+	// Name the initial branch explicitly: tests reference "main", and git's
+	// default branch name varies across machines and CI (master vs main).
+	run(t, dir, "git", "init", "-b", "main")
 	run(t, dir, "git", "config", "user.email", "test@example.com")
 	run(t, dir, "git", "config", "user.name", "Test User")
 	run(t, dir, "git", "config", "commit.gpgsign", "false")
