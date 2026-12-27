@@ -56,6 +56,9 @@ func (m *Manager) RetryFrom(ctx context.Context, projectID string) error {
 		}
 		return &PassBusyError{Pass: running}
 	}
+	if !m.launch(projectID) {
+		return &PassBusyError{Pass: "the current run"}
+	}
 	// Mirrors layergen's Retry: it starts at the first pass not done.
 	first, hasFirst := firstUnfinished(pipe.Snapshot().Passes)
 	var beat *passBeat
@@ -67,12 +70,18 @@ func (m *Manager) RetryFrom(ctx context.Context, projectID string) error {
 		case errors.Is(err, store.ErrNotFound):
 			beat, rowID = nil, m.liveRowID(projectID)
 		case err != nil:
+			m.land(projectID)
 			return &PassBusyError{Pass: first.Title()}
 		}
 	}
-	return m.runRetry(projectID, pipe, rowID, first, beat, func(ctx context.Context) (layergen.Outcome, error) {
+	err := m.runRetry(projectID, pipe, rowID, first, beat, func(ctx context.Context) (layergen.Outcome, error) {
+		defer m.land(projectID)
 		return pipe.Retry(ctx, "")
 	})
+	if err != nil {
+		m.land(projectID)
+	}
+	return err
 }
 
 // firstUnfinished returns the pass a whole-pipeline retry starts from.

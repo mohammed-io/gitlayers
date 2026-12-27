@@ -234,11 +234,10 @@ func TestExecBoundedGracefulCancel(t *testing.T) {
 		if !strings.Contains(msg, "canceled") {
 			t.Fatalf("expected a canceled cause, got %q", msg)
 		}
-		if !strings.Contains(msg, "caught-term") {
-			t.Fatalf("SIGTERM trap did not run before the kill (error tail %q; streamed %q; captured out %q)", msg, sw.String(), res.out)
-		}
+		// The stream is the proof the trap ran: the error tail prefers
+		// stderr, where Linux shells report "Terminated".
 		if !strings.Contains(sw.String(), "caught-term") {
-			t.Fatalf("trap output never streamed to the sink: %q", sw.String())
+			t.Fatalf("SIGTERM trap did not run before the kill (error %q; streamed %q; captured out %q)", msg, sw.String(), res.out)
 		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("execBounded did not return after cancel")
@@ -313,8 +312,8 @@ func TestExecBoundedCancelWithOpenStdin(t *testing.T) {
 		if res.err == nil || !strings.Contains(res.err.Error(), "canceled") {
 			t.Fatalf("expected a canceled cause, got %v", res.err)
 		}
-		if !strings.Contains(res.err.Error(), "caught-term") {
-			t.Fatalf("SIGTERM trap did not run with an open stdin pipe: %v", res.err)
+		if !strings.Contains(sw.String(), "caught-term") {
+			t.Fatalf("SIGTERM trap did not run with an open stdin pipe: %v; streamed %q", res.err, sw.String())
 		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("execBounded did not return after cancel")

@@ -124,6 +124,11 @@ type Manager struct {
 	// stopped, so its failed passes record the cancelled reason.
 	beats     map[beatKey]*passBeat
 	cancelled map[string]bool
+	// launching marks projects with a whole run (first run or tail retry)
+	// between admission and return. No pass reads running while such a run
+	// is still staging its inputs, so pipe.Running() alone would let a
+	// second one start on the same pipeline.
+	launching map[string]bool
 	// stopped marks the passes the user stopped on their own (CancelPass),
 	// keyed by run row and pass, until the pass starts a new attempt.
 	stopped map[beatKey]bool
@@ -160,6 +165,7 @@ func NewManager(deps Deps) *Manager {
 		cancels:   map[string]map[*cancelEntry]struct{}{},
 		beats:     map[beatKey]*passBeat{},
 		cancelled: map[string]bool{},
+		launching: map[string]bool{},
 		stopped:   map[beatKey]bool{},
 		done:      make(chan struct{}),
 	}
@@ -348,6 +354,7 @@ func (m *Manager) Start(ctx context.Context, spec StartSpec) (StartResult, error
 	m.mu.Lock()
 	m.pipes[projectID] = pipe
 	m.rowIDs[projectID] = rowID
+	m.launching[projectID] = true
 	m.mu.Unlock()
 	// The first pass of a fresh run is reserved as starting before Start
 	// returns, so a Generate request answers with layers already starting.
@@ -363,6 +370,7 @@ func (m *Manager) Start(ctx context.Context, spec StartSpec) (StartResult, error
 		// a run outlive shutdown. Finish the row so it cannot linger as
 		// a phantom running run.
 		m.releaseCancel(projectID, entry)
+		m.land(projectID)
 		m.settleReserved(projectID, rowID, reserved, errors.New("server is shutting down"))
 		m.finishPipelineRun(projectID, rowID, errors.New("server is shutting down"))
 		return StartResult{Pipe: pipe}, ErrDraining
@@ -370,6 +378,7 @@ func (m *Manager) Start(ctx context.Context, spec StartSpec) (StartResult, error
 	go func() {
 		defer m.wg.Done()
 		outcome, err := pipe.Run(runCtx)
+		m.land(projectID)
 		m.settleReserved(projectID, rowID, reserved, err)
 		m.pipelineFinished(projectID, rowID, pipe, outcome.Result, err)
 		m.finishPipelineRun(projectID, rowID, err)
@@ -416,8 +425,25 @@ func (m *Manager) Live(projectID string) *layergen.Pipeline {
 	return m.pipes[projectID]
 }
 
-// Running reports whether the project's live pipeline has a pass in
-// flight.
+// launch claims the project for one whole run; false when one is claimed.
+func (m *Manager) launch(projectID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.launching[projectID] {
+		return false
+	}
+	m.launching[projectID] = true
+	return true
+}
+
+// land ends the claim made by launch or Start.
+func (m *Manager) land(projectID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.launching, projectID)
+}
+
+// Running reports whether a pass of the project's live pipeline is running.
 func (m *Manager) Running(projectID string) bool {
 	m.mu.Lock()
 	pipe, ok := m.pipes[projectID]
