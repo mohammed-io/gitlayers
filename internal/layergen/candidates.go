@@ -33,6 +33,10 @@ type Candidate struct {
 	// HumanQuestion is set only when the diff cannot settle the matter and a
 	// person has to decide. A plain defect leaves it empty.
 	HumanQuestion string `json:"humanQuestion,omitempty"`
+	// QuestionRisk rates the harm of answering HumanQuestion wrongly:
+	// minimal|low|moderate|high|critical. Only high and critical questions
+	// reach a person (see askedQuestion).
+	QuestionRisk string `json:"questionRisk,omitempty"`
 }
 
 type candidatesEnvelope struct {
@@ -91,8 +95,8 @@ var passKinds = map[string][]string{
 
 // ValidateCandidatesForPass enforces the v2 contract for one pass: known
 // enums, unique candidate identities, evidence IDs that exist in the
-// registry, kind matching the pass, bounded secret-free text, and low
-// confidence kept out of actionable output.
+// registry, kind matching the pass, and bounded secret-free text. Medium
+// confidence is accepted and published like high.
 func ValidateCandidatesForPass(pass string, cands []Candidate, reg *evidenceRegistry) ([]Candidate, error) {
 	allowed := passKinds[pass]
 	if allowed == nil {
@@ -358,6 +362,44 @@ func reconcile(primary, second []Candidate, reg *evidenceRegistry, diag func(str
 // Go-side mapping into the public artifact shapes
 // ---------------------------------------------------------------------------
 
+// askedQuestion returns the candidate's question when its risk is high enough
+// to interrupt a person. Any other question is dropped with a diagnostic; the
+// finding it came with stays.
+func askedQuestion(c Candidate, diag func(string)) string {
+	question := strings.TrimSpace(c.HumanQuestion)
+	if question == "" || enumIn(c.QuestionRisk, "high", "critical") {
+		return question
+	}
+	diag(fmt.Sprintf("question on %q not shown: risk is %q, only high and critical are", c.Title, c.QuestionRisk))
+	return ""
+}
+
+// anchorLine is the new-side line a candidate is shown at: its verified line,
+// else where its evidence sits in the new file. Every evidence range covers one
+// hunk, so the line always falls inside the cited hunk.
+func anchorLine(c Candidate, reg *evidenceRegistry) int {
+	ev := reg.byID[c.PrimaryEvidence]
+	switch {
+	case c.PrimaryLine > 0:
+		return c.PrimaryLine
+	case ev.Side == "new":
+		return ev.Start
+	case ev.InsertionPoint > 0:
+		return ev.InsertionPoint
+	}
+	// Removed lines in a hunk that also has new-side lines: the manifest lists
+	// that hunk's new-side range right before its old-side one.
+	refs := reg.file[c.PrimaryEvidence].Evidence
+	for i := 1; i < len(refs); i++ {
+		if refs[i].ID == ev.ID && refs[i-1].Side == "new" {
+			return refs[i-1].Start
+		}
+	}
+	// Whole-file deletions have no surviving line; the finding renders at the
+	// top of the file card (documented limitation).
+	return 1
+}
+
 // mapSecurityCandidates maps validated security candidates into the
 // legacy High/Critical public concern shape. Lower severities are a
 // documented legacy limitation and are dropped with a diagnostic.
@@ -386,9 +428,10 @@ func mapSecurityCandidates(cands []Candidate, reg *evidenceRegistry, layerByFile
 			Severity: severityToLegacy(c.Severity),
 			Status:   "Observed",
 			Files:    []string{file.Path},
+			Line:     anchorLine(c, reg),
 			LayerID:  layerForFile(file.Path, layerByFile),
 			Evidence: evidenceIDs(c, reg),
-			Question: strings.TrimSpace(c.HumanQuestion),
+			Question: askedQuestion(c, diag),
 		})
 	}
 	return out
@@ -404,20 +447,7 @@ func mapReviewCandidates(cands []Candidate, reg *evidenceRegistry, layerByFile m
 		if c.Kind == "security" {
 			continue
 		}
-		ev := reg.byID[c.PrimaryEvidence]
 		file := reg.file[c.PrimaryEvidence]
-		// QALAMIO-75: publication guarantees new-side candidates carry a
-		// verified primaryLine; old-side candidates anchor at their
-		// insertion point.
-		line := ev.InsertionPoint
-		if ev.Side == "new" {
-			line = c.PrimaryLine
-		}
-		if line <= 0 {
-			// Whole-file deletions have no surviving line; the finding
-			// renders at the top of the file card (documented limitation).
-			line = 1
-		}
 		labels := map[string][]string{
 			"correctness":    {"Correctness"},
 			"performance":    {"Performance"},
@@ -436,13 +466,13 @@ func mapReviewCandidates(cands []Candidate, reg *evidenceRegistry, layerByFile m
 			ID:       "REV-" + candidateTag(c),
 			Severity: severity,
 			File:     file.Path,
-			Line:     line,
+			Line:     anchorLine(c, reg),
 			Title:    c.Title,
 			Detail:   c.Detail,
 			Status:   status,
 			Labels:   labels,
 			LayerID:  layerForFile(file.Path, layerByFile),
-			Question: strings.TrimSpace(c.HumanQuestion),
+			Question: askedQuestion(c, diag),
 		})
 	}
 	return out

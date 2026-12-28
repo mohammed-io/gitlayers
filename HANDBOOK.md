@@ -39,7 +39,7 @@ From repo root:
 go build -o letsreview .
 ```
 
-On macOS this links the desktop window (cgo, Cocoa and WebKit through Wails); it needs Xcode Command Line Tools. `CGO_ENABLED=0 go build .` on macOS, and any Linux or Windows build, produces the CLI without `letsreview desktop` (see [Desktop window](#desktop-window-letsreview-desktop)).
+On macOS this links the desktop window (cgo, Cocoa and WebKit through Wails); it needs Xcode Command Line Tools. `CGO_ENABLED=0 go build .` on macOS, and any Linux or Windows build, produces the CLI without `letsreview app` (see [Desktop window](#desktop-window-letsreview-app)).
 
 During sandboxed/local dev, use writable Go cache if needed:
 
@@ -154,11 +154,13 @@ reviewing /path/to/git/repo
 
 Open URL in browser. Running without arguments shows help.
 
-### Desktop window (`letsreview desktop`)
+### Desktop window (`letsreview app`)
 
 ```sh
-letsreview desktop [<repo>]   # <repo> defaults to the current directory
+letsreview app [<repo>]   # <repo> defaults to the current directory
 ```
+
+The v0.1.0 name, `letsreview desktop`, still works.
 
 Shows the same web UI as the browser in a native window (Wails v3, WebKit on macOS). It accepts every flag of `letsreview <repo>` (`--addr`, `--db`, `--generate-layers`, the harness flags, …) and follows the same runtime model:
 
@@ -169,7 +171,7 @@ Shows the same web UI as the browser in a native window (Wails v3, WebKit on mac
 
 #### App name, bundle, and menus
 
-macOS takes the menu-bar title, About box, and Dock name from an app bundle's `Info.plist`; a bare binary shows its file name (`letsreview`). So on macOS `letsreview desktop` writes `LetsReview.app` to `<UserCacheDir>/letsreview/` (`~/Library/Caches/letsreview/` on a Mac), copies the running executable into it with its `Info.plist` (`CFBundleName` `LetsReview`, bundle ID `io.github.mohammed-io.letsreview`), and runs that copy. The command waits for the window process and exits with its status. The bundle is replaced on every launch, so it follows the installed version. The window process sets `LETSREVIEW_APP_BUNDLE=1`, so it does not relaunch itself.
+macOS takes the menu-bar title, About box, and Dock name from an app bundle's `Info.plist`; a bare binary shows its file name (`letsreview`). So on macOS `letsreview app` writes `LetsReview.app` to `<UserCacheDir>/letsreview/` (`~/Library/Caches/letsreview/` on a Mac), copies the running executable into it with its `Info.plist` (`CFBundleName` `LetsReview`, bundle ID `io.github.mohammed-io.letsreview`), and runs that copy. The command waits for the window process and exits with its status. The bundle is replaced on every launch, so it follows the installed version. The window process sets `LETSREVIEW_APP_BUNDLE=1`, so it does not relaunch itself.
 
 There is no app icon: the repo has none, so the Dock shows the default app icon.
 
@@ -389,6 +391,11 @@ paths and removed protections across all changed files, including generated code
 and dependency-only changes. Supply-chain review covers direct, transitive and
 dev/build dependencies; package identity and registry resolution; lockfiles and
 integrity; lifecycle hooks; CI trust boundaries; signing and release artifacts.
+It is strict on CI files and on everything they call (scripts, make targets,
+package scripts, local actions, build configuration), and looks for an attack
+hidden in any changed file. Safe changes, such as a pinned bump from the usual
+registry, are not reported. The security pass owns supply-chain risk; the
+review pass reports only CI and build behavior that breaks.
 Each reported concern requires a concrete attacker action, prerequisites, a
 changed cause, verified evidence, impact, and a targeted mitigation. Advisory
 claims require trusted data supplied by the runner; this pass does not fetch
@@ -1747,8 +1754,8 @@ in SQLite and survive browser exits and server restarts. The full wire contract
 lives in [REVIEW-API.md](./REVIEW-API.md).
 
 **UI behavior.** The layer view shows a collapsible explanation (layer
-description + a "Needs human review" list of high-attention hunks linked to
-their diff ranges). `Swipe review` advances one hunk at a time with an
+description + a "Needs human review" list of the questions a person has to
+decide, linked to their diff ranges). `Swipe review` advances one hunk at a time with an
 always-visible exit, reject/approve decisions, an optional comment, undo, and
 persistent progress resumed from the session's stored hunks; "Needs review"
 starts with attention-flagged hunks. Each hunk can open a question thread whose
@@ -1782,7 +1789,11 @@ POST   /api/projects/{projectID}/sessions/{id}/hunks/{hunkID}/questions  {questi
   `risks` (`kind: finding|security|attention`, `severity`, `title`, `detail`,
   `evidence`, optional `refId` and `question`;
   `requiresAttention` is true only when a risk carries a `question`, meaning
-  the review could not settle it and a person has to decide), `decision` (or null), `questions`, and
+  the review could not settle it and a person has to decide. A question is
+  kept only when the AI rates the harm of a wrong answer `high` or
+  `critical`; otherwise its finding is published without it. A security
+  concern appears on every hunk of its file, but its question only on the hunk
+  it cites), `decision` (or null), `questions`, and
   overlapping human `feedback`.
 - Risks come only from stored pipeline evidence: findings anchored to the
   hunk's file/line range, security concerns covering the file/layer, and

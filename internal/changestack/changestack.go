@@ -116,6 +116,7 @@ type SecurityConcern struct {
 	Severity string   `json:"severity"`
 	Status   string   `json:"status"`
 	Files    []string `json:"files"`
+	Line     int      `json:"line,omitempty"` // line in Files[0]; 0 in older artifacts
 	LayerID  int      `json:"layerId"`
 	Extra    string   `json:"extra,omitempty"`
 	Evidence []string `json:"evidence"`
@@ -245,6 +246,7 @@ type ConcernIn struct {
 	Severity string   `json:"severity"`
 	Status   string   `json:"status"`
 	Files    []string `json:"files"`
+	Line     int      `json:"line,omitempty"`
 	LayerID  int      `json:"layerId"`
 	Evidence []string `json:"evidence"`
 	Question string   `json:"question,omitempty"`
@@ -1464,6 +1466,7 @@ func Build(raw string, layers *LayersJSON, findings *FindingsJSON, meta RepoMeta
 			Severity: c.Severity,
 			Status:   c.Status,
 			Files:    c.Files,
+			Line:     c.Line,
 			LayerID:  c.LayerID,
 			Evidence: c.Evidence,
 			Question: c.Question,

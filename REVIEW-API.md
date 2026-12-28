@@ -83,11 +83,12 @@ Field notes:
   Use `fileSummary` and `layerDescription` as surrounding context, never as a
   per-hunk claim.
 - `risk` is `critical | high | medium | low | none`. It is the strongest
-  normalized risk from `risks`; `requiresAttention` is true for
-  critical/high/medium.
+  normalized risk from `risks`; `requiresAttention` is true only when one of
+  the hunk's `risks` carries a `question`, whatever its severity.
 - `risks[].kind` is `finding | security | attention`.
   `risks[].severity` is `critical | high | medium | low`.
-  `refId` names the finding/concern id when one exists. Evidence is copied from
+  `refId` names the finding/concern id when one exists. `question` is set only
+  when a person has to decide, on the hunk the question is about. Evidence is copied from
   the source (finding labels, security evidence), never invented.
 - `decision` is `null` or
   `{ "hunkId": "…", "decision": "approve" | "reject", "commentId": "…"?, "createdAt": "…", "updatedAt": "…" }`.

@@ -110,6 +110,7 @@ export interface SecurityConcern {
   severity: "High" | "Critical";
   status: "Observed";
   files: string[];
+  line?: number; // line in files[0]; absent in older reviews
   layerId: number;
   extra?: string;
   evidence: string[];

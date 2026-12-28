@@ -83,9 +83,14 @@ export function LayerExplanation({
       severe: ["critical", "major"].includes(f.severity.toLowerCase()),
       open: () => openLine(f.file, f.line),
     })),
-    // Security concerns carry no line: open the hunk they were attached to.
+    // A security concern shows on every hunk of its file: open the one that
+    // carries its question or its line, else the first.
     ...concerns.map((c) => {
-      const entry = entries.find((e) => e.risks.some((r) => r.refId === c.id));
+      const shown = entries.filter((e) => e.risks.some((r) => r.refId === c.id));
+      const entry =
+        shown.find((e) => e.risks.some((r) => r.refId === c.id && r.question)) ??
+        shown.find((e) => c.line !== undefined && e.filePath === c.files[0] && c.line >= e.start && c.line <= e.end) ??
+        shown[0];
       const file = entry?.filePath ?? c.files.find((f) => paths.has(f)) ?? "";
       return {
         key: c.id,

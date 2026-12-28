@@ -200,6 +200,12 @@ func sessionReviewHunks(raw string) []reviewHunk {
 	return out
 }
 
+// covers reports whether a new-side line belongs to the hunk. A deleted file
+// has no new-side lines: its hunk starts at 0 and findings on it use line 1.
+func (h reviewHunk) covers(line int) bool {
+	return line >= h.start && line <= max(h.end, 1)
+}
+
 func hunkID(h reviewHunk) string {
 	sum := sha256.New()
 	sum.Write([]byte(h.filePath))
@@ -380,7 +386,7 @@ func enrichReviewHunk(h reviewHunk, stack *changestack.Stack, index map[string]l
 			if f.File != h.filePath {
 				continue
 			}
-			if f.Line != 0 && (f.Line < h.start || f.Line > h.end) {
+			if f.Line != 0 && !h.covers(f.Line) {
 				continue
 			}
 			evidence := append([]string{}, f.Labels...)
@@ -409,6 +415,12 @@ func enrichReviewHunk(h reviewHunk, stack *changestack.Stack, index map[string]l
 				continue
 			}
 			evidence := append([]string{}, concern.Evidence...)
+			// The concern informs every hunk of its file, but its question is
+			// asked only where it was raised.
+			question := concern.Question
+			if concern.Line != 0 && len(concern.Files) > 0 && (concern.Files[0] != h.filePath || !h.covers(concern.Line)) {
+				question = ""
+			}
 			out.Risks = append(out.Risks, HunkRisk{
 				Kind:     "security",
 				Severity: normalizeRisk(concern.Severity),
@@ -416,7 +428,7 @@ func enrichReviewHunk(h reviewHunk, stack *changestack.Stack, index map[string]l
 				Detail:   concern.Detail,
 				Evidence: evidence,
 				RefID:    concern.ID,
-				Question: concern.Question,
+				Question: question,
 			})
 		}
 	}
