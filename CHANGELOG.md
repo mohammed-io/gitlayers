@@ -1,3 +1,12 @@
+## [v0.1.1] - 2026-12-28
+
+[Full Changelog](https://github.com/mohammed-io/letsreview/compare/v0.1.0...v0.1.1)
+
+### Added
+- spot supply-chain attacks and ask people only high-risk questions ([44b3a0f](https://github.com/mohammed-io/letsreview/commit/44b3a0f1dc63f3fd2df63827684890a038a85afa))
+- open the native window with `letsreview app` ([2aab41c](https://github.com/mohammed-io/letsreview/commit/2aab41c2f04193b7d324f3c0237be27bb242e8f8))
+
+
 ## [v0.1.0] - 2026-12-27
 
 [Full Changelog](https://github.com/mohammed-io/letsreview/compare/v0.0.7...v0.1.0)
