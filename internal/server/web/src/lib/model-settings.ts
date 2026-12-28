@@ -67,6 +67,11 @@ export const PROVIDER_LABELS: Record<ProviderID, string> = {
   claude: "Claude Code",
 };
 
+/** The dependency check is part of the security review and needs it on. */
+export function runsDependencyCheck(settings: ModelSettings): boolean {
+  return !settings.depsDisabled && !settings.steps.security.disabled;
+}
+
 export const STEP_LABELS: Record<StepID, { label: string; hint: string }> = {
   layers: { label: "Layers", hint: "Groups changes by business capability" },
   describe: { label: "Describe", hint: "Explains each hunk" },

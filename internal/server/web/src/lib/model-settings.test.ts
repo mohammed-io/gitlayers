@@ -9,6 +9,7 @@ import {
   normalizeCatalog,
   normalizeModelSettings,
   resolve,
+  runsDependencyCheck,
   sameSettings,
   saveModelSettings,
   toPayload,
@@ -363,4 +364,14 @@ test("the dependency check switch survives loading and saving", () => {
   const loaded = normalizeModelSettings({ steps: { deps: { disabled: true } } });
   const sent = toPayload(loaded).steps as Record<string, { disabled?: boolean }>;
   assert.equal(sent.deps?.disabled, true);
+});
+
+test("dependency check: runs only with the security review on, and keeps its own choice", () => {
+  assert.equal(runsDependencyCheck(DEFAULT_MODEL_SETTINGS), true);
+  const securityOff = withSettings((s) => {
+    s.steps.security.disabled = true;
+  });
+  assert.equal(runsDependencyCheck(securityOff), false);
+  assert.equal(securityOff.depsDisabled, undefined);
+  assert.equal(runsDependencyCheck(withSettings((s) => { s.depsDisabled = true; })), false);
 });

@@ -243,6 +243,10 @@ func disabledPasses(h config.Harness) map[layergen.PassName]bool {
 			out[pass] = true
 		}
 	}
+	// The dependency check is part of the security review.
+	if out[layergen.PassSecurity] {
+		out[layergen.PassDeps] = true
+	}
 	return out
 }
 
@@ -920,6 +924,7 @@ func runServer(ctx context.Context, stdout io.Writer, addr string, repoPath stri
 		}
 		printProject(stdout, addr, project, open)
 		notifyReady(onReady, addr, project.ID)
+		defer startReport(ctx, stdout, addr, project.ID)()
 		return heartbeatLoop(ctx, addr, project.ID)
 	}
 
@@ -986,17 +991,16 @@ func runServer(ctx context.Context, stdout io.Writer, addr string, repoPath stri
 	// with no generation states.
 	// The same automatic entry point the UI's open and join paths use: it
 	// skips empty diffs and any diff that already has a run.
+	// The note prints under the header; progress and results follow from
+	// startReport.
+	var pipelineNote string
 	startPipeline := func() {
-		started, err := app.AutoGenerate(serveCtx, project.ID)
+		_, err := app.AutoGenerate(serveCtx, project.ID)
 		switch {
 		case errors.Is(err, layergen.ErrEmptyDiff):
-			fmt.Fprintln(stdout, "no differences to review — skipping the AI pipeline")
+			pipelineNote = "No differences to review — skipping the AI pipeline."
 		case err != nil:
-			fmt.Fprintf(stdout, "could not start the AI pipeline: %v\n", err)
-		case started:
-			fmt.Fprintf(stdout, "generating layers with the AI pipeline (this can take a few minutes)…\n")
-		default:
-			fmt.Fprintln(stdout, "layers already generated for this diff — not regenerating")
+			pipelineNote = fmt.Sprintf("Could not start the AI pipeline: %v", err)
 		}
 	}
 	if generate && (!explicitFlags || layersJSON == "") {
@@ -1012,6 +1016,11 @@ func runServer(ctx context.Context, stdout io.Writer, addr string, repoPath stri
 
 	printProject(stdout, listener.Addr().String(), project, open)
 	notifyReady(onReady, listener.Addr().String(), project.ID)
+	if pipelineNote != "" {
+		fmt.Fprintf(stdout, "  %s\n", pipelineNote)
+	}
+	// Stops and waits on return, so nothing writes to stdout afterwards.
+	defer startReport(serveCtx, stdout, listener.Addr().String(), project.ID)()
 
 	// Keep this project alive: the server expires projects whose CLI
 	// process stopped heartbeating, so the owner heartbeats like joiners.
@@ -1349,8 +1358,7 @@ func heartbeat(ctx context.Context, addr string, projectID string) error {
 
 func printProject(stdout io.Writer, addr string, project projectResponse, open bool) {
 	url := projectURL(addr, project.ID)
-	fmt.Fprintf(stdout, "letsreview is running at %s\n", url)
-	fmt.Fprintf(stdout, "reviewing %s\n", project.RepoPath)
+	printHeader(stdout, termStyle{doctorColorEnabled(stdout)}, project.RepoPath, gitdiff.Branch(context.Background(), project.RepoPath), url)
 	if open {
 		openBrowser(url)
 	}

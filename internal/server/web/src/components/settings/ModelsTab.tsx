@@ -2,6 +2,7 @@ import {
   STEP_IDS,
   STEP_LABELS,
   resolve,
+  runsDependencyCheck,
   type ModelSettings,
   type StepChoice,
   type StepID,
@@ -9,13 +10,34 @@ import {
 import { ModelPicker } from "./ModelPicker";
 import { Row, Section } from "./ui";
 
-function StepSwitch({ label, on, onClick }: { label: string; on: boolean; onClick: () => void }) {
+function StepSwitch({ label, on, disabled, onClick }: { label: string; on: boolean; disabled?: boolean; onClick: () => void }) {
   return (
-    <button type="button" role="switch" aria-checked={on} aria-label={`Run ${label}`} onClick={onClick} className="focus-ring inline-flex h-9 w-11 shrink-0 items-center self-center rounded-full">
+    <button type="button" role="switch" aria-checked={on} aria-label={`Run ${label}`} disabled={disabled} onClick={onClick} className="focus-ring inline-flex h-9 w-11 shrink-0 items-center self-center rounded-full disabled:cursor-not-allowed disabled:opacity-40">
       <span className={`flex h-5 w-9 rounded-full p-0.5 transition-colors ${on ? "justify-end bg-[#62dfaa]" : "bg-ink-500"}`}>
         <span className="size-4 rounded-full bg-ink-950" />
       </span>
     </button>
+  );
+}
+
+// Part of the security review, so it sits under it and cannot run without it.
+// Its own on/off choice is kept while the review is off.
+function DependencyCheck({ draft, onChange }: { draft: ModelSettings; onChange: (next: ModelSettings) => void }) {
+  const needsSecurity = Boolean(draft.steps.security.disabled);
+  const description = needsSecurity
+    ? "Turn on Security to run it."
+    : `Checks changed lock files without a model${draft.depsDisabled ? ". Skipped in new runs." : ""}`;
+  return (
+    <div className="pl-4">
+      <Row title="Dependency check" description={description}>
+        <StepSwitch
+          label="Dependency check"
+          on={runsDependencyCheck(draft)}
+          disabled={needsSecurity}
+          onClick={() => onChange({ ...draft, depsDisabled: !draft.depsDisabled })}
+        />
+      </Row>
+    </div>
   );
 }
 
@@ -53,7 +75,7 @@ export function ModelsTab({ draft, onChange }: { draft: ModelSettings; onChange:
             { ...draft, steps: { ...draft.steps, [step]: { ...choice, model: "", effort: "" } } },
             step,
           );
-          return (
+          const row = (
             <Row
               key={step}
               title={STEP_LABELS[step].label}
@@ -73,10 +95,15 @@ export function ModelsTab({ draft, onChange }: { draft: ModelSettings; onChange:
               )}
             </Row>
           );
+          return step === "security" ? (
+            <div key={step}>
+              {row}
+              <DependencyCheck draft={draft} onChange={onChange} />
+            </div>
+          ) : (
+            row
+          );
         })}
-        <Row title="Dependency check" description={draft.depsDisabled ? "Checks changed lock files without a model. Skipped in new runs." : "Checks changed lock files without a model"}>
-          <StepSwitch label="Dependency check" on={!draft.depsDisabled} onClick={() => onChange({ ...draft, depsDisabled: !draft.depsDisabled })} />
-        </Row>
       </Section>
     </>
   );
