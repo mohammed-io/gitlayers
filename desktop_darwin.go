@@ -32,7 +32,7 @@ const settingsScript = `window.dispatchEvent(new Event("letsreview:open-settings
 func init() {
 	// Cocoa requires the UI on the process's main thread. Pinning the main
 	// goroutine during package init keeps it there for the whole of main.main,
-	// where `letsreview desktop` runs the window.
+	// where `letsreview app` runs the window.
 	runtime.LockOSThread()
 	desktopBundleLauncher = func(args []string) (bool, error) {
 		exe, err := os.Executable()

@@ -15,18 +15,21 @@ import (
 
 func TestDesktopCommandIsWiredWithServeFlags(t *testing.T) {
 	root := newRootCmd(context.Background())
-	desk, _, err := root.Find([]string{"desktop"})
-	if err != nil || desk.Name() != "desktop" {
-		t.Fatalf("desktop subcommand not registered: %v", err)
+	desk, _, err := root.Find([]string{"app"})
+	if err != nil || desk.Name() != "app" {
+		t.Fatalf("app subcommand not registered: %v", err)
+	}
+	if old, _, err := root.Find([]string{"desktop"}); err != nil || old != desk {
+		t.Fatalf("the v0.1.0 name must still open the app: %v", err)
 	}
 	for _, flag := range []string{"addr", "db", "open", "allow-remote", "generate-layers"} {
 		if desk.Flags().Lookup(flag) == nil {
-			t.Fatalf("desktop must accept --%s like the browser command", flag)
+			t.Fatalf("app must accept --%s like the browser command", flag)
 		}
 	}
 }
 
-// runInProcess keeps the desktop command in this test process: no bundle
+// runInProcess keeps the app command in this test process: no bundle
 // relaunch, whatever platform the test runs on.
 func runInProcess(t *testing.T) {
 	t.Helper()
@@ -44,7 +47,7 @@ func TestDesktopRefusesUnsupportedBuildBeforeServing(t *testing.T) {
 
 	addr := reserveAddr(t)
 	root := newRootCmd(context.Background())
-	root.SetArgs([]string{"desktop", "--addr", addr, filepath.Join(t.TempDir(), "missing-repo")})
+	root.SetArgs([]string{"app", "--addr", addr, filepath.Join(t.TempDir(), "missing-repo")})
 	var out bytes.Buffer
 	root.SetOut(&out)
 	root.SetErr(&out)
@@ -90,11 +93,11 @@ func TestDesktopWindowShowsServedProjectAndStopsServerOnClose(t *testing.T) {
 	}
 
 	root := newRootCmd(context.Background())
-	root.SetArgs([]string{"desktop", "--addr", addr, "--db", db, "--generate-layers=false", repo})
+	root.SetArgs([]string{"app", "--addr", addr, "--db", db, "--generate-layers=false", repo})
 	var out bytes.Buffer
 	root.SetOut(&out)
 	if err := root.Execute(); err != nil {
-		t.Fatalf("desktop run: %v\n%s", err, out.String())
+		t.Fatalf("app run: %v\n%s", err, out.String())
 	}
 
 	if !strings.HasPrefix(windowURL, "http://"+addr+"/#/project/") || !strings.HasSuffix(windowURL, "/overview") {

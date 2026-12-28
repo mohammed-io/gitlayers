@@ -119,7 +119,7 @@ func replaceFile(path string, data []byte, mode os.FileMode) error {
 	return os.Rename(tmpName, path)
 }
 
-// relaunchInBundle runs the desktop command from the generated bundle so the
+// relaunchInBundle runs the app command from the generated bundle so the
 // window carries the LetsReview name. It returns handled=false when this
 // process already runs from the bundle (the child sets appBundleEnv).
 func relaunchInBundle(args []string, exePath string, cacheDir string, version string) (bool, error) {
@@ -134,7 +134,7 @@ func relaunchInBundle(args []string, exePath string, cacheDir string, version st
 	child.Env = append(os.Environ(), appBundleEnv+"=1")
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := child.Run(); err != nil {
-		return true, fmt.Errorf("letsreview desktop (%s): %w", bundleExe, err)
+		return true, fmt.Errorf("letsreview app (%s): %w", bundleExe, err)
 	}
 	return true, nil
 }

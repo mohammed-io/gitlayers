@@ -82,7 +82,7 @@ func TestWriteAppBundleReplacesAnExistingCopy(t *testing.T) {
 func TestRelaunchInBundleStaysPutInsideTheBundle(t *testing.T) {
 	t.Setenv(appBundleEnv, "1")
 	cache := t.TempDir()
-	handled, err := relaunchInBundle([]string{"desktop", "."}, filepath.Join(cache, "missing"), cache, "v1.0.0")
+	handled, err := relaunchInBundle([]string{"app", "."}, filepath.Join(cache, "missing"), cache, "v1.0.0")
 	if handled || err != nil {
 		t.Fatalf("inside the bundle the command must run in place: handled=%v err=%v", handled, err)
 	}

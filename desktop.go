@@ -9,9 +9,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// errDesktopUnsupported explains why `letsreview desktop` cannot open a
+// errDesktopUnsupported explains why `letsreview app` cannot open a
 // window in this build. Only macOS builds with cgo carry the window.
-var errDesktopUnsupported = errors.New("letsreview desktop needs a macOS build with cgo (go install on macOS, or the darwin release binaries); on this platform run `letsreview <repo>` and open the printed URL")
+var errDesktopUnsupported = errors.New("letsreview app needs a macOS build with cgo (go install on macOS, or the darwin release binaries); on this platform run `letsreview <repo>` and open the printed URL")
 
 // runDesktopWindow shows url in a native window on the calling goroutine
 // and blocks until the window closes or ctx ends. stopServer must be called
@@ -30,8 +30,9 @@ var desktopBundleLauncher = func(args []string) (bool, error) { return false, ni
 // the same loopback bind, Host/Origin guard, and SSE stream.
 func newDesktopCmd(ctx context.Context) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "desktop [<repo>]",
-		Short: "Open the review UI in a native desktop window",
+		Use:     "app [<repo>]",
+		Aliases: []string{"desktop"}, // the name in v0.1.0
+		Short:   "Open the review UI in a native desktop window",
 		Long: "Serves the repo like `letsreview <repo>` (joining a running server when one\n" +
 			"owns the address) and shows the same web UI in a native window. Closing the\n" +
 			"window stops this process's server; joining processes only drop their heartbeat.\n\n" +

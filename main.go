@@ -651,7 +651,7 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 // with merged the merged-but-present branches join the candidates. Without
 // live the sweep is a dry run: candidates are reported, nothing deleted.
 // addServeFlags registers the flags that control serving a repo. The root
-// browser command and `letsreview desktop` share them.
+// browser command and `letsreview app` share them.
 func addServeFlags(cmd *cobra.Command) {
 	cmd.Flags().StringP("addr", "a", defaultAddr, "address to listen on")
 	cmd.Flags().Bool("allow-remote", false, "allow binding a non-loopback address (the local server has no authentication)")
@@ -677,7 +677,7 @@ func addServeFlags(cmd *cobra.Command) {
 }
 
 // serveHooks changes what serving a repo does around the running server:
-// the browser command opens a browser, the desktop command hands the ready
+// the browser command opens a browser, the app command hands the ready
 // URL to its window.
 type serveHooks struct {
 	open    bool
