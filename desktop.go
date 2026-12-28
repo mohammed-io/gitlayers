@@ -11,7 +11,7 @@ import (
 
 // errDesktopUnsupported explains why `letsreview app` cannot open a
 // window in this build. Only macOS builds with cgo carry the window.
-var errDesktopUnsupported = errors.New("letsreview app needs a macOS build with cgo (go install on macOS, or the darwin release binaries); on this platform run `letsreview <repo>` and open the printed URL")
+var errDesktopUnsupported = errors.New("letsreview app needs a macOS build with cgo (go install on macOS); on this platform run `letsreview <repo>` and open the printed URL")
 
 // runDesktopWindow shows url in a native window on the calling goroutine
 // and blocks until the window closes or ctx ends. stopServer must be called

@@ -1,9 +1,10 @@
+# Tests and checks only: CI builds no binaries and publishes nothing. Releases
+# are cut locally with scripts/release.sh.
 name: CI
 
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -16,8 +17,8 @@ concurrency:
 
 jobs:
   # One workflow, path-filtered per job (GitHub has no native per-job path
-  # filters for push/PR). dorny/paths-filter is the standard boring way; on
-  # workflow_dispatch and tag pushes both build jobs run regardless.
+  # filters for push/PR). dorny/paths-filter is the standard boring way;
+  # workflow_dispatch runs every job regardless.
   changes:
     name: Detect changed paths
     runs-on: ubuntu-latest
@@ -44,12 +45,11 @@ jobs:
               - '.github/workflows/ci.yml'
 
   go:
-    name: Go (gofmt, vet, test, race, build)
+    name: Go (gofmt, vet, test, race)
     needs: changes
     if: >-
       needs.changes.outputs.go == 'true' ||
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))
+      github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -73,19 +73,13 @@ jobs:
         run: go test ./...
       - name: go test -race (concurrency-heavy packages)
         run: go test -race ./internal/server/... ./internal/layergen/...
-      - name: go build
-        # web/dist carries a committed placeholder (dist/.gitkeep) and the
-        # release bundle (dist.zip), so the embed compiles without npm; the
-        # web job proves the real bundle does.
-        run: go build .
 
   web:
-    name: Web (npm ci, tsc, vite build, embed build)
+    name: Web (tsc, tests)
     needs: changes
     if: >-
       needs.changes.outputs.web == 'true' ||
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))
+      github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -95,32 +89,24 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: internal/server/web/package-lock.json
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-          cache-dependency-path: go.sum
       - name: npm ci
         working-directory: internal/server/web
         run: npm ci
       - name: tsc --noEmit
         working-directory: internal/server/web
         run: npx tsc --noEmit
-      - name: vite build
+      - name: npm test
         working-directory: internal/server/web
-        run: npm run build
-      - name: go build with fresh web/dist embedded
-        run: go build .
+        run: npm test
 
-  # The desktop window links Cocoa and WebKit through cgo, so the macOS
-  # desktop build and its tests run on a real Mac runner.
+  # The desktop window links Cocoa and WebKit through cgo, so its tests run on
+  # a real Mac runner.
   desktop-macos:
-    name: Desktop (macOS cgo build and tests)
+    name: Desktop (macOS tests)
     needs: changes
     if: >-
       needs.changes.outputs.go == 'true' ||
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))
+      github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -130,89 +116,5 @@ jobs:
           go-version-file: go.mod
           cache: true
           cache-dependency-path: go.sum
-      - name: go build with cgo (plain go build, no extra flags)
-        run: go build .
       - name: go test -run Desktop
         run: go test -count=1 -run 'Desktop|AppBundle|InfoPlist|WriteAppBundle|Relaunch' .
-
-  # Binaries are built per platform, then one job publishes them all.
-  # darwin needs cgo, which cannot cross-compile from Linux, so darwin
-  # targets build on macOS runners.
-  release-build:
-    name: Build ${{ matrix.os }}/${{ matrix.arch }}
-    needs: [go, web]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    strategy:
-      fail-fast: true
-      matrix:
-        include:
-          - runner: ubuntu-latest
-            os: linux
-            arch: amd64
-          - runner: ubuntu-latest
-            os: linux
-            arch: arm64
-          - runner: macos-latest
-            os: darwin
-            arch: arm64
-          - runner: macos-latest
-            os: darwin
-            arch: amd64
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: internal/server/web/package-lock.json
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-          cache-dependency-path: go.sum
-      - name: npm ci + vite build (real UI into release binaries)
-        working-directory: internal/server/web
-        run: |
-          npm ci
-          npm run build
-      - name: Build ${{ matrix.os }}/${{ matrix.arch }}
-        env:
-          RELEASE_COMMIT: ${{ github.sha }}
-        run: |
-          mkdir -p dist
-          ./scripts/release.sh build "${{ matrix.os }}" "${{ matrix.arch }}" dist "${GITHUB_REF_NAME}"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: letsreview-${{ matrix.os }}-${{ matrix.arch }}
-          path: dist/letsreview-*
-          if-no-files-found: error
-
-  release:
-    name: Release (${{ github.ref_name }})
-    needs: release-build
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: letsreview-*
-          path: dist
-          merge-multiple: true
-      - name: SHA256 checksums
-        working-directory: dist
-        run: shasum -a 256 letsreview-* > SHA256SUMS
-      # Plain gh CLI, no third-party release action; create-or-upload keeps
-      # re-runs of a failed job idempotent.
-      - name: Create release and upload artifacts
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
-            || gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
-          gh release upload "$GITHUB_REF_NAME" dist/* --clobber

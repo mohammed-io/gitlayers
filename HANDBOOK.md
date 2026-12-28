@@ -190,10 +190,10 @@ Quitting (Cmd+Q, or closing the last window) first shuts down the server: pipeli
 
 Platform support is set by the build, not the command:
 
-- macOS builds with cgo (default for `go install` on a Mac with Xcode Command Line Tools, and the `darwin` release binaries) open the window.
+- macOS builds with cgo (default for `go install` on a Mac with Xcode Command Line Tools) open the window.
 - Linux, Windows, and macOS builds with `CGO_ENABLED=0` exit with an error before starting any server, and print the browser command to use instead. Linux and CI builds therefore need no GTK or WebKit headers.
 
-`scripts/release.sh build darwin <arch>` keeps cgo on; every other target stays `CGO_ENABLED=0`. Because cgo does not cross-compile for macOS from Linux, the release workflow builds the darwin binaries on a macOS runner.
+`scripts/release.sh build darwin <arch>` keeps cgo on; every other target stays `CGO_ENABLED=0`. Because cgo does not cross-compile for macOS from Linux, darwin binaries must be built on a Mac. CI only runs tests: it builds and publishes no binaries, and `scripts/release.sh <version>` cuts a release (tag plus release notes) locally.
 
 ## CLI Flags
 

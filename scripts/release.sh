@@ -4,7 +4,7 @@ set -e
 # Release script for letsreview
 # Usage: ./scripts/release.sh <version>
 # Example: ./scripts/release.sh 0.1.0
-# CI build mode: ./scripts/release.sh build <os> <arch> <outdir> [version]
+# Local build mode: ./scripts/release.sh build <os> <arch> <outdir> [version]
 
 if [ -z "$1" ]; then
   echo "Usage: $0 <version>"
@@ -15,7 +15,7 @@ fi
 # `build` mode compiles one cross-target binary with version/commit/date
 # stamped via -ldflags and exits without touching git, the changelog, or
 # internal/version/version.go. Run from the repo root, like the release flow.
-# The stamped commit comes from RELEASE_COMMIT (CI passes GITHUB_SHA) or HEAD.
+# The stamped commit comes from RELEASE_COMMIT or HEAD.
 if [ "$1" = "build" ]; then
   if [ $# -lt 4 ]; then
     echo "Usage: $0 build <os> <arch> <outdir> [version]"
@@ -32,7 +32,7 @@ if [ "$1" = "build" ]; then
   BUILD_LDFLAGS="-s -w -X github.com/mohammed-io/letsreview/internal/version.Version=$BUILD_VERSION -X github.com/mohammed-io/letsreview/internal/version.Commit=$BUILD_COMMIT -X github.com/mohammed-io/letsreview/internal/version.Date=$BUILD_DATE"
   # macOS keeps cgo: the `desktop` window links Cocoa and WebKit through Wails.
   # Every other target stays cgo-free. cgo cannot cross-compile for darwin
-  # from Linux, so CI builds darwin on a macOS runner.
+  # from Linux, so build darwin on a Mac.
   BUILD_CGO=0
   if [ "$BUILD_OS" = "darwin" ]; then BUILD_CGO=1; fi
   mkdir -p "$BUILD_OUTDIR"
@@ -244,5 +244,10 @@ git commit -m "chore: release $VERSION_TAG"
 git tag "$VERSION_TAG"
 git push origin main --tags
 git push origin "$VERSION_TAG"
+
+# The release page carries notes only. Users install with `go install`, which
+# needs just the tag, so a missing gh must not fail a release already pushed.
+gh release create "$VERSION_TAG" --verify-tag --generate-notes --title "$VERSION_TAG" \
+  || echo "Tag pushed, but the GitHub release page was not created; create it with gh or on github.com."
 
 echo "Released $VERSION_TAG"
