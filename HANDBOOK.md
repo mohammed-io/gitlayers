@@ -148,9 +148,29 @@ Default address:
 Example output:
 
 ```txt
-letsreview is running at http://127.0.0.1:55492/#/project/89a35363ec8de7131a16c2ed7419999a/overview
-reviewing /path/to/git/repo
+  letsreview v0.1.2
+
+  Repo    ~/code/my-repo
+  Branch  main
+  Review  http://127.0.0.1:55492/#/project/89a35363ec8de7131a16c2ed7419999a/overview
+
+  ✓ Layering        32s
+  ✓ Security        1m1s
+
+  3 file(s) changed  +40 -2
+
+  2 finding(s) · 1 critical · 1 minor · 1 need your decision
+
+  ● CRITICAL · SECURITY  a.go:3
+    Secret leaks
+    ? Your call: Is this endpoint public?
 ```
+
+Each pass is listed as it finishes (a failed one with its reason), then the
+findings and security concerns, worst first, at most 10. The report also says
+when the review did not finish or the code changed since it was made. On a
+terminal the output is colored and the URL is a clickable link; piped output
+and `NO_COLOR` are plain text.
 
 Open URL in browser. Running without arguments shows help.
 
@@ -1218,8 +1238,10 @@ than discards.
 
 The `deps` step reads changed lockfiles in Go, with no model call, and reports
 unusual package sources, plain HTTP, checksum changes at an unchanged
-version, newly recorded install scripts and major downgrades. Switch it off in
-Settings, or with `enabled = false` under `[harness.deps]`. Lockfile contents
+version, newly recorded install scripts and major downgrades. It is part of the
+security review: it runs only while the security step is on. Switch it off on
+its own in Settings (under Security), or with `enabled = false` under
+`[harness.deps]`. Lockfile contents
 are not sent to any model step.
 
 ### Pass lifecycle (state machine)
@@ -2804,12 +2826,14 @@ transaction together with its `migrations` row, so a failure leaves no
 partial schema behind. Re-opening an
 already-migrated database applies nothing.
 
-The default database is `~/.letsreview/letsreview-v2.db`, so a fresh
-install never opens the older `~/.letsreview/letsreview.db`. That file is
-left untouched and nothing in this version reads or upgrades it. Its
-history is not carried over; to keep reviewing from an old database, point
-`--db` or `LETSREVIEW_DB` at it, and Open refuses it with a `store: migrate
-…` error, leaving the file unchanged.
+A database written by letsreview up to `v0.0.7` is upgraded automatically the
+first time it is opened. The rows are copied into a new database with the
+current schema, which then takes its place; the original is kept next to it as
+`<name>.pre-upgrade-<time>`. If any row cannot be copied, the upgrade fails and
+the database stays as it was. The default database is
+`~/.letsreview/letsreview-v2.db`; when it does not exist yet, the history in the
+earlier default, `~/.letsreview/letsreview.db`, is copied into it and that file
+is left untouched. Stop an older letsreview server before upgrading.
 
 Connections run with `synchronous=NORMAL` in WAL mode: commits survive a
 crash of the application, and only a power loss can drop the most recent

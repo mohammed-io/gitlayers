@@ -68,6 +68,15 @@ func Open(path string) (*DB, error) {
 		return nil, err
 	}
 	memory := resolved == memoryPath
+	// The first start on the default path brings over the history of the
+	// earlier default database, when there is one.
+	upgradeFrom := resolved
+	if path == "" && os.Getenv(EnvDB) == "" {
+		previous := filepath.Join(filepath.Dir(resolved), previousDefaultName)
+		if _, err := os.Stat(resolved); os.IsNotExist(err) && isLegacy(previous) {
+			upgradeFrom = previous
+		}
+	}
 	if !memory {
 		if err := prepareFile(resolved); err != nil {
 			return nil, err
@@ -82,6 +91,12 @@ func Open(path string) (*DB, error) {
 			return nil, err
 		}
 		d.lock = lockFile
+	}
+	if !memory && isLegacy(upgradeFrom) {
+		if err := upgradeLocked(upgradeFrom, resolved); err != nil {
+			releaseDatabaseLock(d.lock)
+			return nil, err
+		}
 	}
 	conn, err := db.Open(db.Config{URL: sqliteURL(resolved), Name: "letsreview"}, sqlite.Driver)
 	if err != nil {
@@ -100,6 +115,33 @@ func Open(path string) (*DB, error) {
 		}
 	}
 	return d, nil
+}
+
+// previousDefaultName is the default database of letsreview up to v0.0.7.
+const previousDefaultName = "letsreview.db"
+
+// upgradeLocked upgrades src into dst, whose lock the caller holds, and says
+// where the original went. A separate source is locked too: an older
+// letsreview may still be using it.
+func upgradeLocked(src, dst string) error {
+	if src != dst {
+		lock, err := acquireDatabaseLock(src)
+		if err != nil {
+			// The empty destination would stop the next start from trying again.
+			os.Remove(dst)
+			return err
+		}
+		defer releaseDatabaseLock(lock)
+	}
+	backup, err := upgradeLegacy(src, dst)
+	if err != nil {
+		if src != dst {
+			os.Remove(dst)
+		}
+		return fmt.Errorf("store: upgrade %s: %w (the database was not changed)", src, err)
+	}
+	fmt.Fprintf(os.Stderr, "letsreview: upgraded the review database %s; the original is kept at %s\n", dst, backup)
+	return nil
 }
 
 // sqliteURL maps a resolved path to a Laravel SQLite URL. Absolute paths
@@ -125,7 +167,7 @@ func (d *DB) Close() error {
 // migrate runs the pending migrations, each in its own transaction.
 func (d *DB) migrate() error {
 	if _, err := (db.Migrator{DB: d.conn, Migrations: migrations}).Migrate(context.Background()); err != nil {
-		return fmt.Errorf("store: migrate %s: %w (a database written by an older letsreview cannot be upgraded in place; point --db or LETSREVIEW_DB at a new file)", d.path, err)
+		return fmt.Errorf("store: migrate %s: %w (point --db or LETSREVIEW_DB at a new file)", d.path, err)
 	}
 	return nil
 }
