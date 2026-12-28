@@ -1,3 +1,15 @@
+## [v0.1.2] - 2026-12-28
+
+[Full Changelog](https://github.com/mohammed-io/letsreview/compare/v0.1.1...v0.1.2)
+
+### Added
+- report the review in the terminal; run the dependency check with security ([7a9e125](https://github.com/mohammed-io/letsreview/commit/7a9e125b32e10cad2438a5cc0b0e873375ac79de))
+- upgrade databases from v0.0.7 and earlier automatically ([1fd852b](https://github.com/mohammed-io/letsreview/commit/1fd852be7b4c4b87875bebc5fbe3eb8aea0ea6ed))
+
+### Changed
+- run tests only, no builds or published binaries ([cd14710](https://github.com/mohammed-io/letsreview/commit/cd1471024b1a4112df645e4dea7899c9b79b0646))
+
+
 ## [v0.1.1] - 2026-12-28
 
 [Full Changelog](https://github.com/mohammed-io/letsreview/compare/v0.1.0...v0.1.1)
