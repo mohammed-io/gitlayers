@@ -14,6 +14,8 @@ You need Git and Go 1.27 or later.
 go install github.com/mohammed-io/letsreview@v0.1.2
 ```
 
+Upgrading from v0.0.7 or earlier: your old review history is not carried over. The old database file is kept, and a new one is started.
+
 Or build from source (needs Node with npm for the web interface), which puts `letsreview` in `$(go env GOPATH)/bin`:
 
 ```sh
