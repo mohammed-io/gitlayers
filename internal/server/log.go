@@ -27,7 +27,7 @@ func (stderrWriter) Write(p []byte) (int, error) {
 
 // Log is the server package's structured diagnostics logger: slog with a
 // JSON handler on stderr at info level. main.go replaces it with the
-// process logger (SetLogger) so --log-level / LETSREVIEW_LOG govern server
+// process logger (SetLogger) so --log-level / GITLAYERS_LOG govern server
 // lines too; embedded and test use keeps this default.
 var Log = slog.New(slog.NewJSONHandler(stderrWriter{}, &slog.HandlerOptions{Level: slog.LevelInfo}))
 

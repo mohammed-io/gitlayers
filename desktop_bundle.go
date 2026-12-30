@@ -10,25 +10,25 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/mohammed-io/letsreview/internal/proc"
+	"github.com/mohammed-io/gitlayers/internal/proc"
 )
 
 // appBundleName is the macOS bundle the desktop window runs from. macOS takes
 // the menu-bar title, About and Dock name from the bundle's Info.plist, so a
-// bare `go install` binary (named "letsreview") cannot show "LetsReview".
+// bare `go install` binary (named "gitlayers") cannot show "GitLayers".
 const (
-	appDisplayName  = "LetsReview"
+	appDisplayName  = "GitLayers"
 	appBundleName   = appDisplayName + ".app"
-	appBundleID     = "io.github.mohammed-io.letsreview"
-	appBundleEnv    = "LETSREVIEW_APP_BUNDLE"
+	appBundleID     = "io.github.mohammed-io.gitlayers"
+	appBundleEnv    = "GITLAYERS_APP_BUNDLE"
 	appBundleMinOS  = "11.0"
 	appBundleExeDir = "Contents/MacOS"
 )
 
 // appBundleDir is the cache location for the generated bundle:
-// <UserCacheDir>/letsreview/LetsReview.app.
+// <UserCacheDir>/gitlayers/GitLayers.app.
 func appBundleDir(cacheDir string) string {
-	return filepath.Join(cacheDir, "letsreview", appBundleName)
+	return filepath.Join(cacheDir, "gitlayers", appBundleName)
 }
 
 // infoPlist renders the bundle's Info.plist. version is the release version;
@@ -123,7 +123,7 @@ func replaceFile(path string, data []byte, mode os.FileMode) error {
 }
 
 // relaunchInBundle runs the app command from the generated bundle so the
-// window carries the LetsReview name. It returns handled=false when this
+// window carries the GitLayers name. It returns handled=false when this
 // process already runs from the bundle (the child sets appBundleEnv).
 func relaunchInBundle(args []string, exePath string, cacheDir string, version string) (bool, error) {
 	if os.Getenv(appBundleEnv) == "1" {
@@ -140,7 +140,7 @@ func relaunchInBundle(args []string, exePath string, cacheDir string, version st
 	child.Env = append(os.Environ(), appBundleEnv+"=1")
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := child.Run(); err != nil {
-		return true, fmt.Errorf("letsreview app (%s): %w", bundleExe, err)
+		return true, fmt.Errorf("gitlayers app (%s): %w", bundleExe, err)
 	}
 	return true, nil
 }

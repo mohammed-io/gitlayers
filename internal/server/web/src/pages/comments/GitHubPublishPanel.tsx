@@ -195,7 +195,7 @@ export default function GitHubPublishPanel({
         err instanceof GitHubPublishApiError
           ? err
           : new Error(
-              "Couldn't reach the letsreview server. Check that it is still running and retry.",
+              "Couldn't reach the gitlayers server. Check that it is still running and retry.",
             ),
       );
     } finally {
@@ -279,7 +279,7 @@ export default function GitHubPublishPanel({
                 {
                   value: "api" as const,
                   description:
-                    "Uses GITHUB_TOKEN or GH_TOKEN from the letsreview server.",
+                    "Uses GITHUB_TOKEN or GH_TOKEN from the gitlayers server.",
                 },
               ]
             ).map((option) => {

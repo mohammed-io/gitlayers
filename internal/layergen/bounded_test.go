@@ -71,7 +71,7 @@ func TestBoundDiffSourceSurvivesEarlierArtifacts(t *testing.T) {
 			if !bytes.Contains(got, source) {
 				t.Fatal("source change lost behind artifact content")
 			}
-			if !bytes.Contains(got, []byte("[letsreview] context budget: "+path)) {
+			if !bytes.Contains(got, []byte("[gitlayers] context budget: "+path)) {
 				t.Fatal("artifact truncation must be explicit")
 			}
 		})
@@ -82,7 +82,7 @@ func TestBoundDiffCapsLargeFileEvenWhenItFitsRemainingBudget(t *testing.T) {
 	raw := append(section("large.go", 1500), section("later.go", 1500)...)
 	got := boundDiff(raw, 70<<10, 32<<10)
 	if !bytes.Contains(got, []byte("+++ b/later.go\n")) ||
-		!bytes.Contains(got, []byte("[letsreview] context budget: large.go truncated")) {
+		!bytes.Contains(got, []byte("[gitlayers] context budget: large.go truncated")) {
 		t.Fatal("large first file monopolized the source budget")
 	}
 }
@@ -98,7 +98,7 @@ func TestBoundDiffTruncatesOversizedFileSection(t *testing.T) {
 	if !bytes.Contains(got, []byte("+++ b/big.go\n")) {
 		t.Fatal("expected big.go section header to survive")
 	}
-	if !bytes.Contains(got, []byte("[letsreview] context budget: big.go truncated — first ")) {
+	if !bytes.Contains(got, []byte("[gitlayers] context budget: big.go truncated — first ")) {
 		t.Fatal("expected a truncation marker for big.go")
 	}
 	if !bytes.Contains(got, []byte("+++ b/small.go\n")) {
@@ -127,7 +127,7 @@ func TestBoundDiffOmitsWhenBudgetExhausted(t *testing.T) {
 	if bytes.Contains(got, []byte("+++ b/second.go\n")) {
 		t.Fatal("expected second.go omitted")
 	}
-	if !bytes.Contains(got, []byte("[letsreview] context budget: second.go omitted (")) {
+	if !bytes.Contains(got, []byte("[gitlayers] context budget: second.go omitted (")) {
 		t.Fatal("expected an omission marker for second.go")
 	}
 }
@@ -135,7 +135,7 @@ func TestBoundDiffOmitsWhenBudgetExhausted(t *testing.T) {
 func TestBoundDiffTruncatesAtLineBoundary(t *testing.T) {
 	big := section("big.go", 4000)
 	got := boundDiff(big, 8<<10, 64<<10)
-	if !bytes.Contains(got, []byte("[letsreview] context budget: big.go truncated")) {
+	if !bytes.Contains(got, []byte("[gitlayers] context budget: big.go truncated")) {
 		t.Fatal("expected truncation marker")
 	}
 	// The cut must land on a newline: every non-marker line ends with \n.
@@ -149,7 +149,7 @@ func TestBoundDiffTruncatesAtLineBoundary(t *testing.T) {
 		}
 		if !bytes.HasPrefix(l, []byte("+")) && !bytes.HasPrefix(l, []byte("diff --git")) &&
 			!bytes.HasPrefix(l, []byte("---")) && !bytes.HasPrefix(l, []byte("+++")) &&
-			!bytes.Contains(l, []byte("[letsreview]")) {
+			!bytes.Contains(l, []byte("[gitlayers]")) {
 			t.Fatalf("line %d is not a complete diff line: %q", i, l)
 		}
 	}

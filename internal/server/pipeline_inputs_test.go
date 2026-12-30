@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/layergen"
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 // inputsResponse mirrors the GET .../pipeline/inputs payload.

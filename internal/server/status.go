@@ -5,12 +5,12 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/store"
-	"github.com/mohammed-io/letsreview/internal/version"
+	"github.com/mohammed-io/gitlayers/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/version"
 )
 
 // GET /api/status is the read-only operations summary behind
-// `letsreview status`: the server version plus one row per project with
+// `gitlayers status`: the server version plus one row per project with
 // its branches, latest pipeline run and unresolved comment count. The
 // per-project endpoints each cover one concern for one project; a
 // multi-project overview would need N+ requests, so the composition runs

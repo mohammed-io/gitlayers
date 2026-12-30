@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/mohammed-io/letsreview/internal/changestack"
+	"github.com/mohammed-io/gitlayers/internal/changestack"
 )
 
 // maxLayerDiagramsPayload bounds the prompt for a tool that cannot read

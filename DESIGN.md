@@ -1,5 +1,5 @@
 ---
-name: letsreview
+name: gitlayers
 description: Local code review organized by business capability.
 colors:
   background: "#0d0d0f"

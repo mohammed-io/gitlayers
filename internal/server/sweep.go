@@ -3,12 +3,12 @@ package server
 import (
 	"context"
 	"fmt"
-	"github.com/mohammed-io/letsreview/internal/proc"
+	"github.com/mohammed-io/gitlayers/internal/proc"
 	"os"
 	"strings"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 // SweepResult reports one swept branch: the run and session rows the

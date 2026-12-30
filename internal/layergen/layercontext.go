@@ -1,7 +1,7 @@
 package layergen
 
 import (
-	"github.com/mohammed-io/letsreview/internal/changestack"
+	"github.com/mohammed-io/gitlayers/internal/changestack"
 )
 
 // LayerContextFile is one layer member with its diff content attached:

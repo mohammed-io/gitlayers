@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/layergen"
-	"github.com/mohammed-io/letsreview/internal/proc"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/proc"
 )
 
 // installHarnessAdapter installs a provider's ACP adapter with npm. The

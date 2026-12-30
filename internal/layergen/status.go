@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/changestack"
+	"github.com/mohammed-io/gitlayers/internal/changestack"
 )
 
 // PassName identifies one review pipeline pass.
@@ -124,7 +124,7 @@ type PipelineStatus struct {
 }
 
 // Pipeline runs the five review passes, recording a PassState per
-// pass. It is the state machine behind `letsreview layers` and the server's
+// pass. It is the state machine behind `gitlayers layers` and the server's
 // background generation: the UI polls Snapshot while passes run, and Retry
 // re-runs from a failed (or chosen) pass without redoing upstream work.
 type Pipeline struct {
@@ -144,7 +144,7 @@ type Pipeline struct {
 	done   bool
 	runErr error
 	// diffHash fingerprints the diff this run is generating from, and
-	// statePath is where the state machine persists (<repo>/.git/letsreview/
+	// statePath is where the state machine persists (<repo>/.git/gitlayers/
 	// state.json). statePath is empty when there is no repo path (tests).
 	diffHash  string
 	statePath string

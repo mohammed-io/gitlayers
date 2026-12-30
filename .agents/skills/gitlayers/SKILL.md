@@ -1,8 +1,8 @@
 ---
-name: letsreview
+name: gitlayers
 description: >
-  Start an interactive code review session with the human via letsreview MCP server.
-  Use when user says "/letsreview", "review my code", "start review", or asks for
+  Start an interactive code review session with the human via gitlayers MCP server.
+  Use when user says "/gitlayers", "review my code", "start review", or asks for
   human-in-the-loop code review. Also triggers when user wants feedback on changes
   before applying them.
 ---
@@ -12,13 +12,13 @@ Start a code review session with the human reviewer.
 ## Error Recovery
 
 If `request_code_review` fails with "tool not found" or unknown tool error:
-- Tell the user to install letsreview: `go install github.com/mohammed-io/letsreview@latest`
+- Tell the user to install gitlayers: `go install github.com/mohammed-io/gitlayers@latest`
 - Tell the user to add MCP config (`.mcp.json` for Claude Code, `~/.codex/mcp.json` for Codex, `opencode.json` for OpenCode):
   ```json
   {
     "mcpServers": {
-      "letsreview": {
-        "command": "letsreview",
+      "gitlayers": {
+        "command": "gitlayers",
         "args": ["mcp"]
       }
     }
@@ -51,7 +51,7 @@ If `request_code_review` fails with "tool not found" or unknown tool error:
 ## Example
 
 ```
-User: /letsreview
+User: /gitlayers
 
 Assistant:
 1. Checks prerequisites (binary installed, MCP configured)

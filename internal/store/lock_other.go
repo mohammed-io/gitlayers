@@ -4,7 +4,7 @@ package store
 
 import "os"
 
-// flockExclusive is a stub on platforms without flock(2). letsreview's
+// flockExclusive is a stub on platforms without flock(2). gitlayers's
 // release targets are darwin and linux, so other platforms skip the
 // single-owner lock (best-effort there) instead of refusing to open the
 // database at all.

@@ -9,8 +9,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/layergen"
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 // The agent feedback loop: the reviewer gates which comments reach the

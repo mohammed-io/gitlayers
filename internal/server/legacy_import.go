@@ -2,7 +2,7 @@ package server
 
 // One-time, best-effort import of the pre-SQLite on-disk review history:
 //
-//   - <repo>/.git/letsreview/reviews.json (submitted reviews) becomes
+//   - <repo>/.git/gitlayers/reviews.json (submitted reviews) becomes
 //     sessions plus agent-source comments, keyed by the recorded session id
 //     with a branch-name snapshot per comment.
 //   - findings-output.json (the merged pipeline artifact) becomes summaries
@@ -23,9 +23,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/changestack"
-	"github.com/mohammed-io/letsreview/internal/gitdiff"
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/changestack"
+	"github.com/mohammed-io/gitlayers/internal/gitdiff"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 // legacyImportKey is the meta key marking one project's history as

@@ -15,9 +15,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/changestack"
-	"github.com/mohammed-io/letsreview/internal/gitdiff"
-	"github.com/mohammed-io/letsreview/internal/sandbox"
+	"github.com/mohammed-io/gitlayers/internal/changestack"
+	"github.com/mohammed-io/gitlayers/internal/gitdiff"
+	"github.com/mohammed-io/gitlayers/internal/sandbox"
 )
 
 //go:embed prompts/review-policy.txt
@@ -1228,10 +1228,10 @@ type stagedRun struct {
 }
 
 func (s stagedRun) remove() {
-	// Temporary QALAMIO-80 debug aid: LETSREVIEW_KEEP_RUN=1 keeps the run
+	// Temporary QALAMIO-80 debug aid: GITLAYERS_KEEP_RUN=1 keeps the run
 	// directory (inputs/, output/, .agents/) for post-run inspection.
-	if os.Getenv("LETSREVIEW_KEEP_RUN") != "" {
-		fmt.Fprintf(os.Stderr, "letsreview: debug keep of run dir %s\n", s.Dir)
+	if os.Getenv("GITLAYERS_KEEP_RUN") != "" {
+		fmt.Fprintf(os.Stderr, "gitlayers: debug keep of run dir %s\n", s.Dir)
 		return
 	}
 	os.RemoveAll(s.Dir)

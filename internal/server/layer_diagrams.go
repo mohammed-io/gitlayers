@@ -13,9 +13,9 @@ import (
 
 	"go.laravel.com/web"
 
-	"github.com/mohammed-io/letsreview/internal/changestack"
-	"github.com/mohammed-io/letsreview/internal/layergen"
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/changestack"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 // projectLayerDiagrams serves POST .../change-stack/layers/{id}/diagrams:
@@ -96,7 +96,7 @@ func (s *Server) drawLayerDiagrams(ctx context.Context, projectID string, layer 
 	cwd := ""
 	if saved, ok := s.layeringSession(projectID, session); ok && reviveRunDir(saved.Cwd) {
 		session, cwd = saved, saved.Cwd
-	} else if cwd, err = os.MkdirTemp("", "letsreview-diagrams-"); err != nil {
+	} else if cwd, err = os.MkdirTemp("", "gitlayers-diagrams-"); err != nil {
 		return none, fmt.Errorf("diagrams workspace: %w", err)
 	}
 	defer os.RemoveAll(cwd)
@@ -145,7 +145,7 @@ func (s *Server) layeringSession(projectID string, want layergen.ACPSession) (la
 }
 
 // reviveRunDir recreates a finished run's directory, empty: tools find a saved
-// session by the directory it ran in. It only creates a letsreview run
+// session by the directory it ran in. It only creates a gitlayers run
 // directory directly under the temp directory, and never reuses one.
 func reviveRunDir(dir string) bool {
 	parent, err := filepath.EvalSymlinks(filepath.Dir(dir))
@@ -153,7 +153,7 @@ func reviveRunDir(dir string) bool {
 		return false
 	}
 	temp, err := filepath.EvalSymlinks(os.TempDir())
-	if err != nil || parent != temp || !strings.HasPrefix(filepath.Base(dir), "letsreview-run-") {
+	if err != nil || parent != temp || !strings.HasPrefix(filepath.Base(dir), "gitlayers-run-") {
 		return false
 	}
 	return os.Mkdir(dir, 0o700) == nil

@@ -25,7 +25,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 // reserveAddr hands out a spare loopback address: bound once to pick a free
@@ -96,7 +96,7 @@ func startServerBinary(t *testing.T, bin, repo, addr, home, db string, extra ...
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 	if err := cmd.Start(); err != nil {
-		t.Fatalf("start letsreview: %v", err)
+		t.Fatalf("start gitlayers: %v", err)
 	}
 	t.Cleanup(func() {
 		if cmd.ProcessState == nil {
@@ -104,7 +104,7 @@ func startServerBinary(t *testing.T, bin, repo, addr, home, db string, extra ...
 			_, _ = cmd.Process.Wait()
 		}
 		if t.Failed() {
-			t.Logf("letsreview (%s) output:\n%s", addr, out.String())
+			t.Logf("gitlayers (%s) output:\n%s", addr, out.String())
 		}
 	})
 	return cmd
@@ -184,7 +184,7 @@ func processesMatching(t *testing.T, marker string) int {
 
 // pidPathUnder returns the pid file location for an isolated HOME.
 func pidPathUnder(home string) string {
-	return filepath.Join(home, ".local", "share", "letsreview", "server.pid")
+	return filepath.Join(home, ".local", "share", "gitlayers", "server.pid")
 }
 
 // TestStopServerSignalsProcessAndWaits proves the stop flow really waits

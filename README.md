@@ -1,8 +1,8 @@
-# letsreview
+# gitlayers
 
 Review what your AI agent wrote, in a browser, before it lands.
 
-`letsreview` opens your Git diff as a short list of **layers**, one per thing the change does. Read them in order, comment on the exact lines, and send the comments back to your agent. No pull request needed.
+`gitlayers` opens your Git diff as a short list of **layers**, one per thing the change does. Read them in order, comment on the exact lines, and send the comments back to your agent. No pull request needed.
 
 ![A layer: its diff, with every changed hunk listed beside it](./docs/images/layer.png)
 
@@ -11,16 +11,16 @@ Review what your AI agent wrote, in a browser, before it lands.
 You need Git and Go 1.27 or later.
 
 ```sh
-go install github.com/mohammed-io/letsreview@v0.1.2
+go install github.com/mohammed-io/gitlayers@v0.1.2
 ```
 
 Upgrading from v0.0.7 or earlier: your old review history is not carried over. The old database file is kept, and a new one is started.
 
-Or build from source (needs Node with npm for the web interface), which puts `letsreview` in `$(go env GOPATH)/bin`:
+Or build from source (needs Node with npm for the web interface), which puts `gitlayers` in `$(go env GOPATH)/bin`:
 
 ```sh
-git clone https://github.com/mohammed-io/letsreview.git
-cd letsreview
+git clone https://github.com/mohammed-io/gitlayers.git
+cd gitlayers
 make web-build
 make install
 ```
@@ -28,7 +28,7 @@ make install
 Make sure that directory is on your `PATH`, then check your setup:
 
 ```sh
-letsreview doctor
+gitlayers doctor
 ```
 
 ### AI tool (for generated reviews)
@@ -47,8 +47,8 @@ Reading diffs and commenting work without any of them (`--generate-layers=false`
 ## Quick start
 
 ```sh
-letsreview /path/to/repo --open                        # your uncommitted changes
-letsreview /path/to/repo --open --base main...HEAD     # a branch
+gitlayers /path/to/repo --open                        # your uncommitted changes
+gitlayers /path/to/repo --open --base main...HEAD     # a branch
 ```
 
 The page is at `http://127.0.0.1:55492`. Running the command again for another repository adds it to the same server.
@@ -81,11 +81,11 @@ Comment on lines, then submit. Your agent reads the comments over MCP, applies t
 Open **Projects** to browse pull requests and stacks, or go to `/gh/owner/repo/pulls`, `/gh/owner/repo/stacks` or `/gh/owner/repo/pull/42`. Publishing comments uses your signed-in `gh` account or the GitHub API.
 
 ### Desktop window
-`letsreview app [<repo>]` shows the same interface in a native window (macOS, needs Xcode Command Line Tools).
+`gitlayers app [<repo>]` shows the same interface in a native window (macOS, needs Xcode Command Line Tools).
 
 ## Privacy
 
-The server listens on your machine only and stores everything in `~/.letsreview/`. It has no account and no hosted service. Generating a review sends your diff and related files to the AI tool you chose, and GitHub features talk to GitHub.
+The server listens on your machine only and stores everything in `~/.gitlayers/`. It has no account and no hosted service. Generating a review sends your diff and related files to the AI tool you chose, and GitHub features talk to GitHub.
 
 ## Connect your agent (MCP)
 
@@ -94,7 +94,7 @@ Add the server to your agent:
 ```json
 {
   "mcpServers": {
-    "letsreview": { "command": "letsreview", "args": ["mcp"] }
+    "gitlayers": { "command": "gitlayers", "args": ["mcp"] }
   }
 }
 ```
@@ -104,7 +104,7 @@ This goes in `.mcp.json` for Claude Code. For OpenCode, add to `opencode.json`:
 ```json
 {
   "mcp": {
-    "letsreview": { "type": "local", "command": ["letsreview", "mcp"] }
+    "gitlayers": { "type": "local", "command": ["gitlayers", "mcp"] }
   }
 }
 ```
@@ -112,14 +112,14 @@ This goes in `.mcp.json` for Claude Code. For OpenCode, add to `opencode.json`:
 For Codex:
 
 ```sh
-codex mcp add letsreview -- letsreview mcp
+codex mcp add gitlayers -- gitlayers mcp
 ```
 
 Then ask your agent to request a code review.
 
 | Tool | What it does |
 |------|-------------|
-| `request_code_review` | Clarifies harness/model when unconfigured (`needs_input`), then creates session, opens browser, echoes what runs + returns `sessionId` + `lastEventSeq` |
+| `request_code_review` | Clarifies harness/model when unconfigured (`needs_input`) — harnesses: `agy`, `codex`, `opencode`, `claude` — then creates session, opens browser, echoes what runs + returns `sessionId` + `lastEventSeq` |
 | `get_pending_events` | Non-blocking poll for new events since last `seq` (including hunk questions as `explanation_requested`) |
 | `get_review_result` | Returns latest submitted review with unresolved comments, plus session staleness (`stale`/`staleReason` and a `warning` to relay when stale) |
 | `get_review_progress` | Read-only hunk priorities, decisions, questions, and progress; optional exact `filePath` filter (progress totals remain session-wide) |
@@ -133,29 +133,29 @@ Then ask your agent to request a code review.
 
 | Command | What it does |
 |---|---|
-| `letsreview <repo>` | Serve a repository (`--open`, `--base`, `--addr`, `--db`) |
-| `letsreview app [<repo>]` | The same, in a native window |
-| `letsreview layers <repo>` | Generate the review files without the UI |
-| `letsreview findings <repo>` | Print findings (`--severity critical,major`) |
-| `letsreview comments <repo>` | Print reviewer comments (`--json`) |
-| `letsreview status` | Show what the running server holds |
-| `letsreview stop` | Stop the server |
-| `letsreview init` | Write a starter config (`-g` for the global one) |
-| `letsreview doctor` | Check the local setup |
-| `letsreview sweep` / `prune` | Clean up old data (dry run unless `--live`) |
-| `letsreview mcp` | Run the MCP server |
+| `gitlayers <repo>` | Serve a repository (`--open`, `--base`, `--addr`, `--db`) |
+| `gitlayers app [<repo>]` | The same, in a native window |
+| `gitlayers layers <repo>` | Generate the review files without the UI |
+| `gitlayers findings <repo>` | Print findings (`--severity critical,major`) |
+| `gitlayers comments <repo>` | Print reviewer comments (`--json`) |
+| `gitlayers status` | Show what the running server holds |
+| `gitlayers stop` | Stop the server |
+| `gitlayers init` | Write a starter config (`-g` for the global one) |
+| `gitlayers doctor` | Check the local setup |
+| `gitlayers sweep` / `prune` | Clean up old data (dry run unless `--live`) |
+| `gitlayers mcp` | Run the MCP server |
 
 Keys in the browser: `Cmd/Ctrl+K` searches, clicking a changed line comments on it, `Cmd+Enter` saves, `Escape` closes.
 
-Settings (tool, model and effort per step) are in the web settings page or in `~/.letsreview/config.toml` and `<repo>/.letsreview/config.toml`. All flags and keys are in the [HANDBOOK](./HANDBOOK.md).
+Settings (tool, model and effort per step) are in the web settings page or in `~/.gitlayers/config.toml` and `<repo>/.gitlayers/config.toml`. All flags and keys are in the [HANDBOOK](./HANDBOOK.md).
 
 ## Development
 
 You need Go 1.27+, Node with npm, and [`air`](https://github.com/air-verse/air) for Go live reload.
 
 ```sh
-git clone https://github.com/mohammed-io/letsreview.git
-cd letsreview
+git clone https://github.com/mohammed-io/gitlayers.git
+cd gitlayers
 (cd internal/server/web && npm install)
 go install github.com/air-verse/air@latest
 ```

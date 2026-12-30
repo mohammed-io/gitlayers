@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/mohammed-io/letsreview/internal/changestack"
+	"github.com/mohammed-io/gitlayers/internal/changestack"
 )
 
 // Candidate is the model's complete v2 output unit.

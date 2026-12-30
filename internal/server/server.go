@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	legacyname "github.com/mohammed-io/gitlayers/internal/legacy"
 	"go.laravel.com/web"
 	"io/fs"
 	"net"
@@ -24,12 +25,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/framework"
-	"github.com/mohammed-io/letsreview/internal/gitdiff"
-	"github.com/mohammed-io/letsreview/internal/layergen"
-	"github.com/mohammed-io/letsreview/internal/runner"
-	"github.com/mohammed-io/letsreview/internal/server/pipeline"
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/framework"
+	"github.com/mohammed-io/gitlayers/internal/gitdiff"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/runner"
+	"github.com/mohammed-io/gitlayers/internal/server/pipeline"
+	"github.com/mohammed-io/gitlayers/internal/store"
 	"go.laravel.com/routing"
 	"go.laravel.com/schedule"
 	"go.laravel.com/validation/rule"
@@ -224,7 +225,7 @@ type AgentComment struct {
 // The store is the source of truth now; the file is only read once by the
 // legacy import on first open of an empty database.
 func reviewsPath(repoPath string) string {
-	return filepath.Join(repoPath, ".git", "letsreview", "reviews.json")
+	return filepath.Join(legacyname.Dir(filepath.Join(repoPath, ".git")), "reviews.json")
 }
 
 // ReviewRecord is one submitted review as served by GET .../reviews
@@ -284,12 +285,12 @@ type eventWaiter struct {
 // the OS temp directory: it persists for the process lifetime (reviews
 // survive across a session's HTTP calls) but never touches the user's
 // default database, and concurrent stores in one process stay isolated.
-// The `letsreview mcp` command's embedded owner uses NewStoreAtPath to
+// The `gitlayers mcp` command's embedded owner uses NewStoreAtPath to
 // share the user's real review database instead.
 func NewStore() *Store {
-	dir, err := os.MkdirTemp("", "letsreview-store-")
+	dir, err := os.MkdirTemp("", "gitlayers-store-")
 	if err == nil {
-		if db, dbErr := store.Open(filepath.Join(dir, "letsreview-v2.db")); dbErr == nil {
+		if db, dbErr := store.Open(filepath.Join(dir, "gitlayers-v2.db")); dbErr == nil {
 			return &Store{db: db, waiters: map[string][]eventWaiter{}}
 		}
 	}
@@ -297,14 +298,14 @@ func NewStore() *Store {
 	// ephemeral in-memory store rather than refusing to serve.
 	db, err := store.Open(":memory:")
 	if err != nil {
-		panic(fmt.Sprintf("letsreview: even the in-memory store failed to open: %v", err))
+		panic(fmt.Sprintf("gitlayers: even the in-memory store failed to open: %v", err))
 	}
 	return &Store{db: db, waiters: map[string][]eventWaiter{}}
 }
 
 // NewStoreAtPath opens a Store at an explicit database location. An empty
-// path falls through store.Open's own tiers (LETSREVIEW_DB, then the
-// default ~/.letsreview/letsreview-v2.db) — the full resolution the `letsreview
+// path falls through store.Open's own tiers (GITLAYERS_DB, then the
+// default ~/.gitlayers/gitlayers-v2.db) — the full resolution the `gitlayers
 // mcp` embedded owner wants. Unlike NewStore, a failed open is an error:
 // an explicit path that cannot be opened must surface, not silently
 // degrade to throwaway state.
@@ -326,8 +327,8 @@ func (s *Store) Path() string {
 	return s.db.Path()
 }
 
-// DefaultStorePath resolves the store's implicit location: LETSREVIEW_DB
-// when set, otherwise ~/.letsreview/letsreview-v2.db. Commands that must show
+// DefaultStorePath resolves the store's implicit location: GITLAYERS_DB
+// when set, otherwise ~/.gitlayers/gitlayers-v2.db. Commands that must show
 // or pass on a concrete path (the mcp embedded owner) use it instead of
 // relying on an empty store.Open argument.
 func DefaultStorePath() (string, error) {
@@ -338,7 +339,7 @@ func DefaultStorePath() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve home directory: %w", err)
 	}
-	return filepath.Join(home, ".letsreview", "letsreview-v2.db"), nil
+	return legacyname.Database(home), nil
 }
 
 // reviewEventPayload is the JSON stored in events.payload. Review carries
@@ -830,8 +831,8 @@ func (s *Server) initRunner() {
 }
 
 // WithDBPath points the server at a SQLite database file. The path is
-// resolved by internal/store: empty means LETSREVIEW_DB, then the default
-// ~/.letsreview/letsreview-v2.db; ":memory:" opens the ephemeral database.
+// resolved by internal/store: empty means GITLAYERS_DB, then the default
+// ~/.gitlayers/gitlayers-v2.db; ":memory:" opens the ephemeral database.
 func WithDBPath(path string) Option {
 	return func(s *Server) { s.dbPath = &path }
 }
@@ -1307,7 +1308,7 @@ func (s *Server) pruneStaleE(now time.Time) ([]string, error) {
 
 // startReaper periodically runs the scheduled stale-project sweep. Laravel's
 // scheduler is minute-based and waits for the next minute boundary, so a
-// small interval driver keeps letsreview's start-relative cadence (first sweep
+// small interval driver keeps gitlayers's start-relative cadence (first sweep
 // after sweepInterval, tests may tighten it to milliseconds) while Laravel's
 // scheduler executes the registered task. Started with the HTTP server,
 // exactly once per Server; Close stops it and waits for an in-flight sweep.
@@ -2154,7 +2155,7 @@ func defaultPipelineDir(absRepo string) string {
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, ".local", "share", "letsreview", "layers", legacy)
+	return filepath.Join(legacyname.Dir(filepath.Join(home, ".local", "share")), "layers", legacy)
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

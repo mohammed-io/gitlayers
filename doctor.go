@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mohammed-io/gitlayers/internal/legacy"
 	"io"
 	"log/slog"
 	"net/http"
@@ -17,11 +18,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mohammed-io/letsreview/internal/config"
-	"github.com/mohammed-io/letsreview/internal/layergen"
-	"github.com/mohammed-io/letsreview/internal/proc"
-	"github.com/mohammed-io/letsreview/internal/server"
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/config"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/proc"
+	"github.com/mohammed-io/gitlayers/internal/server"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 // stderrFile routes writes to the process's current os.Stderr, so a JSON
@@ -32,14 +33,14 @@ func (stderrFile) Write(p []byte) (int, error) { return os.Stderr.Write(p) }
 
 // initLogging installs the process logger: slog with a JSON handler on
 // stderr. Verbosity comes from --log-level (debug|info|warn|error), with
-// LETSREVIEW_LOG as the environment fallback — an explicit flag wins. It
+// GITLAYERS_LOG as the environment fallback — an explicit flag wins. It
 // runs before every command (root PersistentPreRun) so the CLI's own slog
 // lines and the server package's diagnostics (server.SetLogger) share the
 // one handler.
 func initLogging(cmd *cobra.Command) {
 	level := flagString(cmd, "log-level")
 	if level == "" {
-		level = os.Getenv("LETSREVIEW_LOG")
+		level = os.Getenv("GITLAYERS_LOG")
 	}
 	var lvl slog.Level
 	switch strings.ToLower(level) {
@@ -52,7 +53,7 @@ func initLogging(cmd *cobra.Command) {
 	case "error":
 		lvl = slog.LevelError
 	default:
-		fmt.Fprintf(os.Stderr, "letsreview: unknown log level %q (want debug|info|warn|error); using info\n", level)
+		fmt.Fprintf(os.Stderr, "gitlayers: unknown log level %q (want debug|info|warn|error); using info\n", level)
 		lvl = slog.LevelInfo
 	}
 	logger := slog.New(slog.NewJSONHandler(stderrFile{}, &slog.HandlerOptions{Level: lvl}))
@@ -60,7 +61,7 @@ func initLogging(cmd *cobra.Command) {
 	server.SetLogger(logger)
 }
 
-// ---- letsreview doctor ----
+// ---- gitlayers doctor ----
 
 // doctorPass is one pipeline pass's effective harness/model, resolved the
 // same way a run would resolve it (flags + config here, env + compiled
@@ -154,7 +155,7 @@ func doctorCheckConfig(rep *doctorReport, cmd *cobra.Command, repo string) (conf
 	var lines []string
 	globalFound := false
 	if home, err := os.UserHomeDir(); err == nil {
-		p := filepath.Join(home, ".letsreview", "config.toml")
+		p := filepath.Join(legacy.DotDir(home), "config.toml")
 		switch _, statErr := os.Stat(p); {
 		case statErr == nil:
 			globalFound = true
@@ -166,7 +167,7 @@ func doctorCheckConfig(rep *doctorReport, cmd *cobra.Command, repo string) (conf
 		}
 	}
 	if repo != "" {
-		p := filepath.Join(repo, ".letsreview", "config.toml")
+		p := filepath.Join(legacy.DotDir(repo), "config.toml")
 		if _, err := os.Stat(p); err == nil {
 			lines = append(lines, fmt.Sprintf("project config: %s", p))
 		} else {
@@ -182,7 +183,7 @@ func doctorCheckConfig(rep *doctorReport, cmd *cobra.Command, repo string) (conf
 		rep.add(doctorCheck{
 			name:   "config",
 			detail: err.Error(),
-			hint:   "fix the reported line, or regenerate the template with: letsreview init -g",
+			hint:   "fix the reported line, or regenerate the template with: gitlayers init -g",
 			lines:  lines,
 		})
 		return cfg, passes
@@ -194,7 +195,7 @@ func doctorCheckConfig(rep *doctorReport, cmd *cobra.Command, repo string) (conf
 		rep.add(doctorCheck{
 			name:   "config",
 			detail: "no config file found — defaults in effect",
-			hint:   "run: letsreview init -g  (writes the editable ~/.letsreview/config.toml)",
+			hint:   "run: gitlayers init -g  (writes the editable ~/.gitlayers/config.toml)",
 			lines:  lines,
 		})
 		return cfg, passes
@@ -239,7 +240,7 @@ func doctorEffectivePasses(cmd *cobra.Command, cfg *config.Config) []doctorPass 
 // (ErrDatabaseLocked).
 func doctorCheckDatabase(rep *doctorReport, cmd *cobra.Command, cfg config.Config) {
 	// Same tiers as the sweep/prune/mcp commands: --db > config [db].path >
-	// LETSREVIEW_DB > the store default (~/.letsreview/letsreview-v2.db).
+	// GITLAYERS_DB > the store default (~/.gitlayers/gitlayers-v2.db).
 	dbPath := flagString(cmd, "db")
 	if dbPath == "" {
 		dbPath = cfg.DB.Path
@@ -264,7 +265,7 @@ func doctorCheckDatabase(rep *doctorReport, cmd *cobra.Command, cfg config.Confi
 			rep.add(doctorCheck{
 				name:   "database",
 				detail: detail,
-				hint:   "the database is single-owner: stop the server (letsreview stop) or join it with: letsreview -a <addr> <repo>",
+				hint:   "the database is single-owner: stop the server (gitlayers stop) or join it with: gitlayers -a <addr> <repo>",
 			})
 		default:
 			rep.add(doctorCheck{
@@ -420,8 +421,8 @@ func doctorCheckServer(rep *doctorReport, cmd *cobra.Command, cfg config.Config)
 	if err != nil {
 		rep.add(doctorCheck{
 			name:   "server",
-			detail: fmt.Sprintf("no letsreview server answering at %s", addr),
-			hint:   "start one with: letsreview <repo>  (then join it from other repos with: letsreview -a <addr> <repo>)",
+			detail: fmt.Sprintf("no gitlayers server answering at %s", addr),
+			hint:   "start one with: gitlayers <repo>  (then join it from other repos with: gitlayers -a <addr> <repo>)",
 		})
 		return
 	}
@@ -435,7 +436,7 @@ func doctorCheckServer(rep *doctorReport, cmd *cobra.Command, cfg config.Config)
 		rep.add(doctorCheck{
 			name:   "server",
 			detail: fmt.Sprintf("%s answered %d at /api/health", addr, resp.StatusCode),
-			hint:   "restart the server (letsreview stop, then letsreview <repo>)",
+			hint:   "restart the server (gitlayers stop, then gitlayers <repo>)",
 		})
 		return
 	}
@@ -450,7 +451,7 @@ func doctorCheckServer(rep *doctorReport, cmd *cobra.Command, cfg config.Config)
 }
 
 // doctorCheckEnvironment verifies the git tooling and, when it exists, the
-// ~/.letsreview directory's permissions (it holds the review database).
+// ~/.gitlayers directory's permissions (it holds the review database).
 func doctorCheckEnvironment(rep *doctorReport) {
 	var lines []string
 	ok := true
@@ -468,9 +469,9 @@ func doctorCheckEnvironment(rep *doctorReport) {
 	}
 
 	if home, err := os.UserHomeDir(); err != nil {
-		lines = append(lines, "home directory not resolvable — skipped ~/.letsreview check")
+		lines = append(lines, "home directory not resolvable — skipped ~/.gitlayers check")
 	} else {
-		dir := filepath.Join(home, ".letsreview")
+		dir := legacy.DotDir(home)
 		st, err := os.Stat(dir)
 		switch {
 		case os.IsNotExist(err):
@@ -486,12 +487,12 @@ func doctorCheckEnvironment(rep *doctorReport) {
 		}
 	}
 
-	env := doctorCheck{name: "environment", ok: ok, detail: "git + ~/.letsreview", lines: lines}
+	env := doctorCheck{name: "environment", ok: ok, detail: "git + ~/.gitlayers", lines: lines}
 	switch {
 	case !ok && gitMissing:
 		env.hint = "install git (the CLI and pipeline read repositories through it)"
 	case !ok:
-		env.hint = "tighten the flagged path: chmod 700 ~/.letsreview"
+		env.hint = "tighten the flagged path: chmod 700 ~/.gitlayers"
 	}
 	rep.add(env)
 }

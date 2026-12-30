@@ -10,7 +10,7 @@ import (
 )
 
 // This file persists the review-pipeline state machine next to the reviewed
-// repository: <repo>/.git/letsreview/state.json. Inside .git the file never
+// repository: <repo>/.git/gitlayers/state.json. Inside .git the file never
 // shows up in git status (so it cannot join the repo's own diff) and it
 // survives server restarts — the UI shows the last recorded per-pass states,
 // their harness/model and timings even before any live run exists.

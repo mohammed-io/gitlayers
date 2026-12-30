@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/mohammed-io/letsreview/internal/server"
+	"github.com/mohammed-io/gitlayers/internal/server"
 )
 
 func TestGetReviewProgressReadsHunksAndFiltersFiles(t *testing.T) {

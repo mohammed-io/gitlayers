@@ -84,7 +84,7 @@ func TestDesktopSettingsScriptDispatchesTheWebEvent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const eventName = "letsreview:open-settings"
+	const eventName = "gitlayers:open-settings"
 	if !strings.Contains(string(web), `OPEN_SETTINGS_EVENT = "`+eventName+`"`) {
 		t.Fatalf("web constant must be %q", eventName)
 	}
@@ -93,8 +93,8 @@ func TestDesktopSettingsScriptDispatchesTheWebEvent(t *testing.T) {
 	}
 }
 
-func TestDesktopWindowTitleAndAppNameAreLetsReview(t *testing.T) {
-	if appDisplayName != "LetsReview" {
+func TestDesktopWindowTitleAndAppNameAreGitLayers(t *testing.T) {
+	if appDisplayName != "GitLayers" {
 		t.Fatalf("display name = %q", appDisplayName)
 	}
 	if got := strings.TrimSuffix(appBundleName, ".app"); got != appDisplayName {

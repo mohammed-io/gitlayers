@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
 )
 
 // startWriteTimeoutStreamServer serves app with a real listener and a short

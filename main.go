@@ -8,7 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/mohammed-io/letsreview/internal/proc"
+	"github.com/mohammed-io/gitlayers/internal/legacy"
+	"github.com/mohammed-io/gitlayers/internal/proc"
 	"io"
 	"net"
 	"net/http"
@@ -23,14 +24,14 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mohammed-io/letsreview/internal/browser"
-	"github.com/mohammed-io/letsreview/internal/config"
-	"github.com/mohammed-io/letsreview/internal/gitdiff"
-	"github.com/mohammed-io/letsreview/internal/layergen"
-	"github.com/mohammed-io/letsreview/internal/mcp"
-	"github.com/mohammed-io/letsreview/internal/server"
-	"github.com/mohammed-io/letsreview/internal/store"
-	"github.com/mohammed-io/letsreview/internal/version"
+	"github.com/mohammed-io/gitlayers/internal/browser"
+	"github.com/mohammed-io/gitlayers/internal/config"
+	"github.com/mohammed-io/gitlayers/internal/gitdiff"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/mcp"
+	"github.com/mohammed-io/gitlayers/internal/server"
+	"github.com/mohammed-io/gitlayers/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/version"
 )
 
 const defaultAddr = "127.0.0.1:55492"
@@ -84,6 +85,7 @@ type projectResponse struct {
 }
 
 func main() {
+	legacy.Env()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -289,11 +291,11 @@ func versionString() string {
 
 func newRootCmd(ctx context.Context) *cobra.Command {
 	rootCmd := &cobra.Command{
-		Use:   "letsreview <repo>",
+		Use:   "gitlayers <repo>",
 		Short: "Local web UI for reviewing AI-generated code changes",
-		Long: "letsreview opens a browser UI for reviewing Git diffs, collecting line feedback,\n" +
+		Long: "gitlayers opens a browser UI for reviewing Git diffs, collecting line feedback,\n" +
 			"and handing that feedback back to an AI agent through MCP.\n\n" +
-			"Use `letsreview layers <repo>` to generate capability layers with the AI pipeline.",
+			"Use `gitlayers layers <repo>` to generate capability layers with the AI pipeline.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			open, _ := cmd.Flags().GetBool("open")
@@ -303,9 +305,9 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 	rootCmd.Version = versionString()
 
 	// Structured logging: one slog JSON handler for the whole process,
-	// initialized before any command runs (LETSREVIEW_LOG env, then this
+	// initialized before any command runs (GITLAYERS_LOG env, then this
 	// flag — an explicit flag wins).
-	rootCmd.PersistentFlags().String("log-level", "", "log verbosity: debug|info|warn|error (default LETSREVIEW_LOG or info)")
+	rootCmd.PersistentFlags().String("log-level", "", "log verbosity: debug|info|warn|error (default GITLAYERS_LOG or info)")
 	rootCmd.PersistentPreRun = func(cmd *cobra.Command, args []string) {
 		initLogging(cmd)
 	}
@@ -328,18 +330,18 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 			"once grouping lands.\n\n" +
 			"Each pass takes a prompt and exports its object shape (layers-output.json,\n" +
 			"security-output.json, review-output.json); the passes merge into\n" +
-			"findings-output.json for `letsreview <repo> --findings-json ...`.\n\n" +
+			"findings-output.json for `gitlayers <repo> --findings-json ...`.\n\n" +
 			"Harness and model switch per pass: --bin/--model are the shared\n" +
 			"defaults (LAYER_BIN/LAYER_MODEL env, default agy/gemini-3.8-flash-low),\n" +
 			"with per-pass --layers-bin/--describe-bin/--security-bin/--review-bin and\n" +
 			"--layers-model/--describe-model/--security-model/--review-model overrides\n" +
 			"(LAYERS_BIN/DESCRIBE_BIN/SECURITY_BIN/REVIEW_BIN, LAYERS_MODEL/DESCRIBE_MODEL/\n" +
 			"SECURITY_MODEL/REVIEW_MODEL env). Configuration files\n" +
-			"(~/.letsreview/config.toml, <repo>/.letsreview/config.toml) sit underneath\n" +
+			"(~/.gitlayers/config.toml, <repo>/.gitlayers/config.toml) sit underneath\n" +
 			"these flags and above the environment. Supported harnesses: agy (--sandbox),\n" +
 			"codex (exec -s read-only), and opencode (run --format json, no sandbox\n" +
 			"facility); others fail closed. Agents run read-only against staged inputs —\n" +
-			"they execute only the letsreview-append MCP server's add/del tools (rows\n" +
+			"they execute only the gitlayers-append MCP server's add/del tools (rows\n" +
 			"to the run's output/result.jsonl), never other tools, tests, or builds.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -373,7 +375,7 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 		},
 	}
 	layersCmd.Flags().String("base", "", "base ref or range to review (e.g. main...HEAD) instead of the working tree")
-	layersCmd.Flags().StringP("out", "o", "", "output directory (default: ~/.local/share/letsreview/layers/<projectID>)")
+	layersCmd.Flags().StringP("out", "o", "", "output directory (default: ~/.local/share/gitlayers/layers/<projectID>)")
 	layersCmd.Flags().String("bin", "", "shared agent harness CLI (default: LAYER_BIN or agy)")
 	layersCmd.Flags().String("model", "", "shared model id (default: LAYER_MODEL or gemini-3.8-flash-low)")
 	layersCmd.Flags().String("reasoning", "", "reasoning effort for all passes (default: REASONING or harness default)")
@@ -395,7 +397,7 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 		Use:   "findings <repo>",
 		Short: "Read AI review findings for a repo from the running server",
 		Long: "Prints the pipeline findings (id, severity, file:line, title, detail) for the\n" +
-			"project backed by <repo>. Reads from the running letsreview server.\n" +
+			"project backed by <repo>. Reads from the running gitlayers server.\n" +
 			"Use --json for machine-readable output, --severity to filter\n" +
 			"(comma-separated: critical,major,minor,trivial).",
 		Args: cobra.ExactArgs(1),
@@ -414,7 +416,7 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 			return runFindings(cmd.Context(), cmd.OutOrStdout(), addr, absRepo, severity, asJSON)
 		},
 	}
-	findingsCmd.Flags().StringP("addr", "a", defaultAddr, "address of the running letsreview server")
+	findingsCmd.Flags().StringP("addr", "a", defaultAddr, "address of the running gitlayers server")
 	findingsCmd.Flags().Bool("json", false, "output raw JSON")
 	findingsCmd.Flags().String("severity", "", "filter by severity: comma-separated critical,major,minor,trivial")
 
@@ -439,7 +441,7 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 			return runComments(cmd.Context(), cmd.OutOrStdout(), addr, absRepo, asJSON)
 		},
 	}
-	commentsCmd.Flags().StringP("addr", "a", defaultAddr, "address of the running letsreview server")
+	commentsCmd.Flags().StringP("addr", "a", defaultAddr, "address of the running gitlayers server")
 	commentsCmd.Flags().Bool("json", false, "output raw JSON")
 
 	mcpCmd := &cobra.Command{
@@ -453,7 +455,7 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 			}
 			addr := resolveAddr(cmd, &cfg)
 			// The embedded server's database: --db flag > config [db].path >
-			// LETSREVIEW_DB > the store default (~/.letsreview/letsreview-v2.db).
+			// GITLAYERS_DB > the store default (~/.gitlayers/gitlayers-v2.db).
 			dbPath := flagString(cmd, "db")
 			if dbPath == "" {
 				dbPath = cfg.DB.Path
@@ -470,11 +472,11 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 		},
 	}
 	mcpCmd.Flags().StringP("addr", "a", defaultAddr, "address to listen on")
-	mcpCmd.Flags().String("db", "", "SQLite database for the embedded server (default: config [db].path, then LETSREVIEW_DB, then ~/.letsreview/letsreview-v2.db)")
+	mcpCmd.Flags().String("db", "", "SQLite database for the embedded server (default: config [db].path, then GITLAYERS_DB, then ~/.gitlayers/gitlayers-v2.db)")
 
 	stopCmd := &cobra.Command{
 		Use:   "stop",
-		Short: "Stop the running letsreview server",
+		Short: "Stop the running gitlayers server",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return stopServer(cmd.OutOrStdout())
 		},
@@ -482,12 +484,12 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 
 	initCmd := &cobra.Command{
 		Use:   "init [-g|--global] [--force] [<repo>]",
-		Short: "Write the default letsreview config.toml",
-		Long: "Write the default letsreview config file so you can edit it in place.\n\n" +
-			"Without -g, writes <repo>/.letsreview/config.toml (repo defaults to the\n" +
+		Short: "Write the default gitlayers config.toml",
+		Long: "Write the default gitlayers config file so you can edit it in place.\n\n" +
+			"Without -g, writes <repo>/.gitlayers/config.toml (repo defaults to the\n" +
 			"current directory and must be a git repository — the project config lives\n" +
 			"inside the repo). With -g/--global, writes the global\n" +
-			"~/.letsreview/config.toml instead and ignores any repo argument.\n\n" +
+			"~/.gitlayers/config.toml instead and ignores any repo argument.\n\n" +
 			"An existing config file is never overwritten; pass --force to replace it.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -496,7 +498,7 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 			return runInit(cmd.OutOrStdout(), global, force, args)
 		},
 	}
-	initCmd.Flags().BoolP("global", "g", false, "write the global ~/.letsreview/config.toml instead of the project one")
+	initCmd.Flags().BoolP("global", "g", false, "write the global ~/.gitlayers/config.toml instead of the project one")
 	initCmd.Flags().Bool("force", false, "overwrite an existing config file")
 
 	sweepCmd := &cobra.Command{
@@ -512,10 +514,10 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 			"--merged also sweeps branches that still exist but are fully merged " +
 			"into main (or master). The server runs the gone-branch part of this " +
 			"sweep on every boot.\n\n" +
-			"The review database is single-owner: while a letsreview server is " +
+			"The review database is single-owner: while a gitlayers server is " +
 			"running, this command refuses to open the database (\"database in " +
 			"use\"). Stop the server first, or use it while it runs by joining " +
-			"it with `letsreview -a <addr>`.",
+			"it with `gitlayers -a <addr>`.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// No repo argument, so only the global config file applies (the
 			// same rule the mcp command follows).
@@ -524,7 +526,7 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 				return err
 			}
 			// Same database tiers as the mcp command: --db > config [db].path >
-			// LETSREVIEW_DB > the store default (~/.letsreview/letsreview-v2.db).
+			// GITLAYERS_DB > the store default (~/.gitlayers/gitlayers-v2.db).
 			dbPath := flagString(cmd, "db")
 			if dbPath == "" {
 				dbPath = cfg.DB.Path
@@ -540,7 +542,7 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 			return runSweep(cmd.OutOrStdout(), dbPath, live, merged)
 		},
 	}
-	sweepCmd.Flags().String("db", "", "SQLite database file (default: config [db].path, then LETSREVIEW_DB, then ~/.letsreview/letsreview-v2.db)")
+	sweepCmd.Flags().String("db", "", "SQLite database file (default: config [db].path, then GITLAYERS_DB, then ~/.gitlayers/gitlayers-v2.db)")
 	sweepCmd.Flags().Bool("live", false, "perform the sweep (the default is a dry run that only reports)")
 	sweepCmd.Flags().Bool("merged", false, "also sweep branches that exist but are fully merged into main/master")
 
@@ -558,10 +560,10 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 			"VACUUM after a live prune to reclaim disk space and reports the " +
 			"database size before and after. The server applies the same policy " +
 			"(20 runs / 30 days) on every boot and after every run finishes.\n\n" +
-			"The review database is single-owner: while a letsreview server is " +
+			"The review database is single-owner: while a gitlayers server is " +
 			"running, this command refuses to open the database (\"database in " +
 			"use\"). Stop the server first, or use it while it runs by joining " +
-			"it with `letsreview -a <addr>`.",
+			"it with `gitlayers -a <addr>`.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// No repo argument, so only the global config file applies (the
 			// same rule the sweep command follows).
@@ -570,7 +572,7 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 				return err
 			}
 			// Same database tiers as the sweep command: --db > config
-			// [db].path > LETSREVIEW_DB > the store default.
+			// [db].path > GITLAYERS_DB > the store default.
 			dbPath := flagString(cmd, "db")
 			if dbPath == "" {
 				dbPath = cfg.DB.Path
@@ -595,7 +597,7 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 			return runPrune(cmd.OutOrStdout(), dbPath, live, keep, days, vacuum)
 		},
 	}
-	pruneCmd.Flags().String("db", "", "SQLite database file (default: config [db].path, then LETSREVIEW_DB, then ~/.letsreview/letsreview-v2.db)")
+	pruneCmd.Flags().String("db", "", "SQLite database file (default: config [db].path, then GITLAYERS_DB, then ~/.gitlayers/gitlayers-v2.db)")
 	pruneCmd.Flags().Bool("dry-run", true, "report what would be deleted without touching the database (the default)")
 	pruneCmd.Flags().Bool("live", false, "perform the prune (overrides --dry-run)")
 	pruneCmd.Flags().Int("keep", server.DefaultRunKeep, "always keep the newest N runs per project")
@@ -605,16 +607,16 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 	doctorCmd := &cobra.Command{
 		Use:   "doctor [<repo>]",
 		Short: "One-shot health report: config, database, harnesses, server, environment",
-		Long: "Check the local letsreview setup and print one PASS/FAIL line per check\n" +
+		Long: "Check the local gitlayers setup and print one PASS/FAIL line per check\n" +
 			"with a fix hint for every failure. Checks: config files (global + project\n" +
 			"when <repo> is given, with the effective harness/model per pass), the\n" +
 			"review database (migration state, single-owner lock, size), the\n" +
 			"pass harnesses on PATH, the running server (/api/health), and the\n" +
-			"environment (git, ~/.letsreview permissions). Exits 0 only when every\n" +
+			"environment (git, ~/.gitlayers permissions). Exits 0 only when every\n" +
 			"check passes.\n\n" +
 			"The database check opens the resolved store (--db > config [db].path >\n" +
-			"LETSREVIEW_DB > ~/.letsreview/letsreview-v2.db) and closes it again; while\n" +
-			"a letsreview server owns the database the check reports the holder's\n" +
+			"GITLAYERS_DB > ~/.gitlayers/gitlayers-v2.db) and closes it again; while\n" +
+			"a gitlayers server owns the database the check reports the holder's\n" +
 			"pid and the join hint instead.",
 		Args: cobra.MaximumNArgs(1),
 		// The report itself is the error output; a failed doctor exits 1
@@ -633,13 +635,13 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 			return runDoctor(cmd, cmd.OutOrStdout(), repo)
 		},
 	}
-	doctorCmd.Flags().String("db", "", "SQLite database file (default: config [db].path, then LETSREVIEW_DB, then ~/.letsreview/letsreview-v2.db)")
-	doctorCmd.Flags().StringP("addr", "a", defaultAddr, "address of the running letsreview server")
+	doctorCmd.Flags().String("db", "", "SQLite database file (default: config [db].path, then GITLAYERS_DB, then ~/.gitlayers/gitlayers-v2.db)")
+	doctorCmd.Flags().StringP("addr", "a", defaultAddr, "address of the running gitlayers server")
 
 	statusCmd := &cobra.Command{
 		Use:   "status",
 		Short: "Summarize the running server: projects, branches, latest runs, unresolved comments",
-		Long: "Read-only overview of the running letsreview server: its version plus,\n" +
+		Long: "Read-only overview of the running gitlayers server: its version plus,\n" +
 			"per project, the registered path, branch(es) with their last-seen times,\n" +
 			"the latest pipeline run (state, created/finished times) and the\n" +
 			"unresolved comment count — the same state the web UI shows. Use --json\n" +
@@ -658,7 +660,7 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 			return runStatus(cmd.Context(), cmd.OutOrStdout(), addr, asJSON)
 		},
 	}
-	statusCmd.Flags().StringP("addr", "a", defaultAddr, "address of the running letsreview server")
+	statusCmd.Flags().StringP("addr", "a", defaultAddr, "address of the running gitlayers server")
 	statusCmd.Flags().Bool("json", false, "output raw JSON")
 
 	rootCmd.AddCommand(mcpCmd, stopCmd, initCmd, layersCmd, findingsCmd, commentsCmd, sweepCmd, pruneCmd, doctorCmd, statusCmd)
@@ -670,11 +672,11 @@ func newRootCmd(ctx context.Context) *cobra.Command {
 // with merged the merged-but-present branches join the candidates. Without
 // live the sweep is a dry run: candidates are reported, nothing deleted.
 // addServeFlags registers the flags that control serving a repo. The root
-// browser command and `letsreview app` share them.
+// browser command and `gitlayers app` share them.
 func addServeFlags(cmd *cobra.Command) {
 	cmd.Flags().StringP("addr", "a", defaultAddr, "address to listen on")
 	cmd.Flags().Bool("allow-remote", false, "allow binding a non-loopback address (the local server has no authentication)")
-	cmd.Flags().String("db", "", "SQLite database file (default: config [db].path, then LETSREVIEW_DB, then ~/.letsreview/letsreview-v2.db)")
+	cmd.Flags().String("db", "", "SQLite database file (default: config [db].path, then GITLAYERS_DB, then ~/.gitlayers/gitlayers-v2.db)")
 	cmd.Flags().Bool("open", false, "open browser automatically (opt-in; default is silent)")
 	cmd.Flags().String("layers-json", "", "layer grouping JSON (layers-output.json) — groups the diff into capability layers")
 	cmd.Flags().String("findings-json", "", "findings JSON (findings-output.json) — findings, diagrams and blast radius")
@@ -862,7 +864,7 @@ func runInit(stdout io.Writer, global bool, force bool, args []string) error {
 		if err != nil {
 			return fmt.Errorf("resolve home directory: %w", err)
 		}
-		target = filepath.Join(home, ".letsreview", "config.toml")
+		target = filepath.Join(legacy.DotDir(home), "config.toml")
 	} else {
 		repo := "."
 		if len(args) == 1 {
@@ -875,7 +877,7 @@ func runInit(stdout io.Writer, global bool, force bool, args []string) error {
 		if err := checkGitRepo(absRepo); err != nil {
 			return err
 		}
-		target = filepath.Join(absRepo, ".letsreview", "config.toml")
+		target = filepath.Join(legacy.DotDir(absRepo), "config.toml")
 	}
 	written, err := config.WriteDefault(target, force)
 	if err != nil {
@@ -945,7 +947,7 @@ func runServer(ctx context.Context, stdout io.Writer, addr string, repoPath stri
 
 	opts := []server.Option{}
 	// Previous artifacts in the default dir are served until fresh ones
-	// land (plain `letsreview <repo>` regenerates in the background).
+	// land (plain `gitlayers <repo>` regenerates in the background).
 	// Explicit flags always win.
 	explicitFlags := layersJSON != "" || findingsJSON != ""
 	if !explicitFlags {
@@ -970,12 +972,12 @@ func runServer(ctx context.Context, stdout io.Writer, addr string, repoPath stri
 	// Automatic generation on open/join follows --generate-layers.
 	opts = append(opts, server.WithAutoGenerate(generate))
 	// The server owns the SQLite database: flag > config [db].path, else the
-	// store's own tiers (LETSREVIEW_DB, then ~/.letsreview/letsreview-v2.db).
+	// store's own tiers (GITLAYERS_DB, then ~/.gitlayers/gitlayers-v2.db).
 	opts = append(opts, server.WithDBPath(dbPath))
 	app, err := server.New(absRepo, opts...)
 	if err != nil {
 		listener.Close()
-		return fmt.Errorf("start letsreview: %w", err)
+		return fmt.Errorf("start gitlayers: %w", err)
 	}
 
 	// Graceful shutdown: the first SIGINT/SIGTERM cancels the serve context
@@ -992,11 +994,11 @@ func runServer(ctx context.Context, stdout io.Writer, addr string, repoPath stri
 		fmt.Fprintf(stdout, "shutting down (%v)…\n", sig)
 		cancelServe()
 		second := <-signals
-		fmt.Fprintf(os.Stderr, "letsreview: second signal (%v) — exiting immediately\n", second)
+		fmt.Fprintf(os.Stderr, "gitlayers: second signal (%v) — exiting immediately\n", second)
 		os.Exit(128 + int(second.(syscall.Signal)))
 	}()
 
-	// Plain `letsreview <repo>` (no JSON flags) triggers background
+	// Plain `gitlayers <repo>` (no JSON flags) triggers background
 	// generation of all four passes; the UI shows per-pass generating
 	// states meanwhile. Explicit flags skip the auto-run; joining processes
 	// never trigger the pipeline (only the owning process).
@@ -1053,7 +1055,7 @@ func runServer(ctx context.Context, stdout io.Writer, addr string, repoPath stri
 	// the pid entry, so the next start never races the checkpoint.
 	serveErr := app.ServeWithShutdown(serveCtx, listener)
 	if err := app.Close(); err != nil {
-		fmt.Fprintf(os.Stderr, "letsreview: close review store: %v\n", err)
+		fmt.Fprintf(os.Stderr, "gitlayers: close review store: %v\n", err)
 	}
 	removePIDEntry(pidPath, os.Getpid())
 	return serveErr
@@ -1064,9 +1066,9 @@ func runLayers(ctx context.Context, stdout io.Writer, absRepo string, baseRef st
 	passOpts.BaseRef = baseRef
 	passOpts.OutDir = outDir
 	passOpts.Progress = func(msg string) { fmt.Fprintln(stdout, msg) }
-	// Temporary QALAMIO-80 debug aid: LETSREVIEW_PASS_LOGS=1 streams the
+	// Temporary QALAMIO-80 debug aid: GITLAYERS_PASS_LOGS=1 streams the
 	// raw harness stdout of every pass (the CI-style pass logs) to stderr.
-	if os.Getenv("LETSREVIEW_PASS_LOGS") != "" {
+	if os.Getenv("GITLAYERS_PASS_LOGS") != "" {
 		passOpts.OnPassLog = func(pass layergen.PassName, chunk string) {
 			fmt.Fprintf(os.Stderr, "===== pass log: %s =====\n%s", pass, chunk)
 		}
@@ -1081,14 +1083,14 @@ func runLayers(ctx context.Context, stdout io.Writer, absRepo string, baseRef st
 		printPassTimings(stdout, outcome.Passes)
 		if res.LayersPath != "" {
 			fmt.Fprintf(stdout, "layers ready, but a later pass failed: %v\n", err)
-			fmt.Fprintf(stdout, "serve with:\n  letsreview %s --layers-json %s\n", absRepo, res.LayersPath)
+			fmt.Fprintf(stdout, "serve with:\n  gitlayers %s --layers-json %s\n", absRepo, res.LayersPath)
 			return errSilent
 		}
 		return err
 	}
 	fmt.Fprintf(stdout, "generated:\n  %s\n  %s\n  %s\n  %s\n", res.LayersPath, res.SecurityPath, res.ReviewPath, res.FindingsPath)
 	printPassTimings(stdout, outcome.Passes)
-	fmt.Fprintf(stdout, "serve with:\n  letsreview %s --layers-json %s --findings-json %s\n", absRepo, res.LayersPath, res.FindingsPath)
+	fmt.Fprintf(stdout, "serve with:\n  gitlayers %s --layers-json %s --findings-json %s\n", absRepo, res.LayersPath, res.FindingsPath)
 	return nil
 }
 
@@ -1104,7 +1106,7 @@ func printPassTimings(stdout io.Writer, passes []layergen.PassState) {
 // defaultLayersDir keeps generated review artifacts out of the repo they
 // describe (a layers-output.json inside the repo would join its own diff).
 func defaultLayersDir(absRepo string) string {
-	return filepath.Join(homeDataDir(), "letsreview", "layers", legacyProjectID(absRepo))
+	return filepath.Join(legacy.Dir(homeDataDir()), "layers", legacyProjectID(absRepo))
 }
 
 // clearReviewCache deletes the cached review artifacts for a repo: the
@@ -1160,7 +1162,7 @@ func fetchJSON(ctx context.Context, addr string, path string, out any) error {
 	client := &http.Client{Timeout: 5 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("cannot reach letsreview at %s (start one with: letsreview <repo>): %w", addr, err)
+		return fmt.Errorf("cannot reach gitlayers at %s (start one with: gitlayers <repo>): %w", addr, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
@@ -1415,7 +1417,7 @@ func defaultPIDFilePath() string {
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, ".local", "share", "letsreview", "server.pid")
+	return filepath.Join(legacy.Dir(filepath.Join(home, ".local", "share")), "server.pid")
 }
 
 func appendPIDFile(path string, pid int, addr string) error {
@@ -1516,7 +1518,7 @@ func stopServer(stdout io.Writer) error {
 	entries, err := readAllPIDEntries(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			fmt.Fprintln(stdout, "no letsreview server is running")
+			fmt.Fprintln(stdout, "no gitlayers server is running")
 			return nil
 		}
 		return fmt.Errorf("read pid file: %w", err)

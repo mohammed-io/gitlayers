@@ -13,7 +13,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/mohammed-io/letsreview/internal/proc"
+	"github.com/mohammed-io/gitlayers/internal/legacy"
+	"github.com/mohammed-io/gitlayers/internal/proc"
 	"os"
 	"path/filepath"
 	"sort"
@@ -165,7 +166,7 @@ func verifySnapshotBytes(snap RunSnapshot, raw []byte) error {
 // no storage to persist into, so the path is empty and nothing is written.
 // Creating <repo>/.git there would make a fake, unusable git directory.
 func resolveStatePath(repo string) string {
-	dir, ok := gitLetsreviewDir(repo)
+	dir, ok := gitGitlayersDir(repo)
 	if !ok {
 		return ""
 	}
@@ -173,34 +174,34 @@ func resolveStatePath(repo string) string {
 }
 
 // DefaultRunDir is the private per-run artifact directory:
-// <git letsreview dir>/runs/<runID>. QALAMIO-54: pass artifacts are retry
+// <git gitlayers dir>/runs/<runID>. QALAMIO-54: pass artifacts are retry
 // state for one run, not advertised outputs — the DB stores what the UI
 // serves, so nothing lands in a shared artifact directory.
 func DefaultRunDir(repo, runID string) string {
-	return filepath.Join(resolveGitLetsreviewDir(repo), "runs", runID)
+	return filepath.Join(resolveGitGitlayersDir(repo), "runs", runID)
 }
 
-// resolveGitLetsreviewDir resolves the repo's letsreview storage dir
-// through git (worktree-safe); <repo>/.git/letsreview is the fallback.
-func resolveGitLetsreviewDir(repo string) string {
-	if dir, ok := gitLetsreviewDir(repo); ok {
+// resolveGitGitlayersDir resolves the repo's gitlayers storage dir
+// through git (worktree-safe); <repo>/.git/gitlayers is the fallback.
+func resolveGitGitlayersDir(repo string) string {
+	if dir, ok := gitGitlayersDir(repo); ok {
 		return dir
 	}
-	return filepath.Join(repo, ".git", "letsreview")
+	return legacy.Dir(filepath.Join(repo, ".git"))
 }
 
-// gitLetsreviewDir asks git for the repo's letsreview storage dir. ok is
+// gitGitlayersDir asks git for the repo's gitlayers storage dir. ok is
 // false when git cannot answer for repo.
-func gitLetsreviewDir(repo string) (string, bool) {
-	out, err := runGitPath(repo, "letsreview")
+func gitGitlayersDir(repo string) (string, bool) {
+	out, err := runGitPath(repo, "gitlayers")
 	if err != nil || out == "" {
 		return "", false
 	}
 	p := strings.TrimSpace(out)
 	if filepath.IsAbs(p) {
-		return p, true
+		return legacy.Path(filepath.Dir(p), "gitlayers", "letsreview"), true
 	}
-	return filepath.Join(repo, p), true
+	return legacy.Path(filepath.Dir(filepath.Join(repo, p)), "gitlayers", "letsreview"), true
 }
 
 func runGitPath(repo, name string) (string, error) {

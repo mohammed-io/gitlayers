@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/mohammed-io/gitlayers/internal/legacy"
 	"go.laravel.com/web"
 	"net/http"
 	"net/url"
@@ -13,13 +14,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 // Large pull requests. GitHub refuses the single diff endpoint for PRs with
 // more than 300 changed files (HTTP 406). Opening such a PR starts a background
 // job instead: a bare partial clone per repository and a detached worktree at
-// the PR head, both under letsreview's own cache directory. The diff is
+// the PR head, both under gitlayers's own cache directory. The diff is
 // merge-base(base, head)..head and then flows through the same snapshot,
 // project and session code as every other PR. No user repository is touched.
 
@@ -97,7 +98,7 @@ func WithLargePullRemote(fn func(owner, repo string) string) Option {
 	}
 }
 
-// largePullRoot is the cache directory: <UserCacheDir>/letsreview/large-pulls.
+// largePullRoot is the cache directory: <UserCacheDir>/gitlayers/large-pulls.
 func (s *Server) largePullRoot() (string, error) {
 	st := largePullStateFor(s)
 	st.mu.Lock()
@@ -110,7 +111,7 @@ func (s *Server) largePullRoot() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve user cache directory: %w", err)
 	}
-	return filepath.Join(cache, "letsreview", "large-pulls"), nil
+	return filepath.Join(legacy.Dir(cache), "large-pulls"), nil
 }
 
 func (s *Server) largePullRemoteURL(owner, repo string) string {
@@ -424,10 +425,10 @@ func fetchPullRefs(ctx context.Context, repoDir string, in largePullOpen, report
 	if in.Detail.Head.SHA == "" || in.Detail.Base.SHA == "" {
 		return newPullClientError(http.StatusBadGateway, "unknown_sha", "pull request metadata has no head or base SHA")
 	}
-	headRef := fmt.Sprintf("refs/letsreview/pull/%d/head", n)
+	headRef := fmt.Sprintf("refs/gitlayers/pull/%d/head", n)
 	refspecs := []string{fmt.Sprintf("+refs/pull/%d/head:%s", n, headRef)}
 	if in.Detail.Base.Ref != "" {
-		refspecs = append(refspecs, fmt.Sprintf("+refs/heads/%s:refs/letsreview/base/%s", in.Detail.Base.Ref, in.Detail.Base.Ref))
+		refspecs = append(refspecs, fmt.Sprintf("+refs/heads/%s:refs/gitlayers/base/%s", in.Detail.Base.Ref, in.Detail.Base.Ref))
 	}
 	args := append(append([]string{}, largePullGitAuth...), "fetch", "--filter=blob:none", "--progress", "origin")
 	if _, err := runLargeGit(ctx, repoDir, 0, report, append(args, refspecs...)...); err != nil {

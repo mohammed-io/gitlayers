@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/mohammed-io/letsreview/internal/gitdiff"
+	"github.com/mohammed-io/gitlayers/internal/gitdiff"
 )
 
 // Coordinate validation failure reasons (see GITHUB-API.md).

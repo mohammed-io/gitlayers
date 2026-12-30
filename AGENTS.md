@@ -2,7 +2,7 @@
 
 ## Role
 
-You are working on `letsreview`: Go CLI + local web UI + MCP server for human-in-loop code review.
+You are working on `gitlayers`: Go CLI + local web UI + MCP server for human-in-loop code review.
 
 ## Hard Rules
 
@@ -12,8 +12,8 @@ You are working on `letsreview`: Go CLI + local web UI + MCP server for human-in
 - Never run `git init` in app/runtime code. App inspects existing repos only.
   Approved exception: large GitHub PR checkouts (`internal/server/pulls_large*.go`)
   may run `git clone --bare --filter=blob:none`, `fetch` and `worktree add` on
-  bare clones and worktrees under letsreview's own cache dir
-  (`<UserCacheDir>/letsreview/large-pulls`). They never `git init`, never touch a
+  bare clones and worktrees under gitlayers's own cache dir
+  (`<UserCacheDir>/gitlayers/large-pulls`). They never `git init`, never touch a
   user repository, and never write outside that cache dir.
 - Never overwrite user changes. Check `git status --short` before edits.
 - Prefer small pure funcs, table tests, observable behavior tests.
@@ -38,9 +38,9 @@ You are working on `letsreview`: Go CLI + local web UI + MCP server for human-in
 ## Verify
 
 ```sh
-GOCACHE=/private/tmp/letsreview-gocache go test ./...
-GOCACHE=/private/tmp/letsreview-gocache go vet ./...
-GOCACHE=/private/tmp/letsreview-gocache go build .
+GOCACHE=/private/tmp/gitlayers-gocache go test ./...
+GOCACHE=/private/tmp/gitlayers-gocache go vet ./...
+GOCACHE=/private/tmp/gitlayers-gocache go build .
 ```
 
 ## Architecture
@@ -56,11 +56,11 @@ GOCACHE=/private/tmp/letsreview-gocache go build .
 
 ## Runtime Model
 
-- `letsreview <repo>` requires an explicit repo path. No args shows help.
+- `gitlayers <repo>` requires an explicit repo path. No args shows help.
 - First CLI process owns HTTP server.
 - Later CLI processes register extra repos with same server and heartbeat.
 - UI shows live working tree diff; pipeline status streams via SSE with 2s polling fallback.
-- All state persists in SQLite at `~/.letsreview/letsreview-v2.db` (`--db`/config/`LETSREVIEW_DB` override): projects, branches, pipeline runs, sessions, summaries, comments, explanations, events. Deleting a branch cascades its pipeline data; comment history survives (session/branch linkage NULLed, branch_name snapshot kept).
+- All state persists in SQLite at `~/.gitlayers/gitlayers-v2.db` (`--db`/config/`GITLAYERS_DB` override): projects, branches, pipeline runs, sessions, summaries, comments, explanations, events. Deleting a branch cascades its pipeline data; comment history survives (session/branch linkage NULLed, branch_name snapshot kept).
 - Schema is defined by Laravel migrations (schema builder) and applied by Laravel's migrator at store `Open` (fresh database; pre-Laravel databases are renamed aside to `.pre-laravel-<unix time>`, never modified or deleted). Periodic maintenance runs through Laravel's scheduler.
 - Submit review sends only unresolved comments to MCP agent.
 - Agent reads approved comments via `get_feedback` and closes them via `mark_feedback_applied`; feedback goes stale on diff change or a newer review.

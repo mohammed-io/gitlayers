@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/mohammed-io/letsreview/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
 )
 
 // startAuto runs an automatic start with fake passes, as a review open or

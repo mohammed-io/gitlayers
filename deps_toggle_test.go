@@ -3,8 +3,8 @@ package main
 import (
 	"testing"
 
-	"github.com/mohammed-io/letsreview/internal/config"
-	"github.com/mohammed-io/letsreview/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/config"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
 )
 
 func TestDependencyCheckNeedsTheSecurityReview(t *testing.T) {

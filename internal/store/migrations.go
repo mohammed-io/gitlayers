@@ -21,7 +21,7 @@ var migrations = []db.Migration{
 	{Name: "0001_init", Run: createSchema},
 }
 
-// createSchema creates every table and index of the letsreview database with
+// createSchema creates every table and index of the gitlayers database with
 // Laravel's schema builder. Four indexes (two DESC orderings and two partial
 // indexes) are not expressible with the builder and are created with raw SQL
 // after the tables exist.

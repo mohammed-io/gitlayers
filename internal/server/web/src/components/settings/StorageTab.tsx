@@ -6,7 +6,7 @@ type Worktree = { id: string; repo: string; number: number; path: string; sizeBy
 
 const size = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`);
 
-/** Local checkouts letsreview made for large pull requests, with a way out. */
+/** Local checkouts gitlayers made for large pull requests, with a way out. */
 export function StorageTab() {
   const client = useQueryClient();
   const query = useQuery({

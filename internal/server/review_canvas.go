@@ -14,10 +14,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/changestack"
-	"github.com/mohammed-io/letsreview/internal/gitdiff"
-	"github.com/mohammed-io/letsreview/internal/layergen"
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/changestack"
+	"github.com/mohammed-io/gitlayers/internal/gitdiff"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 // Review canvas: hunk-by-hunk human review. Hunks are derived

@@ -50,7 +50,7 @@ const (
 //
 // A nil inputs map bootstraps the bare workspace, ready for StageInput calls.
 func Bootstrap(inputs map[string][]byte) (*Sandbox, error) {
-	dir, err := os.MkdirTemp("", "letsreview-run-")
+	dir, err := os.MkdirTemp("", "gitlayers-run-")
 	if err != nil {
 		return nil, fmt.Errorf("create run dir: %w", err)
 	}

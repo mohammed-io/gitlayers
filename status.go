@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// ---- letsreview status ----
+// ---- gitlayers status ----
 
 // apiStatus* mirror the GET /api/status wire shape (internal/server/status.go).
 type apiStatusBranch struct {
@@ -41,7 +41,7 @@ type apiStatus struct {
 
 // runStatus reads the running server's combined summary and renders it
 // read-only. Reaching no server is a clean error — fetchJSON already adds
-// the "start one with: letsreview <repo>" hint.
+// the "start one with: gitlayers <repo>" hint.
 func runStatus(ctx context.Context, stdout io.Writer, addr string, asJSON bool) error {
 	var payload apiStatus
 	if err := fetchJSON(ctx, addr, "/api/status", &payload); err != nil {
@@ -60,7 +60,7 @@ func runStatus(ctx context.Context, stdout io.Writer, addr string, asJSON bool) 
 	if version == "" {
 		version = "unknown version"
 	}
-	fmt.Fprintf(stdout, "server %s (letsreview %s)\n", addr, version)
+	fmt.Fprintf(stdout, "server %s (gitlayers %s)\n", addr, version)
 	for _, p := range payload.Projects {
 		fmt.Fprintf(stdout, "%s [%s]\n", p.Path, p.State)
 		if len(p.Branches) == 0 {

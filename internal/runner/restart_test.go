@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/layergen"
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 // callCounts counts harness invocations per pass across managers, so a
@@ -70,7 +70,7 @@ func newRestartEnv(t *testing.T) restartEnv {
 	t.Helper()
 	dir := t.TempDir()
 	repo := makeMiniRepo(t)
-	path := filepath.Join(dir, "letsreview.db")
+	path := filepath.Join(dir, "gitlayers.db")
 	db, err := store.Open(path)
 	if err != nil {
 		t.Fatalf("open store: %v", err)

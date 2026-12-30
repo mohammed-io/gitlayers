@@ -81,7 +81,7 @@ func TestParseUnifiedResolvesGitNamesExactly(t *testing.T) {
 // are not diff text: the hunk must keep exactly its own lines.
 func TestParseUnifiedIgnoresBudgetMarkerAfterHunk(t *testing.T) {
 	diff := "diff --git a/m.txt b/m.txt\n--- a/m.txt\n+++ b/m.txt\n@@ -1,2 +1,2 @@\n keep\n-a\n+b\n" +
-		"[letsreview] context budget: other.txt omitted (12 bytes); metadata in manifest.json\n"
+		"[gitlayers] context budget: other.txt omitted (12 bytes); metadata in manifest.json\n"
 	files := ParseUnified(diff)
 	if len(files) != 1 || len(files[0].Hunks) != 1 {
 		t.Fatalf("files/hunks = %d/%v, want one file with one hunk", len(files), files)

@@ -32,7 +32,7 @@ func TestForEngineerIsSavedAndReadPerStep(t *testing.T) {
 	if err := SaveModelSettings(ModelSettings{}); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(filepath.Join(home, ".letsreview", "config.toml"))
+	raw, err := os.ReadFile(filepath.Join(home, ".gitlayers", "config.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}

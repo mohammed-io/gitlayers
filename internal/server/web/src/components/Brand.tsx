@@ -2,23 +2,16 @@ export function BrandMark({ size = 28 }: { size?: number }) {
   return (
     <svg
       width={size}
-      height={Math.round((size / 28) * 24)}
-      viewBox="0 0 28 24"
+      height={size}
+      viewBox="4 4 24 27"
       fill="none"
       aria-hidden="true"
       className="shrink-0"
     >
       <path
-        d="M8 2H2v20h6M20 2h6v20h-6"
-        stroke="#62dfaa"
-        strokeWidth="3"
-        strokeLinecap="square"
-      />
-      <path
-        d="m8.5 12 4 4 8-9"
-        stroke="#62dfaa"
-        strokeWidth="3"
-        strokeLinecap="round"
+        d="m16 6 10 6-10 6-10-6Zm-10 12 10 6 10-6M6 23l10 6 10-6"
+        stroke="#8db8ff"
+        strokeWidth="2.5"
         strokeLinejoin="round"
       />
     </svg>
@@ -37,7 +30,7 @@ export default function Brand({
       <BrandMark />
       {showWordmark ? (
         <span className="lr-brand-wordmark truncate text-[20px] font-bold leading-none tracking-[-0.02em] text-txt-hi">
-          letsreview
+          gitlayers
         </span>
       ) : null}
     </span>

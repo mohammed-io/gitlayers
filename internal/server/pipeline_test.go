@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/layergen"
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 func pipelineStatus(t *testing.T, handler http.Handler, path string) map[string]any {
@@ -565,11 +565,11 @@ func waitForRunState(t *testing.T, app *Server, want string) store.PipelineRun {
 }
 
 // TestPipelineSnapshotFromPersistedState verifies a server restart serves the
-// state machine persisted in <repo>/.git/letsreview/state.json, and flags it
+// state machine persisted in <repo>/.git/gitlayers/state.json, and flags it
 // stale when the live diff no longer matches the recorded diff hash.
 func TestPipelineSnapshotFromPersistedState(t *testing.T) {
 	repo := makeRepo(t)
-	stateDir := filepath.Join(repo, ".git", "letsreview")
+	stateDir := filepath.Join(repo, ".git", "gitlayers")
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -606,7 +606,7 @@ func TestPipelineSnapshotFromPersistedState(t *testing.T) {
 // states recorded before provenance existed: no diffHash, no stale key.
 func TestPipelineSnapshotLegacyStateHasNoStale(t *testing.T) {
 	repo := makeRepo(t)
-	stateDir := filepath.Join(repo, ".git", "letsreview")
+	stateDir := filepath.Join(repo, ".git", "gitlayers")
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		t.Fatal(err)
 	}

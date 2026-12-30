@@ -8,7 +8,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"github.com/mohammed-io/letsreview/internal/store/storetest"
+	"github.com/mohammed-io/gitlayers/internal/store/storetest"
 	"io"
 	"net"
 	"net/http"
@@ -20,8 +20,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/server"
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/server"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 // runDoctorCLI drives an arbitrary root command through cobra and returns
@@ -90,18 +90,18 @@ func TestDoctorCleanMachineNamesMissingPieces(t *testing.T) {
 	}
 	for _, want := range []string{
 		"config",
-		"not found at " + filepath.Join(home, ".letsreview", "config.toml"),
+		"not found at " + filepath.Join(home, ".gitlayers", "config.toml"),
 		"harness agy",
 		"not found in PATH",
 		"server",
-		"no letsreview server answering at",
+		"no gitlayers server answering at",
 		"check(s) failed",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("doctor output missing %q, got:\n%s", want, out)
 		}
 	}
-	if !strings.Contains(out, "letsreview init -g") {
+	if !strings.Contains(out, "gitlayers init -g") {
 		t.Fatalf("missing config must carry the init hint, got:\n%s", out)
 	}
 }
@@ -111,7 +111,7 @@ func TestDoctorCleanMachineNamesMissingPieces(t *testing.T) {
 func TestDoctorHealthySetupPasses(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	writeConfig(t, filepath.Join(home, ".letsreview", "config.toml"), "[harness]\nname = \"agy\"\n")
+	writeConfig(t, filepath.Join(home, ".gitlayers", "config.toml"), "[harness]\nname = \"agy\"\n")
 	t.Setenv("PATH", fakeBinDir(t, map[string]string{"agy": agyVersionScript}))
 	// The fake agy is written just before doctor runs it, so its first exec
 	// can stall for seconds on macOS (new executables are assessed on first
@@ -210,7 +210,7 @@ func TestDoctorLockedDatabaseNamesHolderPID(t *testing.T) {
 func TestDoctorHarnessFailureNamesConfigSource(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	global := filepath.Join(home, ".letsreview", "config.toml")
+	global := filepath.Join(home, ".gitlayers", "config.toml")
 	if err := os.MkdirAll(filepath.Dir(global), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ model = "m"
 		t.Fatal(err)
 	}
 	repo := t.TempDir()
-	project := filepath.Join(repo, ".letsreview", "config.toml")
+	project := filepath.Join(repo, ".gitlayers", "config.toml")
 	if err := os.MkdirAll(filepath.Dir(project), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +303,7 @@ func TestDoctorHarnessTimeoutStillPasses(t *testing.T) {
 	prev := harnessProbeBudget
 	harnessProbeBudget = 300 * time.Millisecond
 	t.Cleanup(func() { harnessProbeBudget = prev })
-	writeConfig(t, filepath.Join(home, ".letsreview", "config.toml"), "[harness]\nname = \"slowbin\"\n")
+	writeConfig(t, filepath.Join(home, ".gitlayers", "config.toml"), "[harness]\nname = \"slowbin\"\n")
 	t.Setenv("PATH", fakeBinDir(t, map[string]string{
 		// /bin/sleep by absolute path: the fake PATH holds only this dir.
 		"slowbin": "#!/bin/sh\n/bin/sleep 2\necho \"slowbin 1.0\"\n",
@@ -321,7 +321,7 @@ func TestDoctorHarnessTimeoutStillPasses(t *testing.T) {
 	}
 }
 
-// `letsreview status` against a live server must reflect the store state
+// `gitlayers status` against a live server must reflect the store state
 // the UI shows: project path and state, surviving branches (the boot sweep
 // already removed the deleted 'gone' ref), the latest run's state, and the
 // unresolved comment count.
@@ -352,7 +352,7 @@ func TestStatusCommandMatchesServerState(t *testing.T) {
 		t.Fatalf("status must succeed against a live server: %v\n%s", err, out)
 	}
 	for _, want := range []string{
-		"server " + addr + " (letsreview ",
+		"server " + addr + " (gitlayers ",
 		repo + " [active]",
 		"branch done (last seen ",
 		"branch feature (last seen ",
@@ -386,7 +386,7 @@ func TestStatusWithoutServerFailsWithHint(t *testing.T) {
 	if err == nil {
 		t.Fatal("status without a server must fail")
 	}
-	if !strings.Contains(err.Error(), "cannot reach letsreview at") || !strings.Contains(err.Error(), "start one with: letsreview <repo>") {
+	if !strings.Contains(err.Error(), "cannot reach gitlayers at") || !strings.Contains(err.Error(), "start one with: gitlayers <repo>") {
 		t.Fatalf("status must fail with the start hint, got: %v", err)
 	}
 }
@@ -412,13 +412,13 @@ func captureStderrMain(t *testing.T, fn func()) string {
 	return <-read
 }
 
-// The log tiers: LETSREVIEW_LOG governs when no flag is set (error
+// The log tiers: GITLAYERS_LOG governs when no flag is set (error
 // suppresses info lines); an explicit --log-level wins over the env and
 // the emitted lines are slog JSON with level and msg fields.
 func TestLogLevelEnvAndFlagTiers(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("LETSREVIEW_LOG", "error")
+	t.Setenv("GITLAYERS_LOG", "error")
 
 	run := func(extra ...string) string {
 		args := append([]string{"doctor", "-a", deadAddr(t)}, extra...)
@@ -429,16 +429,16 @@ func TestLogLevelEnvAndFlagTiers(t *testing.T) {
 	}
 
 	if stderr := run(); strings.Contains(stderr, "tier probe line") {
-		t.Fatalf("LETSREVIEW_LOG=error must suppress info lines, got:\n%s", stderr)
+		t.Fatalf("GITLAYERS_LOG=error must suppress info lines, got:\n%s", stderr)
 	}
 
 	stderr := run("--log-level", "debug")
 	if !strings.Contains(stderr, `"level":"INFO"`) || !strings.Contains(stderr, `"msg":"tier probe line"`) {
-		t.Fatalf("explicit --log-level must beat LETSREVIEW_LOG and emit JSON with level/msg, got:\n%s", stderr)
+		t.Fatalf("explicit --log-level must beat GITLAYERS_LOG and emit JSON with level/msg, got:\n%s", stderr)
 	}
 
 	// Back to the documented default: info passes without any tier set.
-	t.Setenv("LETSREVIEW_LOG", "")
+	t.Setenv("GITLAYERS_LOG", "")
 	stderr = run()
 	if !strings.Contains(stderr, `"level":"INFO"`) || !strings.Contains(stderr, `"msg":"tier probe line"`) {
 		t.Fatalf("default level must emit info lines as JSON, got:\n%s", stderr)

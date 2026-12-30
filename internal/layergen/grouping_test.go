@@ -10,7 +10,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/mohammed-io/letsreview/internal/changestack"
+	"github.com/mohammed-io/gitlayers/internal/changestack"
 )
 
 func TestIsTestPath(t *testing.T) {

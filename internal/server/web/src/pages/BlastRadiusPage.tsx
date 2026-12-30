@@ -105,7 +105,7 @@ function EmptyGraphState() {
           components.
         </p>
         <code className="mt-3 block rounded-md border border-ink-700 bg-ink-850 px-2.5 py-1.5 font-mono text-xs text-txt-mid">
-          letsreview layers &lt;repo&gt;
+          gitlayers layers &lt;repo&gt;
         </code>
       </div>
     </div>
@@ -216,7 +216,7 @@ export function BlastRadiusPage() {
       return (
         <div className="flex h-full items-center justify-center p-6">
           <p className="max-w-sm text-center text-sm leading-relaxed text-txt-lo">
-            Could not load the blast radius — is the letsreview server running?
+            Could not load the blast radius — is the gitlayers server running?
           </p>
         </div>
       );

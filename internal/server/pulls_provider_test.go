@@ -97,7 +97,7 @@ func TestGitHubAPIProviderRequestsAndMapping(t *testing.T) {
 		t.Fatalf("list query = %q", firstReq.URL.RawQuery)
 	}
 	if firstReq.Header.Get("Accept") != pullJSONAccept || firstReq.Header.Get("Authorization") != "Bearer secret-token" ||
-		firstReq.Header.Get("X-GitHub-Api-Version") != pullAPIVersion || firstReq.Header.Get("User-Agent") != "letsreview" {
+		firstReq.Header.Get("X-GitHub-Api-Version") != pullAPIVersion || firstReq.Header.Get("User-Agent") != "gitlayers" {
 		t.Fatalf("request headers = %+v", firstReq.Header)
 	}
 	summary := pulls[0]

@@ -7,7 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/mohammed-io/letsreview/internal/store/storetest"
+	"github.com/mohammed-io/gitlayers/internal/store/storetest"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 // scope returns the project-scoped API prefix for the server's single
@@ -55,7 +55,7 @@ func TestWebUIIncludesReviewCockpit(t *testing.T) {
 	}
 	body := rec.Body.String()
 	// The server serves the built React SPA when dist/index.html exists and
-	// the embedded placeholder shell otherwise; both identify as letsreview.
+	// the embedded placeholder shell otherwise; both identify as gitlayers.
 	spa := strings.Contains(body, `id="root"`)
 	placeholder := strings.Contains(body, "make web-build")
 	if !spa && !placeholder {
@@ -393,12 +393,12 @@ func TestPruneStaleMarksOnlyStaleUnpinned(t *testing.T) {
 	freshID := onlyProjectID(t, app)
 
 	// stale but pinned: survives (MCP-owned projects never expire).
-	pinnedID, _, err := app.store.db.UpsertProject("/tmp/letsreview-test-pinned", "main", store.ProjectPinned)
+	pinnedID, _, err := app.store.db.UpsertProject("/tmp/gitlayers-test-pinned", "main", store.ProjectPinned)
 	if err != nil {
 		t.Fatalf("seed pinned project: %v", err)
 	}
 	// stale and unpinned: marked stale by the reaper.
-	staleID, _, err := app.store.db.UpsertProject("/tmp/letsreview-test-stale", "main", store.ProjectActive)
+	staleID, _, err := app.store.db.UpsertProject("/tmp/gitlayers-test-stale", "main", store.ProjectActive)
 	if err != nil {
 		t.Fatalf("seed stale project: %v", err)
 	}
@@ -538,8 +538,8 @@ func TestWebUIStaticAssetsResolve(t *testing.T) {
 	// In SPA mode only the bundle reference is asserted; the placeholder shell
 	// (pre-build) is asserted above.
 	spaMode := strings.Contains(html, "/assets/index-")
-	if !spaMode && !strings.Contains(html, "letsreview") {
-		t.Fatalf("expected placeholder shell to identify as letsreview")
+	if !spaMode && !strings.Contains(html, "gitlayers") {
+		t.Fatalf("expected placeholder shell to identify as gitlayers")
 	}
 }
 

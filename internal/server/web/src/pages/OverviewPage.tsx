@@ -10,7 +10,7 @@ export default function OverviewPage() {
   if (entry.status === "error") {
     return (
       <div className="flex h-full items-center justify-center text-sm text-txt-faint">
-        Could not load the change stack — is the letsreview server running?
+        Could not load the change stack — is the gitlayers server running?
       </div>
     );
   }

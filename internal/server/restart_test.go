@@ -3,15 +3,15 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"github.com/mohammed-io/letsreview/internal/store/storetest"
+	"github.com/mohammed-io/gitlayers/internal/store/storetest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/gitdiff"
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/gitdiff"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 const restartLayersJSON = `{

@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/changestack"
-	"github.com/mohammed-io/letsreview/internal/layergen"
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/changestack"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 // A draw is reported while it runs, survives the page that asked for it

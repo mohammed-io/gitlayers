@@ -24,13 +24,13 @@ func TestSingleOwnerLock(t *testing.T) {
 		if !errors.Is(err, ErrDatabaseLocked) {
 			t.Fatalf("error %v is not ErrDatabaseLocked", err)
 		}
-		if !strings.Contains(err.Error(), "database in use by another letsreview process") {
+		if !strings.Contains(err.Error(), "database in use by another gitlayers process") {
 			t.Fatalf("error %q must describe the single-owner conflict", err)
 		}
 		if !strings.Contains(err.Error(), fmt.Sprint(os.Getpid())) {
 			t.Fatalf("error %q must name the owning pid %d", err, os.Getpid())
 		}
-		if !strings.Contains(err.Error(), "letsreview -a") {
+		if !strings.Contains(err.Error(), "gitlayers -a") {
 			t.Fatalf("error %q must point at the join flow", err)
 		}
 

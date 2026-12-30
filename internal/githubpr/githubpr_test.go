@@ -65,7 +65,7 @@ func TestParsePullFieldAndRef(t *testing.T) {
 
 func TestComposeBodyAttributionAndMarker(t *testing.T) {
 	body := ComposeBody("  Please add a test.  ", "deadbeef")
-	if !strings.HasPrefix(body, "Please add a test.\n\n"+Attribution+"\n\n<!-- letsreview:delivery:deadbeef -->") {
+	if !strings.HasPrefix(body, "Please add a test.\n\n"+Attribution+"\n\n<!-- gitlayers:delivery:deadbeef -->") {
 		t.Fatalf("unexpected body:\n%s", body)
 	}
 	if strings.Count(body, Attribution) != 1 {
@@ -240,7 +240,7 @@ func TestGHBackendCreateReviewCommentPayload(t *testing.T) {
 	posted, err := backend.CreateReviewComment(context.Background(), Repo{Host: "github.com", Owner: "acme", Name: "widgets"}, 5, DraftComment{
 		CommitID:  "abc123",
 		Path:      "deleted.go",
-		Body:      "body\n\ncomment by letsreview",
+		Body:      "body\n\ncomment by gitlayers",
 		Line:      2,
 		Side:      SideLeft,
 		StartLine: 1,
@@ -365,7 +365,7 @@ func TestRESTBackendFlowAndSanitizedError(t *testing.T) {
 		t.Fatalf("files = %+v, err=%v", files, err)
 	}
 	posted, err := backend.CreateReviewComment(ctx, repo, 5, DraftComment{
-		CommitID: "headsha", Path: "main.go", Body: "hi\n\ncomment by letsreview",
+		CommitID: "headsha", Path: "main.go", Body: "hi\n\ncomment by gitlayers",
 		Line: 1, Side: SideRight, StartLine: 0,
 	})
 	if err != nil {
@@ -420,7 +420,7 @@ func TestRESTBackendRequestHeadersAndPagination(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Accept") != "application/vnd.github+json" ||
 			r.Header.Get("X-GitHub-Api-Version") != githubAPIVersion ||
-			r.Header.Get("User-Agent") != "letsreview" ||
+			r.Header.Get("User-Agent") != "gitlayers" ||
 			r.Header.Get("Authorization") != "Bearer test-token" {
 			t.Errorf("request headers = %+v", r.Header)
 		}
@@ -466,7 +466,7 @@ func TestRESTBackendPostHeadersAndRedirects(t *testing.T) {
 			if r.Header.Get("Content-Type") != "application/json" ||
 				r.Header.Get("Accept") != "application/vnd.github+json" ||
 				r.Header.Get("X-GitHub-Api-Version") != githubAPIVersion ||
-				r.Header.Get("User-Agent") != "letsreview" {
+				r.Header.Get("User-Agent") != "gitlayers" {
 				t.Errorf("post headers = %+v", r.Header)
 			}
 			postChecked = true

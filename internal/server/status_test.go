@@ -1,6 +1,6 @@
 package server
 
-// GET /api/status — the combined summary behind `letsreview status`. The
+// GET /api/status — the combined summary behind `gitlayers status`. The
 // seeds are the sweep fixtures: a project with three branch/run/session/
 // comment cascades, one of whose branch refs is already deleted (the boot
 // sweep removes that row before the request lands).
@@ -14,7 +14,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/mohammed-io/letsreview/internal/version"
+	"github.com/mohammed-io/gitlayers/internal/version"
 )
 
 func TestAPIStatusSummarizesEveryProject(t *testing.T) {

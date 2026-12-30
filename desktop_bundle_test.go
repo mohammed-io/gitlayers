@@ -8,12 +8,12 @@ import (
 	"testing"
 )
 
-func TestInfoPlistNamesTheAppLetsReview(t *testing.T) {
+func TestInfoPlistNamesTheAppGitLayers(t *testing.T) {
 	plist := infoPlist("v0.2.1")
 	for _, want := range []string{
-		"<key>CFBundleName</key>\n\t<string>LetsReview</string>",
-		"<key>CFBundleDisplayName</key>\n\t<string>LetsReview</string>",
-		"<key>CFBundleExecutable</key>\n\t<string>LetsReview</string>",
+		"<key>CFBundleName</key>\n\t<string>GitLayers</string>",
+		"<key>CFBundleDisplayName</key>\n\t<string>GitLayers</string>",
+		"<key>CFBundleExecutable</key>\n\t<string>GitLayers</string>",
 		"<key>CFBundlePackageType</key>\n\t<string>APPL</string>",
 		"<key>CFBundleShortVersionString</key>\n\t<string>0.2.1</string>",
 	} {
@@ -30,18 +30,18 @@ func TestInfoPlistUsesZeroVersionForDevBuilds(t *testing.T) {
 }
 
 func TestWriteAppBundleCopiesExecutableIntoNamedBundle(t *testing.T) {
-	src := filepath.Join(t.TempDir(), "letsreview")
+	src := filepath.Join(t.TempDir(), "gitlayers")
 	payload := []byte("fake-binary-bytes")
 	if err := os.WriteFile(src, payload, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	bundle := filepath.Join(t.TempDir(), "LetsReview.app")
+	bundle := filepath.Join(t.TempDir(), "GitLayers.app")
 
 	exe, err := writeAppBundle(bundle, src, "v1.0.0")
 	if err != nil {
 		t.Fatalf("writeAppBundle: %v", err)
 	}
-	if want := filepath.Join(bundle, "Contents", "MacOS", "LetsReview"); exe != want {
+	if want := filepath.Join(bundle, "Contents", "MacOS", "GitLayers"); exe != want {
 		t.Fatalf("bundle executable = %q, want %q", exe, want)
 	}
 	got, err := os.ReadFile(exe)
@@ -53,14 +53,14 @@ func TestWriteAppBundleCopiesExecutableIntoNamedBundle(t *testing.T) {
 		t.Fatalf("bundle executable must be runnable, mode=%v err=%v", info.Mode(), err)
 	}
 	plist, err := os.ReadFile(filepath.Join(bundle, "Contents", "Info.plist"))
-	if err != nil || !strings.Contains(string(plist), "<string>LetsReview</string>") {
+	if err != nil || !strings.Contains(string(plist), "<string>GitLayers</string>") {
 		t.Fatalf("Info.plist not written: %v", err)
 	}
 }
 
 func TestWriteAppBundleReplacesAnExistingCopy(t *testing.T) {
-	src := filepath.Join(t.TempDir(), "letsreview")
-	bundle := filepath.Join(t.TempDir(), "LetsReview.app")
+	src := filepath.Join(t.TempDir(), "gitlayers")
+	bundle := filepath.Join(t.TempDir(), "GitLayers.app")
 	if err := os.WriteFile(src, []byte("first"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestRelaunchInBundleStaysPutInsideTheBundle(t *testing.T) {
 
 func TestAppBundleLivesInUserCacheDir(t *testing.T) {
 	cache := "/Users/example/Library/Caches"
-	if got, want := appBundleDir(cache), filepath.Join(cache, "letsreview", "LetsReview.app"); got != want {
+	if got, want := appBundleDir(cache), filepath.Join(cache, "gitlayers", "GitLayers.app"); got != want {
 		t.Fatalf("bundle dir = %q, want %q", got, want)
 	}
 }
@@ -111,11 +111,11 @@ func TestWriteAppBundleAdHocSignsBestEffort(t *testing.T) {
 	}
 	t.Setenv("PATH", dir)
 
-	src := filepath.Join(t.TempDir(), "letsreview")
+	src := filepath.Join(t.TempDir(), "gitlayers")
 	if err := os.WriteFile(src, []byte("binary"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	bundle := filepath.Join(t.TempDir(), "LetsReview.app")
+	bundle := filepath.Join(t.TempDir(), "GitLayers.app")
 	if _, err := writeAppBundle(bundle, src, "v1.0.0"); err != nil {
 		t.Fatalf("writeAppBundle: %v", err)
 	}
@@ -139,11 +139,11 @@ func TestWriteAppBundleIgnoresCodesignFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)
-	src := filepath.Join(t.TempDir(), "letsreview")
+	src := filepath.Join(t.TempDir(), "gitlayers")
 	if err := os.WriteFile(src, []byte("binary"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	bundle := filepath.Join(t.TempDir(), "LetsReview.app")
+	bundle := filepath.Join(t.TempDir(), "GitLayers.app")
 	if _, err := writeAppBundle(bundle, src, "v1.0.0"); err != nil {
 		t.Fatalf("codesign failure must not fail the bundle: %v", err)
 	}

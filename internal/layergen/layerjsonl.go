@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/mohammed-io/letsreview/internal/gitdiff"
+	"github.com/mohammed-io/gitlayers/internal/gitdiff"
 )
 
 // layerJSONLBatch is one model-sized part of one capability layer. JSONL has
@@ -161,7 +161,7 @@ func buildLayerJSONLBatches(raw string, doc LayerContextDoc, rc *ReviewContext, 
 // diff gives no text section for. It lists the file so coverage and the
 // model both see it; it carries no code, so no evidence is issued for it.
 func noTextHunksMarker(path string) string {
-	return fmt.Sprintf("[letsreview] %s has no text hunks in the full diff (binary, mode-only, or not in diff); listed for coverage only\n", path)
+	return fmt.Sprintf("[gitlayers] %s has no text hunks in the full diff (binary, mode-only, or not in diff); listed for coverage only\n", path)
 }
 
 func splitHunkSections(sec []byte) [][]byte {

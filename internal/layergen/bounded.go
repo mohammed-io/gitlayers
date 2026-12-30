@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"regexp"
 
-	"github.com/mohammed-io/letsreview/internal/changestack"
-	"github.com/mohammed-io/letsreview/internal/gitdiff"
+	"github.com/mohammed-io/gitlayers/internal/changestack"
+	"github.com/mohammed-io/gitlayers/internal/gitdiff"
 )
 
 // The primary reviewer reads the staged diff file directly. A repository-wide
@@ -33,7 +33,7 @@ var diffSectionRe = regexp.MustCompile(`(?m)^diff --git `)
 // verbatim in order. When over budget, source gets space before generated
 // artifacts, and every section is capped so one large file cannot consume
 // the entire budget. Output keeps diff order; omissions are explicit.
-// Every elision carries the [letsreview] prefix so it is greppable in the
+// Every elision carries the [gitlayers] prefix so it is greppable in the
 // prompt context. Under budget the input is returned unchanged.
 func boundDiff(raw []byte, totalBudget, fileBudget int) []byte {
 	if totalBudget <= 0 || len(raw) <= totalBudget {
@@ -77,7 +77,7 @@ func boundDiff(raw []byte, totalBudget, fileBudget int) []byte {
 		}
 		b.Write(kept[i])
 		if len(kept[i]) < len(sec) {
-			fmt.Fprintf(&b, "[letsreview] context budget: %s truncated — first %d of %d bytes shown; manifest.json holds the full file metadata\n", path, len(kept[i]), len(sec))
+			fmt.Fprintf(&b, "[gitlayers] context budget: %s truncated — first %d of %d bytes shown; manifest.json holds the full file metadata\n", path, len(kept[i]), len(sec))
 		}
 	}
 	return b.Bytes()
@@ -138,5 +138,5 @@ func cutAtLineBoundary(sec []byte, limit int) []byte {
 }
 
 func omitMarker(path string, size int) string {
-	return fmt.Sprintf("[letsreview] context budget: %s omitted (%d bytes); metadata in manifest.json\n", path, size)
+	return fmt.Sprintf("[gitlayers] context budget: %s omitted (%d bytes); metadata in manifest.json\n", path, size)
 }

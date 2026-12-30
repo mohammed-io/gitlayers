@@ -14,7 +14,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/mohammed-io/letsreview/internal/changestack"
+	"github.com/mohammed-io/gitlayers/internal/changestack"
 )
 
 // GroupingFile references one manifest file with a one-line summary and

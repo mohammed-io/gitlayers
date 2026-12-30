@@ -1,4 +1,4 @@
-Start a code review session with the human via the letsreview MCP server.
+Start a code review session with the human via the gitlayers MCP server.
 
 ## Steps
 

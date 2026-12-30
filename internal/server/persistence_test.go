@@ -9,7 +9,7 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"github.com/mohammed-io/letsreview/internal/store/storetest"
+	"github.com/mohammed-io/gitlayers/internal/store/storetest"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/gitdiff"
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/gitdiff"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 func TestRestartSurvivalRestoresCommentsAndReviews(t *testing.T) {
@@ -145,7 +145,7 @@ func TestLegacyImportOnFirstOpenOfEmptyDB(t *testing.T) {
 			{ID: "legacy-c2", FilePath: "main.go", StartLine: 5, EndLine: 5, Body: "Legacy open.", CreatedAt: timeAt(t, "2026-01-02T03:01:00Z")},
 		},
 	}}
-	legacyDir := filepath.Join(repo, ".git", "letsreview")
+	legacyDir := filepath.Join(repo, ".git", "gitlayers")
 	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
 		t.Fatal(err)
 	}

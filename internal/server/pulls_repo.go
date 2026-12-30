@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mohammed-io/gitlayers/internal/legacy"
 	"net/http"
 	"os"
 	"path"
@@ -13,20 +14,19 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/gitdiff"
-	"github.com/mohammed-io/letsreview/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/gitdiff"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
 )
 
 // A pull request project is a read-only snapshot of the remote diff. The
-// workspace directory holds only `.letsreview/pull.json` (manifest) and
-// `.letsreview/pull.diff` (the GitHub diff, byte for byte). No git repository
+// workspace directory holds only `.gitlayers/pull.json` (manifest) and
+// `.gitlayers/pull.diff` (the GitHub diff, byte for byte). No git repository
 // is created or read there: every diff, stack, session and pipeline input for
 // the project comes from the stored diff.
 
 const (
-	pullManifestKind    = "letsreview.pull"
+	pullManifestKind    = "gitlayers.pull"
 	pullManifestVersion = 2
-	pullSnapshotDirName = ".letsreview"
 	pullManifestFile    = "pull.json"
 	pullDiffFile        = "pull.diff"
 )
@@ -95,11 +95,11 @@ func pullWorkspacePath(root string, target PullTarget) (string, error) {
 }
 
 func pullManifestPath(workspace string) string {
-	return filepath.Join(workspace, pullSnapshotDirName, pullManifestFile)
+	return filepath.Join(legacy.DotDir(workspace), pullManifestFile)
 }
 
 func pullDiffPath(workspace string) string {
-	return filepath.Join(workspace, pullSnapshotDirName, pullDiffFile)
+	return filepath.Join(legacy.DotDir(workspace), pullDiffFile)
 }
 
 // isPullWorkspace reports whether repoPath is a PR snapshot project.

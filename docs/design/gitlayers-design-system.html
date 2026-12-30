@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <meta name="description" content="A standalone design reference for letsreview: foundations, components, and a human-in-the-loop review workspace.">
-  <title>letsreview — Interface reference</title>
+  <meta name="description" content="A standalone design reference for gitlayers: foundations, components, and a human-in-the-loop review workspace.">
+  <title>gitlayers — Interface reference</title>
   <style>
     /* Foundations. All assets are inline; this file makes no network requests. */
     :root {
@@ -122,7 +122,7 @@
 <body>
   <a class="skip" href="#main">Skip to design reference</a>
   <header class="topbar flex between">
-    <div class="flex"><a class="brand flex" href="#workspace" aria-label="letsreview interface reference"><svg viewBox="0 0 26 30" fill="none" aria-hidden="true"><path d="M5 5v20M5 5h15M5 15h11M5 25h15" stroke="currentColor" stroke-width="1.5"/><rect x="2" y="2" width="6" height="6" rx="1.5" fill="currentColor"/><rect x="2" y="12" width="6" height="6" rx="1.5" fill="#0d0d0f" stroke="currentColor"/><rect x="2" y="22" width="6" height="6" rx="1.5" fill="#0d0d0f" stroke="currentColor"/></svg>letsreview</a><span class="divider"></span><span class="descriptor muted small">Interface reference</span></div>
+    <div class="flex"><a class="brand flex" href="#workspace" aria-label="gitlayers interface reference"><svg viewBox="0 0 26 30" fill="none" aria-hidden="true"><path d="M5 5v20M5 5h15M5 15h11M5 25h15" stroke="currentColor" stroke-width="1.5"/><rect x="2" y="2" width="6" height="6" rx="1.5" fill="currentColor"/><rect x="2" y="12" width="6" height="6" rx="1.5" fill="#0d0d0f" stroke="currentColor"/><rect x="2" y="22" width="6" height="6" rx="1.5" fill="#0d0d0f" stroke="currentColor"/></svg>gitlayers</a><span class="divider"></span><span class="descriptor muted small">Interface reference</span></div>
     <div class="flex"><span class="edition">DRAFT / 01</span><span class="small muted descriptor">September 2026</span></div>
   </header>
   <div class="layout">
@@ -132,10 +132,10 @@
       <div class="sidebar-foot">Built around the change.<br>Designed for the reviewer.<br><br><span class="mono">HTML · CSS · No dependencies</span></div>
     </aside>
     <main id="main">
-      <div class="intro" id="workspace"><div class="eyebrow">letsreview / visual language</div><h1>Make the change<br>easier to understand.</h1><p>A focused workspace for reviewing agent-written code. Familiar dark surfaces, clear evidence, and a connected thread through every layer of the change.</p></div>
+      <div class="intro" id="workspace"><div class="eyebrow">gitlayers / visual language</div><h1>Make the change<br>easier to understand.</h1><p>A focused workspace for reviewing agent-written code. Familiar dark surfaces, clear evidence, and a connected thread through every layer of the change.</p></div>
       <div class="intent"><span><b>Keep</b> &nbsp; Layers, files, inline feedback</span><span><b>Refine</b> &nbsp; Hierarchy, density, evidence</span><span><b>Signature</b> &nbsp; The connected layer rail</span></div>
       <div class="workspace" aria-label="Illustrative review workspace">
-        <div class="workspace-bar flex between"><div><div class="flex"><strong class="small">Review workspace</strong><span class="chip">Working tree</span></div><div class="mono muted" style="font-size:10px;margin-top:4px">letsreview &nbsp;/&nbsp; review-isolation</div></div><button class="btn primary" data-demo="Demo only: unresolved comments would be sent to the connected review agent.">Submit review <span aria-hidden="true">↗</span></button></div>
+        <div class="workspace-bar flex between"><div><div class="flex"><strong class="small">Review workspace</strong><span class="chip">Working tree</span></div><div class="mono muted" style="font-size:10px;margin-top:4px">gitlayers &nbsp;/&nbsp; review-isolation</div></div><button class="btn primary" data-demo="Demo only: unresolved comments would be sent to the connected review agent.">Submit review <span aria-hidden="true">↗</span></button></div>
         <div class="workspace-grid">
           <aside class="layer-rail" aria-label="Example change layers"><div class="eyebrow rail-label">Change layers</div><ol class="layer-list"><li><a class="layer-link active" href="#sample-diff"><span class="layer-num">1</span><span class="layer-name">Isolate review runs<small>3 files · 1 finding</small></span></a></li><li><a class="layer-link" href="#findings"><span class="layer-num">2</span><span class="layer-name">Keep feedback current<small>5 files · 1 suggestion</small></span></a></li><li><a class="layer-link" href="#states"><span class="layer-num">3</span><span class="layer-name">Recover failed reviews<small>2 files · reviewed</small></span></a></li><li><a class="layer-link" href="#rules"><span class="layer-num">4</span><span class="layer-name">Additional changes<small>2 files</small></span></a></li></ol><div class="rail-summary"><span class="green">✓</span> &nbsp;Layers ready<br><span class="blue">◌</span> &nbsp;Security review running<br><br>12 files &nbsp; <span class="green">+184</span> &nbsp;<span class="red">−62</span></div></aside>
           <div class="work-body"><div class="eyebrow">Layer 1 of 4</div><h3>Isolate review runs</h3><p>Each review reads a fixed snapshot of the change. Agent permissions are constrained before analysis starts.</p><div class="work-meta"><span>3 files changed &nbsp;·&nbsp; <span class="green">+42</span> &nbsp;<span class="red">−18</span></span><span class="chip warning">Review in progress</span></div>
@@ -173,7 +173,7 @@
       </section>
 
       <section id="rules"><div class="section-head"><div><h2>The rules behind the components.</h2><p>Continuity with today's app, with a clearer voice of its own.</p></div><span class="index">DESIGN CONTRACT</span></div><div class="panel"><table class="spec-table"><thead><tr><th scope="col">Decision</th><th scope="col">Use it consistently</th></tr></thead><tbody><tr><td>Connected layer rail</td><td>Numbers encode actual review order. Each marker belongs to a capability, not a decorative step.</td></tr><tr><td>Evidence before decoration</td><td>Lead with the change and its consequences. Put exact locations within reach of every finding.</td></tr><tr><td>Blue for interaction</td><td>Primary action, selection, focus, and evidence links share one accent. Diff colors retain their meaning.</td></tr><tr><td>Human feedback is distinct</td><td>Suggestions are not automatically submitted comments. Resolution follows an applied change.</td></tr><tr><td>Familiar workspace</td><td>Keep layers, files, diff gutters, and compact controls. Use flatter sections and fewer nested cards.</td></tr><tr><td>Explicit uncertainty</td><td>Partial coverage, stale snapshots, and failed passes remain visible alongside completed results.</td></tr><tr><td>Accessible states</td><td>Use text with color, visible focus, labeled controls, and reduced motion. Keep diff scrolling inside its region.</td></tr></tbody></table></div></section>
-      <footer class="closing"><span>letsreview — Interface reference, draft 01</span><span>One file. Offline. Ready to inspect and extract.</span></footer>
+      <footer class="closing"><span>gitlayers — Interface reference, draft 01</span><span>One file. Offline. Ready to inspect and extract.</span></footer>
     </main>
   </div>
   <div id="toast" class="toast" role="status" hidden></div>

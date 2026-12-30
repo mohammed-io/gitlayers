@@ -16,7 +16,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/mohammed-io/letsreview/internal/version"
+	"github.com/mohammed-io/gitlayers/internal/version"
 )
 
 const (
@@ -70,7 +70,7 @@ func printHeader(w io.Writer, style termStyle, repo, branch, url string) {
 	row := func(label, value string) string {
 		return "  " + style.paint(ansiDim, fmt.Sprintf("%-8s", label)) + value + "\n"
 	}
-	out := "\n  " + style.paint(ansiBold, "letsreview") + " " + style.paint(ansiDim, version.Version) + "\n\n" +
+	out := "\n  " + style.paint(ansiBold, "gitlayers") + " " + style.paint(ansiDim, version.Version) + "\n\n" +
 		row("Repo", clean(repo))
 	if branch != "" {
 		out += row("Branch", clean(branch))

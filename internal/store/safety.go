@@ -8,10 +8,10 @@ import (
 	"strings"
 )
 
-// ErrDatabaseLocked is returned by Open when another letsreview process
+// ErrDatabaseLocked is returned by Open when another gitlayers process
 // still holds the database's single-owner lock (the server that opened it
 // is running). The database is single-owner: stop the server, or join it
-// with `letsreview -a <addr>` instead of opening the file a second time.
+// with `gitlayers -a <addr>` instead of opening the file a second time.
 // Callers (doctor, the CLI) match it with errors.Is.
 var ErrDatabaseLocked = errors.New("database in use")
 
@@ -36,10 +36,10 @@ func acquireDatabaseLock(dbPath string) (*os.File, error) {
 	if err := flockExclusive(f); err != nil {
 		f.Close()
 		if hasOwner {
-			return nil, fmt.Errorf("store: %w: database in use by another letsreview process (pid %d) — stop the server or join it with `letsreview -a <addr>` (%s)",
+			return nil, fmt.Errorf("store: %w: database in use by another gitlayers process (pid %d) — stop the server or join it with `gitlayers -a <addr>` (%s)",
 				ErrDatabaseLocked, owner, dbPath)
 		}
-		return nil, fmt.Errorf("store: %w: database in use by another letsreview process — stop the server or join it with `letsreview -a <addr>` (%s)",
+		return nil, fmt.Errorf("store: %w: database in use by another gitlayers process — stop the server or join it with `gitlayers -a <addr>` (%s)",
 			ErrDatabaseLocked, dbPath)
 	}
 	// Stamp our pid so a refused opener (and doctor) can name the owner.

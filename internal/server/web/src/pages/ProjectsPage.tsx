@@ -118,7 +118,7 @@ export default function ProjectsPage() {
         <div className="mt-4 flex flex-wrap items-baseline justify-between gap-2 pb-1.5">
           <h2 className="text-sm font-semibold text-txt-hi">Open reviews</h2>
           <span className="text-xs text-txt-lo">
-            Run <code className="font-mono text-txt-mid">letsreview &lt;repo&gt;</code> to add one
+            Run <code className="font-mono text-txt-mid">gitlayers &lt;repo&gt;</code> to add one
           </span>
         </div>
         <div className="divide-y divide-ink-700 overflow-hidden rounded-lg border border-ink-700 bg-ink-900">

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/mohammed-io/letsreview/internal/proc"
+	"github.com/mohammed-io/gitlayers/internal/proc"
 	"go.laravel.com/httpclient"
 	"io"
 	"net/http"
@@ -418,7 +418,7 @@ func (p *gitHubAPIProvider) apiCall(ctx context.Context, method, apiPath string,
 		Header("Accept", accept).
 		Header("Authorization", "Bearer "+p.token).
 		Header("X-GitHub-Api-Version", version).
-		Header("User-Agent", "letsreview")
+		Header("User-Agent", "gitlayers")
 	if body != nil {
 		client = client.Body(body, "application/json")
 	}
@@ -676,7 +676,7 @@ func (p *ghCLIProvider) apiCall(ctx context.Context, method, apiPath string, que
 			return nil, &PullProviderError{
 				Status:  http.StatusServiceUnavailable,
 				Code:    "gh_missing",
-				Message: "gh CLI not found; install gh or set LETSREVIEW_GITHUB_SOURCE=api with GH_TOKEN/GITHUB_TOKEN",
+				Message: "gh CLI not found; install gh or set GITLAYERS_GITHUB_SOURCE=api with GH_TOKEN/GITHUB_TOKEN",
 			}
 		}
 		msg := strings.TrimSpace(string(stderr))

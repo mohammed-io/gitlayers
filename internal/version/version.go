@@ -1,4 +1,4 @@
-// Package version holds the release identity of the letsreview binary.
+// Package version holds the release identity of the gitlayers binary.
 // scripts/release.sh rewrites Version when cutting a release; release builds
 // stamp Commit and Date at link time via -ldflags -X.
 package version
@@ -9,8 +9,8 @@ var Version = "v0.1.2"
 
 // Commit and Date are injected at link time:
 //
-//	-ldflags "-X github.com/mohammed-io/letsreview/internal/version.Commit=$GITHUB_SHA \
-//	          -X github.com/mohammed-io/letsreview/internal/version.Date=$BUILD_DATE"
+//	-ldflags "-X github.com/mohammed-io/gitlayers/internal/version.Commit=$GITHUB_SHA \
+//	          -X github.com/mohammed-io/gitlayers/internal/version.Date=$BUILD_DATE"
 //
 // scripts/release.sh build stamps both for every release artifact; Commit
 // stays empty in unstamped source builds (see versionString in main.go).

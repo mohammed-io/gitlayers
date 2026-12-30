@@ -1,4 +1,4 @@
-// Package store provides SQLite-backed persistence for letsreview.
+// Package store provides SQLite-backed persistence for gitlayers.
 //
 // Connections come from Laravel's db package with its SQLite driver (built on
 // the pure-Go modernc.org/sqlite, no CGO). The schema stays vanilla SQLite, so
@@ -7,10 +7,10 @@
 // # Location
 //
 // Open resolves its argument in this order: an explicit path wins; otherwise
-// the LETSREVIEW_DB environment variable; otherwise the default
-// ~/.letsreview/letsreview-v2.db. The directory is created 0700 when missing and
+// the GITLAYERS_DB environment variable; otherwise the default
+// ~/.gitlayers/gitlayers-v2.db. The directory is created 0700 when missing and
 // the database file is kept 0600. The special path ":memory:" (or
-// LETSREVIEW_DB=:memory:) opens a shared-cache in-memory database capped to a
+// GITLAYERS_DB=:memory:) opens a shared-cache in-memory database capped to a
 // single pooled connection, which is useful for ephemeral stores and tests.
 //
 // # Timestamps
@@ -23,6 +23,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"github.com/mohammed-io/gitlayers/internal/legacy"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,13 +34,13 @@ import (
 
 // EnvDB names the environment variable that overrides the default database
 // location when Open is called with an empty path.
-const EnvDB = "LETSREVIEW_DB"
+const EnvDB = "GITLAYERS_DB"
 
 // memoryPath opens an in-memory database. Laravel's SQLite driver keeps a
 // single connection for it, so every query sees the same data.
 const memoryPath = ":memory:"
 
-// DB is a handle to the letsreview SQLite database. Its pool is Laravel's
+// DB is a handle to the gitlayers SQLite database. Its pool is Laravel's
 // (see Open): transactions take the write lock up front and every connection
 // enforces foreign keys with a busy timeout.
 //
@@ -57,7 +58,7 @@ type DB struct {
 // database applies nothing.
 //
 // An empty path falls back to EnvDB and then to
-// ~/.letsreview/letsreview-v2.db. ":memory:" opens an in-memory database.
+// ~/.gitlayers/gitlayers-v2.db. ":memory:" opens an in-memory database.
 //
 // File-backed databases take an exclusive non-blocking flock on
 // "<db path>.lock" and hold it until Close. A second opener fails fast with an
@@ -88,7 +89,7 @@ func Open(path string) (*DB, error) {
 			return nil, err
 		}
 	}
-	conn, err := db.Open(db.Config{URL: sqliteURL(resolved), Name: "letsreview"}, sqlite.Driver)
+	conn, err := db.Open(db.Config{URL: sqliteURL(resolved), Name: "gitlayers"}, sqlite.Driver)
 	if err != nil {
 		releaseDatabaseLock(d.lock)
 		return nil, fmt.Errorf("store: open %s: %w", resolved, err)
@@ -130,7 +131,7 @@ func (d *DB) Close() error {
 // migrate runs the pending migrations, each in its own transaction.
 func (d *DB) migrate() error {
 	if _, err := (db.Migrator{DB: d.conn, Migrations: migrations}).Migrate(context.Background()); err != nil {
-		return fmt.Errorf("store: migrate %s: %w (point --db or LETSREVIEW_DB at a new file)", d.path, err)
+		return fmt.Errorf("store: migrate %s: %w (point --db or GITLAYERS_DB at a new file)", d.path, err)
 	}
 	return nil
 }
@@ -142,7 +143,7 @@ func (d *DB) Path() string { return d.path }
 func (d *DB) InMemory() bool { return d.memory }
 
 // resolvePath maps an empty path to EnvDB and then to the default
-// ~/.letsreview/letsreview-v2.db. Non-empty paths are returned unchanged.
+// ~/.gitlayers/gitlayers-v2.db. Non-empty paths are returned unchanged.
 func resolvePath(path string) (string, error) {
 	if path != "" {
 		return path, nil
@@ -154,12 +155,12 @@ func resolvePath(path string) (string, error) {
 	if err != nil || strings.TrimSpace(home) == "" {
 		return "", fmt.Errorf("store: no database path (set %s or pass a path): %w", EnvDB, err)
 	}
-	return filepath.Join(home, ".letsreview", "letsreview-v2.db"), nil
+	return legacy.Database(home), nil
 }
 
 // ensureParentDir creates the database parent directory (0700) when missing.
 // Existing directory permissions are left untouched: the directory may be
-// shared (e.g. LETSREVIEW_DB=/tmp/x.db) and we must never chmod directories we
+// shared (e.g. GITLAYERS_DB=/tmp/x.db) and we must never chmod directories we
 // did not create.
 func ensureParentDir(path string) error {
 	dir := filepath.Dir(path)

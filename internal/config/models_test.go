@@ -11,7 +11,7 @@ import (
 // withModelsHome points the global config at a temp file and returns it.
 func withModelsHome(t *testing.T, content string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), ".letsreview", "config.toml")
+	path := filepath.Join(t.TempDir(), ".gitlayers", "config.toml")
 	orig := globalConfigPath
 	globalConfigPath = func() string { return path }
 	t.Cleanup(func() { globalConfigPath = orig })

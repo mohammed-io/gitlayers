@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
 )
 
 // The status read right after a 202 already says the step is running, for a

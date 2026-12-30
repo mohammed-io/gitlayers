@@ -10,16 +10,16 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/mohammed-io/letsreview/internal/layergen"
-	"github.com/mohammed-io/letsreview/internal/runner"
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/runner"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 // debugPipeline enables per-request branch tracing on the boot prune
-// (stderr). Opt-in via LETSREVIEW_PIPELINE_DEBUG=1. The snapshot
+// (stderr). Opt-in via GITLAYERS_PIPELINE_DEBUG=1. The snapshot
 // reconstruction tracing lives in internal/server/pipeline behind the
 // same opt-in.
-var debugPipeline = os.Getenv("LETSREVIEW_PIPELINE_DEBUG") == "1"
+var debugPipeline = os.Getenv("GITLAYERS_PIPELINE_DEBUG") == "1"
 
 // The review-pipeline run lifecycle — at most one live *layergen.Pipeline
 // per project, its admission, run rows, retries and shutdown — lives in

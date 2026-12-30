@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 // A pass is stalled only while starting with no heartbeat inside the stall

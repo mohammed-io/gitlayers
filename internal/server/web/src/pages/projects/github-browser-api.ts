@@ -1,5 +1,5 @@
 // Client + types for PULLS-API.md (GitHub PR browser). Calls go only to this
-// local letsreview server; the server talks to GitHub on explicit resolve/open
+// local gitlayers server; the server talks to GitHub on explicit resolve/open
 // requests and never on polling. Nothing here posts to GitHub.
 
 import type { GithubView } from "./github-browser-url.ts";

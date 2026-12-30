@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/gitdiff"
+	"github.com/mohammed-io/gitlayers/internal/gitdiff"
 )
 
 // TestPipelinePersistsStateToFile runs the whole pipeline against a repo with
 // a real .git directory and verifies the state machine lands in
-// .git/letsreview/state.json with pass states, diff provenance, and artifact
+// .git/gitlayers/state.json with pass states, diff provenance, and artifact
 // paths.
 func TestPipelinePersistsStateToFile(t *testing.T) {
 	repo := gitRepoWithChanges(t)

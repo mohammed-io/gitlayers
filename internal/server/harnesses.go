@@ -4,7 +4,7 @@ import (
 	"go.laravel.com/web"
 	"net/http"
 
-	"github.com/mohammed-io/letsreview/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
 )
 
 // handleHarnesses reports the supported ACP harnesses and their setup

@@ -49,7 +49,7 @@ export function CommentComposer({
     setError(null);
     const ok = await addComment(draft);
     setSaving(false);
-    if (!ok) setError("Save failed — is the letsreview server still running?");
+    if (!ok) setError("Save failed — is the gitlayers server still running?");
   };
   return (
     <div className="mx-2 my-2 max-w-3xl overflow-hidden rounded-lg border border-ink-500 bg-ink-800 sm:ml-20 focus-within:border-[#cbb6ff]">

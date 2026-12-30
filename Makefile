@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 
 build:
-	go build -o letsreview .
+	go build -o gitlayers .
 
 install:
 	go install .
@@ -19,19 +19,19 @@ go-watch:
 	air -- $(ARGS) $(REPO)
 
 test:
-	GOCACHE=/private/tmp/letsreview-gocache go test ./...
+	GOCACHE=/private/tmp/gitlayers-gocache go test ./...
 
 vet:
-	GOCACHE=/private/tmp/letsreview-gocache go vet ./...
+	GOCACHE=/private/tmp/gitlayers-gocache go vet ./...
 
 clean:
-	rm -f letsreview
+	rm -f gitlayers
 
 help:
 	@echo "Usage: make <target>"
 	@echo ""
 	@echo "Targets:"
-	@echo "  build        Build letsreview binary"
+	@echo "  build        Build gitlayers binary"
 	@echo "  install      go install both binaries into GOPATH/bin"
 	@echo "  web-build    Install web deps and build the embedded SPA (web/dist)"
 	@echo "  web-dev      Run the vite dev server with HMR on :55491 (proxies /api to :55492)"

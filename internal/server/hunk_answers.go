@@ -13,9 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/gitdiff"
-	"github.com/mohammed-io/letsreview/internal/layergen"
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/gitdiff"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 // Hunk questions are answered by the server, not by the MCP agent: the
@@ -250,7 +250,7 @@ func (s *Server) askHunkQuestion(projectID string, row store.Session, h reviewHu
 	if saved.Bin == "" {
 		return "", false, errors.New("no AI tool is set up for Summaries, so questions cannot be answered")
 	}
-	freshCwd, err := os.MkdirTemp("", "letsreview-question-")
+	freshCwd, err := os.MkdirTemp("", "gitlayers-question-")
 	if err != nil {
 		return "", false, fmt.Errorf("question workspace: %w", err)
 	}

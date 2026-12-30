@@ -6,14 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/mohammed-io/letsreview/internal/store/storetest"
+	"github.com/mohammed-io/gitlayers/internal/store/storetest"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/githubpr"
+	"github.com/mohammed-io/gitlayers/internal/githubpr"
 )
 
 type fakeGitHubBackend struct {
@@ -220,14 +220,14 @@ func TestGitHubPostCommentsMultilineAttributionAndDedup(t *testing.T) {
 		t.Fatalf("multiline draft = %+v", d1)
 	}
 	for _, draft := range backend.created {
-		if !strings.Contains(draft.Body, "\n\ncomment by letsreview\n\n") {
+		if !strings.Contains(draft.Body, "\n\ncomment by gitlayers\n\n") {
 			t.Fatalf("missing exact attribution paragraph in body:\n%s", draft.Body)
 		}
-		if !strings.Contains(draft.Body, "<!-- letsreview:delivery:") {
+		if !strings.Contains(draft.Body, "<!-- gitlayers:delivery:") {
 			t.Fatalf("missing dedup marker in body:\n%s", draft.Body)
 		}
 	}
-	if !strings.HasPrefix(d0.Body, "Please rename value.\n\ncomment by letsreview") {
+	if !strings.HasPrefix(d0.Body, "Please rename value.\n\ncomment by gitlayers") {
 		t.Fatalf("body should be trimmed and attributed:\n%s", d0.Body)
 	}
 	if backend.createRepo[0].FullName() != "acme/widgets" || backend.createPRNumber[0] != 5 {
@@ -521,7 +521,7 @@ func TestGitHubPostCommentsAPITransportWithTokenEnv(t *testing.T) {
 		t.Fatalf("unexpected posted payload: %#v", postedPayload)
 	}
 	body, _ := postedPayload["body"].(string)
-	if !strings.Contains(body, "\n\ncomment by letsreview\n\n") {
+	if !strings.Contains(body, "\n\ncomment by gitlayers\n\n") {
 		t.Fatalf("missing attribution in posted body: %q", body)
 	}
 	// The token must not be stored in the delivery table.

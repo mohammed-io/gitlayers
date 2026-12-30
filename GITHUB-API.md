@@ -80,12 +80,12 @@ exact attribution line and a hidden dedup marker:
 ```
 <trimmed reviewer comment>
 
-comment by letsreview
+comment by gitlayers
 
-<!-- letsreview:delivery:<dedupKey> -->
+<!-- gitlayers:delivery:<dedupKey> -->
 ```
 
-The literal string `comment by letsreview` is always present exactly as its
+The literal string `comment by gitlayers` is always present exactly as its
 own visible paragraph. If the reviewer's text already contains that exact
 string, the visible attribution is not duplicated; the hidden marker is
 still appended.

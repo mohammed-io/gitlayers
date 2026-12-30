@@ -14,7 +14,7 @@ func withGlobal(t *testing.T, content string) string {
 	t.Helper()
 	orig := globalConfigPath
 	home := t.TempDir()
-	path := filepath.Join(home, ".letsreview", "config.toml")
+	path := filepath.Join(home, ".gitlayers", "config.toml")
 	if content != "" {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatalf("mkdir global config dir: %v", err)
@@ -34,7 +34,7 @@ func withProject(t *testing.T, content string) (repo string) {
 	if content == "" {
 		return repo
 	}
-	dir := filepath.Join(repo, ".letsreview")
+	dir := filepath.Join(repo, ".gitlayers")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatalf("mkdir project config dir: %v", err)
 	}
@@ -216,7 +216,7 @@ func TestLoadMalformedTOMLErrorNamesPathAndLine(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected malformed TOML to be a hard error")
 	}
-	wantPath := filepath.Join(repo, ".letsreview", "config.toml")
+	wantPath := filepath.Join(repo, ".gitlayers", "config.toml")
 	if !strings.Contains(err.Error(), wantPath) {
 		t.Errorf("error %q must name the config path %s", err, wantPath)
 	}
@@ -242,7 +242,7 @@ func TestLoadUnknownKeyIsHardError(t *testing.T) {
 }
 
 func TestLoadExpandsHomeInDBPath(t *testing.T) {
-	home := withGlobal(t, "[db]\npath = \"~/.letsreview/letsreview-v2.db\"\n")
+	home := withGlobal(t, "[db]\npath = \"~/.gitlayers/gitlayers-v2.db\"\n")
 	t.Setenv("HOME", home)
 	repo := withProject(t, "[db]\npath = \"~/data/reviews.db\"\n")
 
@@ -277,7 +277,7 @@ func TestLoadExpandsHomeInDBPath(t *testing.T) {
 
 // TestDefaultTOMLDecodesCleanly pins the shipped template: it must survive
 // the strict decode (unknown keys, empty per-pass tables) and carry the
-// documented defaults, since `letsreview init` writes it verbatim.
+// documented defaults, since `gitlayers init` writes it verbatim.
 func TestDefaultTOMLDecodesCleanly(t *testing.T) {
 	home := withGlobal(t, DefaultTOML())
 	t.Setenv("HOME", home)
@@ -290,7 +290,7 @@ func TestDefaultTOMLDecodesCleanly(t *testing.T) {
 	if cfg.Server.Addr != "127.0.0.1:55492" {
 		t.Errorf("addr = %q", cfg.Server.Addr)
 	}
-	if cfg.DB.Path != filepath.Join(home, ".letsreview", "letsreview-v2.db") {
+	if cfg.DB.Path != filepath.Join(home, ".gitlayers", "gitlayers-v2.db") {
 		t.Errorf("db.path = %q", cfg.DB.Path)
 	}
 	if cfg.Harness.Name != "agy" || cfg.Harness.Model != "gemini-3.8-flash-low" {
@@ -312,14 +312,14 @@ func TestDefaultTOMLDecodesCleanly(t *testing.T) {
 	}
 }
 
-// TestWriteDefault covers the `letsreview init` write path: the template
+// TestWriteDefault covers the `gitlayers init` write path: the template
 // lands byte-identical, an existing file is never clobbered without force,
 // and the created modes are dir 0700 / file 0644 (chosen over 0600 because
 // the config carries no secrets — same readability as other dotfile
 // configs).
 func TestWriteDefault(t *testing.T) {
 	t.Run("fresh write", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), ".letsreview", "config.toml")
+		path := filepath.Join(t.TempDir(), ".gitlayers", "config.toml")
 
 		written, err := WriteDefault(path, false)
 		if err != nil {
@@ -344,7 +344,7 @@ func TestWriteDefault(t *testing.T) {
 		}
 		dirInfo, err := os.Stat(filepath.Dir(path))
 		if err != nil {
-			t.Fatalf("stat .letsreview dir: %v", err)
+			t.Fatalf("stat .gitlayers dir: %v", err)
 		}
 		if got := dirInfo.Mode().Perm(); got != 0o700 {
 			t.Errorf("dir mode = %o, want 700", got)
@@ -353,7 +353,7 @@ func TestWriteDefault(t *testing.T) {
 
 	t.Run("existing file refused without force", func(t *testing.T) {
 		dir := t.TempDir()
-		path := filepath.Join(dir, ".letsreview", "config.toml")
+		path := filepath.Join(dir, ".gitlayers", "config.toml")
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatalf("mkdir: %v", err)
 		}
@@ -387,7 +387,7 @@ func TestWriteDefault(t *testing.T) {
 
 	t.Run("force overwrites existing file", func(t *testing.T) {
 		dir := t.TempDir()
-		path := filepath.Join(dir, ".letsreview", "config.toml")
+		path := filepath.Join(dir, ".gitlayers", "config.toml")
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatalf("mkdir: %v", err)
 		}
@@ -412,7 +412,7 @@ func TestWriteDefault(t *testing.T) {
 	})
 
 	t.Run("creates missing nested directories", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "deep", ".letsreview", "config.toml")
+		path := filepath.Join(t.TempDir(), "deep", ".gitlayers", "config.toml")
 
 		if _, err := WriteDefault(path, false); err != nil {
 			t.Fatalf("WriteDefault into missing dirs: %v", err)

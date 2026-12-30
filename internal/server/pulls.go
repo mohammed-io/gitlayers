@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/mohammed-io/gitlayers/internal/legacy"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -20,8 +21,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/gitdiff"
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/gitdiff"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 // GitHub pull request browsing and isolated PR review projects. External
@@ -547,7 +548,7 @@ func (s *Server) pullProvider() (PullProvider, error) {
 	if injected != nil {
 		return injected, nil
 	}
-	source := strings.ToLower(strings.TrimSpace(os.Getenv("LETSREVIEW_GITHUB_SOURCE")))
+	source := strings.ToLower(strings.TrimSpace(os.Getenv("GITLAYERS_GITHUB_SOURCE")))
 	switch source {
 	case "api", "env", "token":
 		return newGitHubAPIProviderFromEnv(), nil
@@ -559,7 +560,7 @@ func (s *Server) pullProvider() (PullProvider, error) {
 		}
 		return newGHCLIProvider(), nil
 	default:
-		return nil, newPullClientError(http.StatusInternalServerError, "config_error", "invalid LETSREVIEW_GITHUB_SOURCE: use gh or api")
+		return nil, newPullClientError(http.StatusInternalServerError, "config_error", "invalid GITLAYERS_GITHUB_SOURCE: use gh or api")
 	}
 }
 
@@ -1256,12 +1257,12 @@ func (s *Server) pullWorkspaceRoot() (string, error) {
 	if root != "" {
 		return filepath.Abs(root)
 	}
-	if env := strings.TrimSpace(os.Getenv("LETSREVIEW_PULLS_DIR")); env != "" {
+	if env := strings.TrimSpace(os.Getenv("GITLAYERS_PULLS_DIR")); env != "" {
 		return filepath.Abs(env)
 	}
 	cache, err := os.UserCacheDir()
 	if err != nil {
 		return "", fmt.Errorf("resolve user cache directory for pull workspace: %w", err)
 	}
-	return filepath.Join(cache, "letsreview", "pulls"), nil
+	return filepath.Join(legacy.Dir(cache), "pulls"), nil
 }

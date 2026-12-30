@@ -68,7 +68,7 @@ func tableExists(t *testing.T, db *DB, name string) bool {
 }
 
 func TestOpenFreshFile(t *testing.T) {
-	db := openFile(t, "nested", "letsreview-v2.db")
+	db := openFile(t, "nested", "gitlayers-v2.db")
 	path := db.Path()
 
 	assertFileMode(t, path, 0o600)
@@ -140,7 +140,7 @@ func TestReopenIsIdempotent(t *testing.T) {
 	}
 }
 
-// A legacy migrations table without any app tables is not a letsreview
+// A legacy migrations table without any app tables is not a gitlayers
 // database, so Open refuses it before writing anything and leaves the file
 // byte-identical.
 func TestOpenRefusesLegacyMigrationsTableWithoutAppTables(t *testing.T) {
@@ -238,7 +238,7 @@ func TestResolvePath(t *testing.T) {
 		},
 		{
 			name: "default under home",
-			path: "", home: home, env: "", want: filepath.Join(home, ".letsreview", "letsreview-v2.db"),
+			path: "", home: home, env: "", want: filepath.Join(home, ".gitlayers", "gitlayers-v2.db"),
 		},
 		{
 			name: "no path, no env, no home",
@@ -267,7 +267,7 @@ func TestResolvePath(t *testing.T) {
 }
 
 // TestEnvVarFileBacked mirrors the acceptance case
-// LETSREVIEW_DB=/tmp/x.db: Open("") with the env var set must create the
+// GITLAYERS_DB=/tmp/x.db: Open("") with the env var set must create the
 // database file and the migrations table there.
 func TestEnvVarFileBacked(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "x.db")

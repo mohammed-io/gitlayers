@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
 )
 
 var errNoPipelineOpts = errors.New("no pipeline options")

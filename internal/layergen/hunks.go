@@ -16,8 +16,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/mohammed-io/letsreview/internal/changestack"
-	"github.com/mohammed-io/letsreview/internal/gitdiff"
+	"github.com/mohammed-io/gitlayers/internal/changestack"
+	"github.com/mohammed-io/gitlayers/internal/gitdiff"
 )
 
 // Hunk sketch caps: the sketch rides inline in the layering prompt, so it

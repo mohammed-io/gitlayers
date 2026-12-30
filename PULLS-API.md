@@ -117,7 +117,7 @@ Response `200`:
     "synthetic": false,
     "reusedCheckout": false,
     "reusedSession": false,
-    "workspacePath": "/.../.cache/letsreview/pulls/github.com/o/r-pr-42",
+    "workspacePath": "/.../.cache/gitlayers/pulls/github.com/o/r-pr-42",
     "branch": "pull-42",
     "remoteDiffBytes": 1234,
     "remoteDiffHash": "sha256-hex"
@@ -127,11 +127,11 @@ Response `200`:
 }
 ```
 
-- The snapshot lives under `<UserCacheDir>/letsreview/pulls` (or
-  `LETSREVIEW_PULLS_DIR`, or test option `WithPullWorkspaceRoot`). The user's
+- The snapshot lives under `<UserCacheDir>/gitlayers/pulls` (or
+  `GITLAYERS_PULLS_DIR`, or test option `WithPullWorkspaceRoot`). The user's
   repositories are never touched.
-- The workspace holds only `.letsreview/pull.json` (manifest) and
-  `.letsreview/pull.diff` (GitHub's diff, byte for byte). No git repository is
+- The workspace holds only `.gitlayers/pull.json` (manifest) and
+  `.gitlayers/pull.diff` (GitHub's diff, byte for byte). No git repository is
   created or read there. Stack, session, pipeline, and live-diff reads all
   serve the stored diff.
 - Reuse requires the stored bytes to equal the newly fetched remote diff. Any
@@ -215,7 +215,7 @@ the conversation read (each only via the chosen provider). Tests inject fakes;
 no live requests in tests.
 
 - Default: `gh api` (uses existing `gh` auth; `--hostname github.com`).
-- `LETSREVIEW_GITHUB_SOURCE=api` (also `env`/`token`): GitHub REST API using
+- `GITLAYERS_GITHUB_SOURCE=api` (also `env`/`token`): GitHub REST API using
   `GH_TOKEN` then `GITHUB_TOKEN`; optional `GITHUB_API_URL` base override.
 - If `gh` is not installed and a token env var is present, falls back to API.
 - API requests send `X-GitHub-Api-Version: 2026-03-10`.
@@ -241,7 +241,7 @@ no live requests in tests.
 
 - `WithPullProvider(PullProvider)` — inject mocked provider.
 - `WithPullWorkspaceRoot(path)` — isolated workspace for tests.
-- `LETSREVIEW_PULLS_DIR` env override for workspace.
+- `GITLAYERS_PULLS_DIR` env override for workspace.
 
 ## Errors
 

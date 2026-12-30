@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/mohammed-io/letsreview/internal/config"
-	"github.com/mohammed-io/letsreview/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/config"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
 )
 
 // This file implements the clarify flow for request_code_review: when
@@ -32,7 +32,7 @@ import (
 const clarifyQuestion = "Which harness should run this review?"
 
 // harnessRegistry mirrors the capability table in
-// internal/layergen/runner_policy.go (agy, codex, opencode). layergen's own
+// internal/layergen/runner_policy.go (agy, codex, opencode, claude). layergen's own
 // lookup is unexported and tied to launching pipelines, which the MCP layer
 // must never do, so the clarify flow keeps a read-only mirror of the same
 // rows, typed as layergen.HarnessCaps so an upstream change to the type
@@ -42,6 +42,7 @@ var harnessRegistry = []layergen.HarnessCaps{
 	{Name: "agy", StructuredOutput: true, ReadOnlySandbox: true},
 	{Name: "codex", StructuredOutput: true, ReadOnlySandbox: true},
 	{Name: "opencode", StructuredOutput: true},
+	{Name: "claude", StructuredOutput: true},
 }
 
 // harnessOption is one entry of the needs_input option list. DefaultModel
@@ -118,7 +119,7 @@ func lookupHarness(name string) (layergen.HarnessCaps, error) {
 		}
 	}
 	return layergen.HarnessCaps{}, fmt.Errorf(
-		"unknown harness %q; supported harnesses: %s (set one via the harness parameter or [harness] in .letsreview/config.toml)",
+		"unknown harness %q; supported harnesses: %s (set one via the harness parameter or [harness] in .gitlayers/config.toml)",
 		name, supportedHarnesses())
 }
 

@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/mohammed-io/letsreview/internal/proc"
+	"github.com/mohammed-io/gitlayers/internal/proc"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -292,7 +292,7 @@ func ParseUnified(diff string) []File {
 				continue
 			}
 			// Only ' ', '+', '-' begin hunk lines. Anything else (such as the
-			// [letsreview] budget markers in a bounded diff) is not diff text
+			// [gitlayers] budget markers in a bounded diff) is not diff text
 			// and must not become a phantom context line of the last hunk.
 			if raw != "" && !strings.ContainsRune(" +-", rune(raw[0])) {
 				continue

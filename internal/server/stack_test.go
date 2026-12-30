@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohammed-io/letsreview/internal/changestack"
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/changestack"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 func getStack[T any](t *testing.T, handler http.Handler, path string) T {

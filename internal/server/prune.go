@@ -5,7 +5,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 // Pipeline-run retention. A run is retained when it is among the newest
@@ -153,7 +153,7 @@ func (s *Server) pruneRunsForProject(projectID string) {
 // retention policy (20 newest per project, plus anything newer than 30
 // days) is applied to every project on every server open. Never fatal —
 // failures are logged and the server still boots, like the other boot
-// repairs. With LETSREVIEW_PIPELINE_DEBUG=1 it also reports the surviving
+// repairs. With GITLAYERS_PIPELINE_DEBUG=1 it also reports the surviving
 // run count and the database file size.
 func pruneRunsAtBoot(db *store.DB) {
 	results, err := PrunePipelineRuns(db, PruneOptions{

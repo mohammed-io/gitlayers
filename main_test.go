@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/mohammed-io/letsreview/internal/store/storetest"
+	"github.com/mohammed-io/gitlayers/internal/store/storetest"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,9 +22,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/mohammed-io/letsreview/internal/config"
-	"github.com/mohammed-io/letsreview/internal/layergen"
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/config"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 func init() {
@@ -104,7 +104,7 @@ func TestStopWithNoServerReportsNotRunning(t *testing.T) {
 	if err := stopServer(&stdout); err != nil {
 		t.Fatalf("stop with no server: %v", err)
 	}
-	if !strings.Contains(stdout.String(), "no letsreview server") {
+	if !strings.Contains(stdout.String(), "no gitlayers server") {
 		t.Fatalf("expected not-running message, got %q", stdout.String())
 	}
 }
@@ -432,7 +432,7 @@ func TestClearReviewCache(t *testing.T) {
 	mkLayout := func(t *testing.T) (string, string, string) {
 		t.Helper()
 		outDir := filepath.Join(t.TempDir(), "artifacts")
-		stateDir := filepath.Join(t.TempDir(), ".git", "letsreview")
+		stateDir := filepath.Join(t.TempDir(), ".git", "gitlayers")
 		if err := os.MkdirAll(filepath.Join(outDir, "runs", "abc"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -495,7 +495,7 @@ func TestClearReviewCache(t *testing.T) {
 
 // ---- config tier wiring (flag > config file > env > default) ----
 
-// writeConfig writes a config.toml (creating the .letsreview dir).
+// writeConfig writes a config.toml (creating the .gitlayers dir).
 func writeConfig(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -570,9 +570,9 @@ func configFixture(t *testing.T) (cfg *config.Config, repo string) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	writeConfig(t, filepath.Join(home, ".letsreview", "config.toml"), globalConfigTOML)
+	writeConfig(t, filepath.Join(home, ".gitlayers", "config.toml"), globalConfigTOML)
 	repo = t.TempDir()
-	writeConfig(t, filepath.Join(repo, ".letsreview", "config.toml"), projectConfigTOML)
+	writeConfig(t, filepath.Join(repo, ".gitlayers", "config.toml"), projectConfigTOML)
 	t.Setenv("LAYERS_BIN", "e-layers-bin")
 	t.Setenv("LAYERS_MODEL", "e-layers-model")
 	t.Setenv("DESCRIBE_BIN", "e-desc-bin")
@@ -723,13 +723,13 @@ func TestPipelineOptionsFlagsBeatConfig(t *testing.T) {
 }
 
 // TestConfigHarnessShowsInPassTimings closes the acceptance loop: a
-// config-set harness surfaces in the pass states that `letsreview layers`
+// config-set harness surfaces in the pass states that `gitlayers layers`
 // prints (printPassTimings renders these same Harness/Model fields), using
 // the real NewPipeline state machine so no harness CLIs need installing.
 func TestConfigHarnessShowsInPassTimings(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	writeConfig(t, filepath.Join(home, ".letsreview", "config.toml"), `
+	writeConfig(t, filepath.Join(home, ".gitlayers", "config.toml"), `
 [harness]
 name  = "agy"
 model = "cfg-shared-model"
@@ -770,7 +770,7 @@ model = "cfg-security-model"
 func TestPipelineOptionsInvalidTimeoutFromConfig(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	writeConfig(t, filepath.Join(home, ".letsreview", "config.toml"), "[harness]\ntimeout = \"soon\"\n")
+	writeConfig(t, filepath.Join(home, ".gitlayers", "config.toml"), "[harness]\ntimeout = \"soon\"\n")
 	repo := t.TempDir()
 	loaded, err := config.Load(repo)
 	if err != nil {
@@ -785,9 +785,9 @@ func TestPipelineOptionsInvalidTimeoutFromConfig(t *testing.T) {
 func TestResolveAddrPrecedence(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	writeConfig(t, filepath.Join(home, ".letsreview", "config.toml"), globalConfigTOML)
+	writeConfig(t, filepath.Join(home, ".gitlayers", "config.toml"), globalConfigTOML)
 	repo := t.TempDir()
-	writeConfig(t, filepath.Join(repo, ".letsreview", "config.toml"), projectConfigTOML)
+	writeConfig(t, filepath.Join(repo, ".gitlayers", "config.toml"), projectConfigTOML)
 	loaded, err := config.Load(repo)
 	if err != nil {
 		t.Fatalf("config.Load: %v", err)
@@ -818,15 +818,15 @@ func TestResolveAddrPrecedence(t *testing.T) {
 	}
 }
 
-// ---- letsreview init ----
+// ---- gitlayers init ----
 
-// buildBinary compiles the repo's letsreview binary for the init e2e tests.
+// buildBinary compiles the repo's gitlayers binary for the init e2e tests.
 func buildBinary(t *testing.T, dir string) string {
 	t.Helper()
-	bin := filepath.Join(dir, "letsreview")
+	bin := filepath.Join(dir, "gitlayers")
 	out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput()
 	if err != nil {
-		t.Fatalf("build letsreview: %v\n%s", err, out)
+		t.Fatalf("build gitlayers: %v\n%s", err, out)
 	}
 	return bin
 }
@@ -853,7 +853,7 @@ func runInitBinary(t *testing.T, bin, dir, home string, args ...string) (string,
 
 // gitInitRepo seeds a fixture repository. Test setup only — the app itself
 // never runs git init (AGENTS hard rule); this merely creates the
-// environment `letsreview init` documents.
+// environment `gitlayers init` documents.
 func gitInitRepo(t *testing.T, dir string) {
 	t.Helper()
 	out, err := exec.Command("git", "init", "-q", dir).CombinedOutput()
@@ -873,7 +873,7 @@ func TestInitEndToEnd(t *testing.T) {
 	repo := t.TempDir()
 	gitInitRepo(t, repo)
 	nowhere := t.TempDir() // deliberately not a git repo
-	projectConfig := filepath.Join(repo, ".letsreview", "config.toml")
+	projectConfig := filepath.Join(repo, ".gitlayers", "config.toml")
 
 	// Fresh write: exit 0, prints the path, byte-identical template.
 	out, code := runInitBinary(t, bin, repo, home, "init")
@@ -918,7 +918,7 @@ func TestInitEndToEnd(t *testing.T) {
 
 	// -g writes the global file under the overridden HOME, outside any git
 	// repo, and ignores the repo argument.
-	globalConfig := filepath.Join(home, ".letsreview", "config.toml")
+	globalConfig := filepath.Join(home, ".gitlayers", "config.toml")
 	out, code = runInitBinary(t, bin, nowhere, home, "init", "-g", repo)
 	if code != 0 {
 		t.Fatalf("init -g exit = %d, output:\n%s", code, out)
@@ -960,7 +960,7 @@ func TestInitEndToEnd(t *testing.T) {
 		t.Fatalf("config.Load on written config: %v", err)
 	}
 	if cfg.Server.Addr != "127.0.0.1:55492" ||
-		cfg.DB.Path != filepath.Join(home, ".letsreview", "letsreview-v2.db") ||
+		cfg.DB.Path != filepath.Join(home, ".gitlayers", "gitlayers-v2.db") ||
 		cfg.Harness.Name != "agy" || cfg.Harness.Model != "gemini-3.8-flash-low" ||
 		cfg.Harness.Timeout != "30m" || cfg.SecondOpinion.Mode != "off" {
 		t.Errorf("loaded config = %+v, want the documented defaults", cfg)
@@ -1087,7 +1087,7 @@ func sweepCount(t *testing.T, dbPath, query string, args ...any) int {
 	return int(storetest.Count(t, db, query, args...))
 }
 
-// runSweepCLI drives `letsreview sweep` through cobra and returns stdout.
+// runSweepCLI drives `gitlayers sweep` through cobra and returns stdout.
 func runSweepCLI(t *testing.T, dbPath string, args ...string) string {
 	t.Helper()
 	root := newRootCmd(context.Background())
@@ -1101,7 +1101,7 @@ func runSweepCLI(t *testing.T, dbPath string, args ...string) string {
 	return out.String()
 }
 
-// TestSweepCommandDryRunDefaultAndLive drives `letsreview sweep` end to
+// TestSweepCommandDryRunDefaultAndLive drives `gitlayers sweep` end to
 // end: the default is a dry run that lists candidates and deletes
 // nothing; --live performs the delete with the comment detaching and
 // surviving; --merged adds merged-but-present branches.
@@ -1202,7 +1202,7 @@ func seedPruneRuns(t *testing.T, dbPath, projectPath string, n, newestAge, rawPe
 	}
 }
 
-// runPruneCLI drives `letsreview prune` through cobra and returns stdout.
+// runPruneCLI drives `gitlayers prune` through cobra and returns stdout.
 // Unlike runSweepCLI it tolerates a wanted error (the refusing case).
 func runPruneCLI(t *testing.T, dbPath string, args ...string) (string, error) {
 	t.Helper()
@@ -1215,7 +1215,7 @@ func runPruneCLI(t *testing.T, dbPath string, args ...string) (string, error) {
 	return out.String(), err
 }
 
-// TestPruneCommandDryRunDefaultAndLive drives `letsreview prune` end to
+// TestPruneCommandDryRunDefaultAndLive drives `gitlayers prune` end to
 // end: the default is a dry run with per-project candidate counts and no
 // deletes; --live performs them and leaves exactly the kept rows.
 func TestPruneCommandDryRunDefaultAndLive(t *testing.T) {
@@ -1325,7 +1325,7 @@ func TestPruneCommandVacuumReclaimsSize(t *testing.T) {
 	}
 }
 
-// runSweepCLIErr drives `letsreview sweep` like runSweepCLI but tolerates a
+// runSweepCLIErr drives `gitlayers sweep` like runSweepCLI but tolerates a
 // wanted error (the single-owner refusal case).
 func runSweepCLIErr(t *testing.T, dbPath string, args ...string) (string, error) {
 	t.Helper()
@@ -1339,10 +1339,10 @@ func runSweepCLIErr(t *testing.T, dbPath string, args ...string) (string, error)
 }
 
 // TestSweepAndPruneRefuseLockedDatabase pins the single-owner semantics:
-// while a letsreview server owns the review database, sweep and prune must
+// while a gitlayers server owns the review database, sweep and prune must
 // fail fast with the store's lock error — dry run included, since even
 // opening the file is refused. The server's live data is the source of
-// truth; the operator stops the server or joins it with `letsreview -a
+// truth; the operator stops the server or joins it with `gitlayers -a
 // <addr>` instead of writing behind its back. After the owner releases the
 // database both commands work again.
 func TestSweepAndPruneRefuseLockedDatabase(t *testing.T) {

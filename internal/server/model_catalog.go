@@ -256,7 +256,7 @@ func runACPSession(parent context.Context, spec acpSpec, collect func(*acpClient
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
-	dir, err := os.MkdirTemp("", "letsreview-acp-")
+	dir, err := os.MkdirTemp("", "gitlayers-acp-")
 	if err != nil {
 		return out, err
 	}

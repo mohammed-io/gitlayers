@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohammed-io/letsreview/internal/changestack"
+	"github.com/mohammed-io/gitlayers/internal/changestack"
 )
 
 // Every prompt asks for readable text, and the on-demand draw also says what

@@ -15,21 +15,21 @@ import (
 type existingKind int
 
 const (
-	// kindCurrent is a letsreview database with Laravel's migrations table
+	// kindCurrent is a gitlayers database with Laravel's migrations table
 	// and only known migrations: Open applies any pending migrations.
 	kindCurrent existingKind = iota
-	// kindOld is a letsreview database from a pre-Laravel migration runner
+	// kindOld is a gitlayers database from a pre-Laravel migration runner
 	// (it has app tables but no Laravel migrations table). It is moved aside
 	// untouched and a fresh database is created at the original path.
 	kindOld
 	// kindNewer is a database recording migrations this binary does not know.
 	kindNewer
-	// kindNotLetsreview is a file that is not a letsreview database at all.
-	kindNotLetsreview
+	// kindNotGitlayers is a file that is not a gitlayers database at all.
+	kindNotGitlayers
 )
 
 // appTables are the table names that mark a pre-Laravel database as belonging
-// to letsreview. The legacy migrations table is included because older
+// to gitlayers. The legacy migrations table is included because older
 // databases always had one alongside the app tables.
 var appTables = map[string]bool{
 	"branches":                  true,
@@ -59,9 +59,9 @@ var appTables = map[string]bool{
 }
 
 // prepareDatabaseFile inspects or creates the database file at path. An
-// existing letsreview database from the old runner is moved aside (with its
+// existing gitlayers database from the old runner is moved aside (with its
 // -wal and -shm sidecars) and a fresh 0600 file is created; a file that is not
-// a letsreview database and a newer-than-known database both error and are
+// a gitlayers database and a newer-than-known database both error and are
 // left untouched.
 func prepareDatabaseFile(path string) error {
 	info, err := os.Stat(path)
@@ -71,7 +71,7 @@ func prepareDatabaseFile(path string) error {
 	case err != nil:
 		return fmt.Errorf("store: stat %s: %w", path, err)
 	case info.IsDir():
-		return fmt.Errorf("store: %s is not a letsreview database: it is a directory", path)
+		return fmt.Errorf("store: %s is not a gitlayers database: it is a directory", path)
 	case info.Size() == 0:
 		if err := os.Chmod(path, 0o600); err != nil {
 			return fmt.Errorf("store: chmod %s: %w", path, err)
@@ -94,11 +94,11 @@ func prepareDatabaseFile(path string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "letsreview: moved pre-Laravel review database %s to %s; creating a fresh database\n", path, backup)
+		fmt.Fprintf(os.Stderr, "gitlayers: moved pre-Laravel review database %s to %s; creating a fresh database\n", path, backup)
 		return createDatabaseFile(path)
 	default:
 		// inspectExisting only returns the error kinds with an error.
-		return fmt.Errorf("store: %s is not a letsreview database", path)
+		return fmt.Errorf("store: %s is not a gitlayers database", path)
 	}
 }
 
@@ -107,14 +107,14 @@ func prepareDatabaseFile(path string) error {
 func inspectExisting(path string) (existingKind, error) {
 	conn, err := sql.Open("sqlite", readOnlyDSN(path))
 	if err != nil {
-		return kindNotLetsreview, fmt.Errorf("store: %s is not a letsreview database: %w", path, err)
+		return kindNotGitlayers, fmt.Errorf("store: %s is not a gitlayers database: %w", path, err)
 	}
 	defer conn.Close()
 	conn.SetMaxOpenConns(1)
 
 	tables, err := tableNames(conn)
 	if err != nil {
-		return kindNotLetsreview, fmt.Errorf("store: %s is not a letsreview database: %w", path, err)
+		return kindNotGitlayers, fmt.Errorf("store: %s is not a gitlayers database: %w", path, err)
 	}
 	if len(tables) == 0 {
 		return kindCurrent, nil
@@ -122,10 +122,10 @@ func inspectExisting(path string) (existingKind, error) {
 	if tables["migrations"] && hasLaravelMigrationsTable(conn) {
 		return checkKnownMigrations(path, conn)
 	}
-	if looksLikeLetsreview(tables) {
+	if looksLikeGitlayers(tables) {
 		return kindOld, nil
 	}
-	return kindNotLetsreview, fmt.Errorf("store: %s is not a letsreview database", path)
+	return kindNotGitlayers, fmt.Errorf("store: %s is not a gitlayers database", path)
 }
 
 func readOnlyDSN(path string) string {
@@ -177,21 +177,21 @@ func checkKnownMigrations(path string, conn *sql.DB) (existingKind, error) {
 	}
 	rows, err := conn.Query(`SELECT migration FROM migrations ORDER BY id`)
 	if err != nil {
-		return kindNotLetsreview, fmt.Errorf("store: read migrations of %s: %w", path, err)
+		return kindNotGitlayers, fmt.Errorf("store: read migrations of %s: %w", path, err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err != nil {
-			return kindNotLetsreview, fmt.Errorf("store: read migrations of %s: %w", path, err)
+			return kindNotGitlayers, fmt.Errorf("store: read migrations of %s: %w", path, err)
 		}
 		if !known[name] {
-			return kindNewer, fmt.Errorf("store: database %s was written by a newer letsreview (unknown migration %q); this binary only knows %s",
+			return kindNewer, fmt.Errorf("store: database %s was written by a newer gitlayers (unknown migration %q); this binary only knows %s",
 				path, name, strings.Join(knownMigrationNames(), ", "))
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return kindNotLetsreview, fmt.Errorf("store: read migrations of %s: %w", path, err)
+		return kindNotGitlayers, fmt.Errorf("store: read migrations of %s: %w", path, err)
 	}
 	return kindCurrent, nil
 }
@@ -204,10 +204,10 @@ func knownMigrationNames() []string {
 	return names
 }
 
-// looksLikeLetsreview recognizes a pre-Laravel letsreview database: it has
+// looksLikeGitlayers recognizes a pre-Laravel gitlayers database: it has
 // the projects table and at least one other table from the app schema (or the
 // legacy migrations table).
-func looksLikeLetsreview(tables map[string]bool) bool {
+func looksLikeGitlayers(tables map[string]bool) bool {
 	if !tables["projects"] {
 		return false
 	}

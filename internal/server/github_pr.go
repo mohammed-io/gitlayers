@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/mohammed-io/letsreview/internal/proc"
+	"github.com/mohammed-io/gitlayers/internal/proc"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/githubpr"
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/githubpr"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 // GitHub PR inline comment delivery. Explicit human action only: the route

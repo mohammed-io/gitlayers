@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/sandbox"
+	"github.com/mohammed-io/gitlayers/internal/sandbox"
 )
 
 // ACP (Agent Client Protocol) runner: every harness is launched through its
@@ -189,7 +189,7 @@ func (a *acpConn) initialize(ctx context.Context, harness string) (acpAgentCapab
 		"clientCapabilities": map[string]any{
 			"fs": map[string]any{"readTextFile": true, "writeTextFile": false},
 		},
-		"clientInfo": map[string]any{"name": "letsreview", "version": "1.0.0"},
+		"clientInfo": map[string]any{"name": "gitlayers", "version": "1.0.0"},
 	})
 	if err != nil {
 		return res, fmt.Errorf("%s ACP initialize: %w%s", harness, err, a.errTail())

@@ -17,7 +17,7 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 
-	"github.com/mohammed-io/letsreview/internal/server"
+	"github.com/mohammed-io/gitlayers/internal/server"
 )
 
 func init() {
@@ -227,7 +227,7 @@ func TestMCPRunServesInitialize(t *testing.T) {
 		close(done)
 	}()
 	<-done
-	if !strings.Contains(output.String(), "letsreview") {
+	if !strings.Contains(output.String(), "gitlayers") {
 		t.Fatalf("expected server info in initialize response, got %s", output.String())
 	}
 }
@@ -474,7 +474,7 @@ func TestMCPErrorResultHasPrefix(t *testing.T) {
 }
 
 // startRootServer boots a real owning server on a file-backed database at a
-// spare address — the same surface `letsreview <repo> --db …` serves.
+// spare address — the same surface `gitlayers <repo> --db …` serves.
 func startRootServer(t *testing.T, repo string) (base string, stop func()) {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "review.db")
@@ -622,7 +622,7 @@ func TestMCPEndToEndAgainstJoinedRootServer(t *testing.T) {
 	}
 }
 
-// TestMCPJoinRejectsForeignListener: an address held by a non-letsreview
+// TestMCPJoinRejectsForeignListener: an address held by a non-gitlayers
 // process must fail fast, not silently mangle tool calls.
 func TestMCPJoinRejectsForeignListener(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -633,7 +633,7 @@ func TestMCPJoinRejectsForeignListener(t *testing.T) {
 
 	repo := makeMCPRepo(t)
 	srv := newTestMCPServer(t, listener.Addr().String())
-	if _, err := srv.doRequestCodeReview(context.Background(), repo, "working", "", "", "agy", ""); err == nil || !strings.Contains(err.Error(), "non-letsreview") {
+	if _, err := srv.doRequestCodeReview(context.Background(), repo, "working", "", "", "agy", ""); err == nil || !strings.Contains(err.Error(), "non-gitlayers") {
 		t.Fatalf("expected foreign-listener error, got %v", err)
 	}
 }
@@ -751,17 +751,17 @@ func decodeResult[T any](t *testing.T, out any) T {
 }
 
 // isolatedHome points the global config path at an empty temp dir so the
-// developer machine's ~/.letsreview/config.toml cannot leak into the
+// developer machine's ~/.gitlayers/config.toml cannot leak into the
 // harness resolution under test.
 func isolatedHome(t *testing.T) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 }
 
-// writeRepoConfig drops a .letsreview/config.toml into the fixture repo.
+// writeRepoConfig drops a .gitlayers/config.toml into the fixture repo.
 func writeRepoConfig(t *testing.T, repo, content string) {
 	t.Helper()
-	dir := filepath.Join(repo, ".letsreview")
+	dir := filepath.Join(repo, ".gitlayers")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatalf("create config dir: %v", err)
 	}
@@ -781,6 +781,7 @@ func TestMCPRequestCodeReviewHarnessResolution(t *testing.T) {
 		{Name: "agy", DefaultModel: "gemini-3.8-flash-low", StructuredOutput: true, ReadOnlySandbox: true},
 		{Name: "codex", DefaultModel: "gemini-3.8-flash-low", StructuredOutput: true, ReadOnlySandbox: true},
 		{Name: "opencode", DefaultModel: "gemini-3.8-flash-low", StructuredOutput: true},
+		{Name: "claude", DefaultModel: "gemini-3.8-flash-low", StructuredOutput: true},
 	}
 
 	cases := []struct {
@@ -847,14 +848,26 @@ func TestMCPRequestCodeReviewHarnessResolution(t *testing.T) {
 			},
 		},
 		{
+			name:        "claude config harness starts and echoes",
+			config:      "[harness]\nname = \"claude\"\n",
+			wantHarness: "claude",
+			wantModel:   "gemini-3.8-flash-low",
+			wantPasses: []passPlan{
+				{Name: "layers", Harness: "claude", Model: "gemini-3.8-flash-low"},
+				{Name: "describe", Harness: "claude", Model: "gemini-3.8-flash-low"},
+				{Name: "security", Harness: "claude", Model: "gemini-3.8-flash-low"},
+				{Name: "review", Harness: "claude", Model: "gemini-3.8-flash-low"},
+			},
+		},
+		{
 			name:         "unknown harness param fails closed naming options",
-			harnessParam: "claude",
-			wantErr:      "unknown harness \"claude\"; supported harnesses: agy, codex, opencode",
+			harnessParam: "cursor",
+			wantErr:      "unknown harness \"cursor\"; supported harnesses: agy, codex, opencode, claude",
 		},
 		{
 			name:    "unknown config harness fails closed naming options",
 			config:  "[harness]\nname = \"cursor\"\n",
-			wantErr: "supported harnesses: agy, codex, opencode",
+			wantErr: "supported harnesses: agy, codex, opencode, claude",
 		},
 	}
 
@@ -949,7 +962,7 @@ func TestMCPRequestCodeReviewClarifyToolResultShapes(t *testing.T) {
 	if err := json.Unmarshal([]byte(resultText(t, res)), &clarify); err != nil {
 		t.Fatalf("decode needs_input text: %v", err)
 	}
-	if clarify.Status != "needs_input" || clarify.Question != clarifyQuestion || len(clarify.Options) != 3 {
+	if clarify.Status != "needs_input" || clarify.Question != clarifyQuestion || len(clarify.Options) != 4 {
 		t.Fatalf("expected needs_input payload with question and options, got %+v", clarify)
 	}
 
@@ -960,7 +973,7 @@ func TestMCPRequestCodeReviewClarifyToolResultShapes(t *testing.T) {
 	if !res.IsError {
 		t.Fatalf("unknown harness must be an error result, got %s", resultText(t, res))
 	}
-	if text := resultText(t, res); !strings.Contains(text, "agy, codex, opencode") {
+	if text := resultText(t, res); !strings.Contains(text, "agy, codex, opencode, claude") {
 		t.Fatalf("error must name the valid options, got %s", text)
 	}
 }
@@ -983,6 +996,17 @@ func TestMCPRequestCodeReviewDescriptionDocumentsClarify(t *testing.T) {
 		if _, ok := tool.Tool.InputSchema.Properties[key]; !ok {
 			t.Fatalf("request_code_review schema missing %q property", key)
 		}
+	}
+	harnessSchema, ok := tool.Tool.InputSchema.Properties["harness"].(map[string]any)
+	if !ok {
+		t.Fatalf("request_code_review harness schema is not an object: %#v", tool.Tool.InputSchema.Properties["harness"])
+	}
+	enum, ok := harnessSchema["enum"].([]string)
+	if !ok {
+		t.Fatalf("request_code_review harness schema has no enum: %#v", harnessSchema)
+	}
+	if !reflect.DeepEqual(enum, []string{"agy", "codex", "opencode", "claude"}) {
+		t.Fatalf("harness enum = %v, want agy, codex, opencode, claude", enum)
 	}
 }
 
@@ -1118,7 +1142,7 @@ func TestMCPEndToEndClarifyJoinedRootServer(t *testing.T) {
 }
 
 // newTestMCPServer builds a handler-test server with HOME pointed at an
-// empty temp dir, so the developer's real ~/.letsreview/config.toml cannot
+// empty temp dir, so the developer's real ~/.gitlayers/config.toml cannot
 // leak into expectations (or fail strict decoding). NewMCPServerWithDB
 // variant keeps the configured-DB contract while isolating HOME the same
 // way.

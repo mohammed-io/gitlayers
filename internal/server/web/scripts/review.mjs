@@ -1,22 +1,22 @@
 #!/usr/bin/env node
 // Dev-only wrapper: `npm run review -- <path>` registers a repo with the
-// running letsreview server (the same POST /api/projects a CLI join uses,
+// running gitlayers server (the same POST /api/projects a CLI join uses,
 // so it is idempotent per repo spelling) and opens the project overview in
 // the vite dev server. The production binary never ships this file: it is
 // referenced only from package.json scripts and is not part of the vite
 // build.
 //
 // The server is NOT started for you: if nothing answers at the API address,
-// the wrapper fails with the command that fixes it. LETSREVIEW_ADDR selects
+// the wrapper fails with the command that fixes it. GITLAYERS_ADDR selects
 // the backend exactly like the vite proxy does (and the vite port is
 // derived from it the same way: prod port minus one). Set
-// LETSREVIEW_NO_OPEN=1 to print the URL instead of opening a browser.
+// GITLAYERS_NO_OPEN=1 to print the URL instead of opening a browser.
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 
 function apiOrigin() {
-  const raw = process.env.LETSREVIEW_ADDR ?? "http://127.0.0.1:55492";
+  const raw = process.env.GITLAYERS_ADDR ?? "http://127.0.0.1:55492";
   return raw.startsWith("http://") || raw.startsWith("https://")
     ? raw.replace(/\/+$/, "")
     : `http://${raw}`;
@@ -31,7 +31,7 @@ function devOrigin() {
 }
 
 function fail(message) {
-  console.error(`letsreview review: ${message}`);
+  console.error(`gitlayers review: ${message}`);
   process.exit(1);
 }
 
@@ -66,7 +66,7 @@ try {
   });
 } catch (err) {
   fail(
-    `no letsreview server answering at ${api} — start one first: letsreview ${repoPath}`,
+    `no gitlayers server answering at ${api} — start one first: gitlayers ${repoPath}`,
   );
 }
 if (!res.ok) {
@@ -77,7 +77,7 @@ const project = await res.json();
 const url = `${devOrigin()}/#/project/${project.id}/overview`;
 console.log(`registered ${repoPath} (project ${project.id})`);
 
-if (process.env.LETSREVIEW_NO_OPEN === "1") {
+if (process.env.GITLAYERS_NO_OPEN === "1") {
   console.log(`open ${url}`);
 } else {
   const opener = process.platform === "darwin" ? "open" : "xdg-open";

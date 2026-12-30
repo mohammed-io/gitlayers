@@ -13,7 +13,7 @@ import (
 	"regexp"
 	"sort"
 
-	"github.com/mohammed-io/letsreview/internal/gitdiff"
+	"github.com/mohammed-io/gitlayers/internal/gitdiff"
 )
 
 // span widens [min,max] to include n (0 means unset).
@@ -85,7 +85,7 @@ func (c *ReviewContext) recordContentCoverage(raw, bounded []byte) {
 		full[sectionPath(sec)] = sec
 	}
 	for _, sec := range splitSections(bounded) {
-		if i := bytes.Index(sec, []byte("\n[letsreview] context budget:")); i >= 0 {
+		if i := bytes.Index(sec, []byte("\n[gitlayers] context budget:")); i >= 0 {
 			sec = sec[:i+1]
 		}
 		shown[sectionPath(sec)] = sec

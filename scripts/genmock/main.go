@@ -14,7 +14,7 @@
 //
 // Usage (from the repo root):
 //
-//	GOCACHE=/private/tmp/letsreview-gocache go run ./scripts/genmock
+//	GOCACHE=/private/tmp/gitlayers-gocache go run ./scripts/genmock
 package main
 
 import (
@@ -26,7 +26,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/mohammed-io/letsreview/internal/gitdiff"
+	"github.com/mohammed-io/gitlayers/internal/gitdiff"
 )
 
 const (

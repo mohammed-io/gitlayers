@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-# Release script for letsreview
+# Release script for gitlayers
 # Usage: ./scripts/release.sh <version>
 # Example: ./scripts/release.sh 0.1.0
 # Local build mode: ./scripts/release.sh build <os> <arch> <outdir> [version]
@@ -28,8 +28,8 @@ if [ "$1" = "build" ]; then
   BUILD_VERSION="${5:-$(git describe --tags --always 2>/dev/null || echo dev)}"
   BUILD_COMMIT="${RELEASE_COMMIT:-$(git rev-parse HEAD 2>/dev/null || echo unknown)}"
   BUILD_DATE="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-  BUILD_OUT="$BUILD_OUTDIR/letsreview-$BUILD_OS-$BUILD_ARCH"
-  BUILD_LDFLAGS="-s -w -X github.com/mohammed-io/letsreview/internal/version.Version=$BUILD_VERSION -X github.com/mohammed-io/letsreview/internal/version.Commit=$BUILD_COMMIT -X github.com/mohammed-io/letsreview/internal/version.Date=$BUILD_DATE"
+  BUILD_OUT="$BUILD_OUTDIR/gitlayers-$BUILD_OS-$BUILD_ARCH"
+  BUILD_LDFLAGS="-s -w -X github.com/mohammed-io/gitlayers/internal/version.Version=$BUILD_VERSION -X github.com/mohammed-io/gitlayers/internal/version.Commit=$BUILD_COMMIT -X github.com/mohammed-io/gitlayers/internal/version.Date=$BUILD_DATE"
   # macOS keeps cgo: the `desktop` window links Cocoa and WebKit through Wails.
   # Every other target stays cgo-free. cgo cannot cross-compile for darwin
   # from Linux, so build darwin on a Mac.
@@ -235,7 +235,7 @@ echo ""
 sed -i.bak "s/var Version = \".*\"/var Version = \"$VERSION_TAG\"/" internal/version/version.go
 rm -f internal/version/version.go.bak
 
-sed -E -i.bak "s#mohammed-io/letsreview@(latest|v[0-9.]+)#mohammed-io/letsreview@$VERSION_TAG#g" README.md
+sed -E -i.bak "s#mohammed-io/gitlayers@(latest|v[0-9.]+)#mohammed-io/gitlayers@$VERSION_TAG#g" README.md
 rm -f README.md.bak
 
 git add internal/version/version.go README.md "$CHANGELOG_FILE" internal/server/web/dist.zip internal/server/web/dist/.gitkeep

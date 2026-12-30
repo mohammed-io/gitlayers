@@ -1,4 +1,4 @@
-# letsreview design system
+# gitlayers design system
 
 The live UI uses a restrained charcoal palette. Blue marks actions and selection; green, amber, and red report review state. The connected stage track on the Projects page encodes the real `layers → security → review` pipeline. Color always appears with a text status.
 
@@ -7,7 +7,7 @@ The live UI uses a restrained charcoal palette. Blue marks actions and selection
 - `internal/server/web/src/index.css`: semantic CSS variables.
 - `internal/server/web/tailwind.config.js`: Tailwind aliases, including the shadcn semantic names.
 - `internal/server/web/src/ui/kit.tsx`: small shared review components.
-- `letsreview-design-system.html`: offline visual reference for foundations and component states.
+- `gitlayers-design-system.html`: offline visual reference for foundations and component states.
 
 The semantic variables use space-separated HSL channels, so `bg-background`, `text-foreground`, `bg-card`, `border-border`, `ring-ring`, and the other shadcn-style utilities support opacity modifiers. Keep `--radius` aligned with the Tailwind `sm`, `md`, and `lg` radius aliases. Retain the existing `ink`, `txt`, severity, and diff colors for established review views until each component is deliberately migrated.
 

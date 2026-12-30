@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohammed-io/letsreview/internal/changestack"
+	"github.com/mohammed-io/gitlayers/internal/changestack"
 )
 
 // httpLockSection is a package-lock change that adds a plain-HTTP source on

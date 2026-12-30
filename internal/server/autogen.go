@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/mohammed-io/letsreview/internal/layergen"
-	"github.com/mohammed-io/letsreview/internal/runner"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/runner"
 )
 
 // WithAutoGenerate enables automatic layer generation for reviews that are

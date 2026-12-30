@@ -9,7 +9,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
-	"github.com/mohammed-io/letsreview/internal/version"
+	"github.com/mohammed-io/gitlayers/internal/version"
 )
 
 // desktopSupported is true where the Wails macOS window can be linked.
@@ -20,19 +20,19 @@ var desktopSupported = true
 const (
 	settingsMenuLabel   = "Settings…"
 	settingsAccelerator = "Cmd+,"
-	helpURL             = "https://github.com/mohammed-io/letsreview"
+	helpURL             = "https://github.com/mohammed-io/gitlayers"
 )
 
 // settingsScript asks the SPA to open its settings overlay on the current
 // page. The event name is the web constant OPEN_SETTINGS_EVENT in
 // internal/server/web/src/lib/settings-route.ts; the test in
 // desktop_darwin_test.go keeps the two in step.
-const settingsScript = `window.dispatchEvent(new Event("letsreview:open-settings"));`
+const settingsScript = `window.dispatchEvent(new Event("gitlayers:open-settings"));`
 
 func init() {
 	// Cocoa requires the UI on the process's main thread. Pinning the main
 	// goroutine during package init keeps it there for the whole of main.main,
-	// where `letsreview app` runs the window.
+	// where `gitlayers app` runs the window.
 	runtime.LockOSThread()
 	desktopBundleLauncher = func(args []string) (bool, error) {
 		exe, err := os.Executable()

@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/store"
-	"github.com/mohammed-io/letsreview/internal/store/storetest"
+	"github.com/mohammed-io/gitlayers/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/store/storetest"
 )
 
 // The reaper runs its scheduled sweep only after the first sweep interval,
@@ -16,7 +16,7 @@ func TestReaperRunsScheduledSweepAfterIntervalAndStopsOnClose(t *testing.T) {
 	app.sweepInterval = 150 * time.Millisecond
 
 	now := time.Now().UTC()
-	staleID, _, err := app.store.db.UpsertProject("/tmp/letsreview-reaper-test", "main", store.ProjectActive)
+	staleID, _, err := app.store.db.UpsertProject("/tmp/gitlayers-reaper-test", "main", store.ProjectActive)
 	if err != nil {
 		t.Fatalf("seed stale project: %v", err)
 	}

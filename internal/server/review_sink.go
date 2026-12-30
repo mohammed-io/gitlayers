@@ -7,7 +7,7 @@ import (
 
 // ReviewSink receives each submitted review. The server always records the
 // review in its in-memory session store — the adapter the CLI
-// (`letsreview comments`) and the MCP agent read. Additional sinks can
+// (`gitlayers comments`) and the MCP agent read. Additional sinks can
 // deliver the same review to other targets; failures there are logged and
 // never fail the reviewer's submit.
 type ReviewSink interface {

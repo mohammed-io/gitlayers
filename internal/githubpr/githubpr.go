@@ -1,4 +1,4 @@
-// Package githubpr talks to GitHub pull requests for letsreview's explicit
+// Package githubpr talks to GitHub pull requests for gitlayers's explicit
 // "post inline comments" action. It supports the GitHub CLI (default, using
 // the user's existing gh auth) and the REST API with a token from the
 // server process environment. No tokens are stored by this package.
@@ -18,13 +18,13 @@ import (
 )
 
 // Attribution is the exact visible attribution line appended to every
-// comment letsreview posts.
-const Attribution = "comment by letsreview"
+// comment gitlayers posts.
+const Attribution = "comment by gitlayers"
 
 // Delivery marker is embedded as a hidden HTML comment at the end of every
 // posted body.
 const (
-	deliveryMarkerPrefix = "<!-- letsreview:delivery:"
+	deliveryMarkerPrefix = "<!-- gitlayers:delivery:"
 	deliveryMarkerSuffix = " -->"
 )
 

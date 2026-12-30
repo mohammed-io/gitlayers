@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/changestack"
+	"github.com/mohammed-io/gitlayers/internal/changestack"
 )
 
 // diffSection builds one valid unified-diff section: an n-line hunk that
@@ -44,10 +44,10 @@ func mustDescribeJSON(t *testing.T, bounded string, m DiffManifest, hydrated *ch
 func TestCoverageCountsReportElidedFiles(t *testing.T) {
 	// Four hunk sections under a 1300-byte total budget: a, b, c fit
 	// verbatim; d.go's leftover allowance cannot hold its section, so it
-	// collapses to a [letsreview] marker. With content a, b, c — elided d.
+	// collapses to a [gitlayers] marker. With content a, b, c — elided d.
 	raw := diffSection("a.go", 8) + diffSection("b.go", 8) + diffSection("c.go", 8) + diffSection("d.go", 8)
 	bounded := string(boundDiff([]byte(raw), 1300, 512))
-	if !strings.Contains(bounded, "[letsreview] context budget: d.go omitted") {
+	if !strings.Contains(bounded, "[gitlayers] context budget: d.go omitted") {
 		t.Fatalf("test setup: d.go must be elided by the budget, got:\n%s", bounded)
 	}
 

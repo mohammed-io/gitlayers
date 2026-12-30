@@ -7,7 +7,7 @@ import (
 	"go.laravel.com/web"
 	"net/http"
 
-	"github.com/mohammed-io/letsreview/internal/config"
+	"github.com/mohammed-io/gitlayers/internal/config"
 )
 
 // maxModelSettingsBody bounds the PUT body; a full settings payload is a few
@@ -15,7 +15,7 @@ import (
 const maxModelSettingsBody = 64 << 10
 
 // getModelSettings serves GET /api/settings/models: the global model
-// settings from ~/.letsreview/config.toml.
+// settings from ~/.gitlayers/config.toml.
 func (s *Server) getModelSettings(_ *web.Request) *web.Response {
 	settings, err := config.LoadModelSettings()
 	if err != nil {

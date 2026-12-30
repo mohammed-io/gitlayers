@@ -9,15 +9,15 @@ package server
 import (
 	"errors"
 	"fmt"
-	"github.com/mohammed-io/letsreview/internal/store/storetest"
+	"github.com/mohammed-io/gitlayers/internal/store/storetest"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/layergen"
-	"github.com/mohammed-io/letsreview/internal/runner"
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/runner"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 // seedPruneProject creates a project + branch pair for retention tests.
@@ -429,7 +429,7 @@ func TestRawOutputBoundRoundTrips(t *testing.T) {
 	if row.RawOutput != want {
 		t.Fatalf("raw_output round-trip mismatch:\n got len %d\nwant len %d", len(row.RawOutput), len(want))
 	}
-	if !strings.Contains(row.RawOutput, "[letsreview] output elided: 102400 bytes omitted") {
+	if !strings.Contains(row.RawOutput, "[gitlayers] output elided: 102400 bytes omitted") {
 		t.Fatalf("elision marker missing or wrong: %q", row.RawOutput[runner.RawOutputHeadBytes:runner.RawOutputHeadBytes+80])
 	}
 	if got := sweepCount(t, db, `SELECT COUNT(*) FROM pipeline_runs WHERE project_id = ?`, pid); got != 1 {
@@ -509,7 +509,7 @@ func TestBootPruneKeepsNewestAndRecent(t *testing.T) {
 	}
 }
 
-// With LETSREVIEW_PIPELINE_DEBUG=1 the boot prune reports the surviving run
+// With GITLAYERS_PIPELINE_DEBUG=1 the boot prune reports the surviving run
 // count and the database file size (flipping the package debug var is the
 // same signal the env sets at process start).
 func TestBootPruneDebugPrint(t *testing.T) {

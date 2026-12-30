@@ -12,7 +12,7 @@ import (
 
 	"go.laravel.com/web"
 
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 // HTTP server timeouts. The UI polls every 2s, so generous limits cost
@@ -25,7 +25,7 @@ const (
 	writeTimeout      = 60 * time.Second
 	idleTimeout       = 120 * time.Second
 	// drainTimeout bounds in-flight request draining once the server is
-	// asked to shut down; `letsreview stop` waits longer than this before
+	// asked to shut down; `gitlayers stop` waits longer than this before
 	// resorting to SIGKILL.
 	drainTimeout = 5 * time.Second
 	// pipelineWaitTimeout bounds how long shutdown waits for background

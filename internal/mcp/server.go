@@ -18,11 +18,11 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
-	"github.com/mohammed-io/letsreview/internal/browser"
-	"github.com/mohammed-io/letsreview/internal/config"
-	"github.com/mohammed-io/letsreview/internal/gitdiff"
-	"github.com/mohammed-io/letsreview/internal/server"
-	"github.com/mohammed-io/letsreview/internal/version"
+	"github.com/mohammed-io/gitlayers/internal/browser"
+	"github.com/mohammed-io/gitlayers/internal/config"
+	"github.com/mohammed-io/gitlayers/internal/gitdiff"
+	"github.com/mohammed-io/gitlayers/internal/server"
+	"github.com/mohammed-io/gitlayers/internal/version"
 )
 
 // heartbeatInterval matches the CLI keepalive cadence; the server's stale
@@ -62,7 +62,7 @@ type MCPServer struct {
 
 // NewMCPServer builds the MCP server; its embedded mode (when no root
 // server is listening) backs onto a process-private throwaway database —
-// the right default for tests and library embedding. The `letsreview mcp`
+// the right default for tests and library embedding. The `gitlayers mcp`
 // command uses NewMCPServerWithDB to share the user's real review database.
 func NewMCPServer(addr string) *MCPServer {
 	return newMCPServer(addr, "")
@@ -83,18 +83,18 @@ func newMCPServer(addr, dbPath string) *MCPServer {
 		hbActive: map[string]bool{},
 	}
 	s := mcpserver.NewMCPServer(
-		"letsreview",
+		"gitlayers",
 		version.Version,
 		mcpserver.WithToolCapabilities(true),
 		mcpserver.WithRecovery(),
 	)
 	s.AddTool(mcp.NewTool("request_code_review",
-		mcp.WithDescription("Start a human code review session. Opens a browser UI for the reviewer and returns a session ID with the last event sequence (lastEventSeq). Choose the agent harness with harness (and optionally model); if you omit harness, the repo's .letsreview/config.toml and the global config decide. When neither configures a harness, the tool returns a normal result with status=needs_input, a question, and the available options — relay the question to the user, then call request_code_review again with their chosen harness. Every start echoes what will run: status=started with harness, model, and per-pass passes. An unknown harness is rejected with the supported list (agy, codex, opencode). IMPORTANT: After starting, periodically call get_pending_events with the sessionId and lastEventSeq to check for new events. The reviewer may ask for explanations (explanation_requested) or submit their review (review_submitted). You can call get_pending_events between responding to the user — it never blocks."),
+		mcp.WithDescription("Start a human code review session. Opens a browser UI for the reviewer and returns a session ID with the last event sequence (lastEventSeq). Choose the agent harness with harness (and optionally model); if you omit harness, the repo's .gitlayers/config.toml and the global config decide. When neither configures a harness, the tool returns a normal result with status=needs_input, a question, and the available options — relay the question to the user, then call request_code_review again with their chosen harness. Every start echoes what will run: status=started with harness, model, and per-pass passes. An unknown harness is rejected with the supported list (agy, codex, opencode, claude). IMPORTANT: After starting, periodically call get_pending_events with the sessionId and lastEventSeq to check for new events. The reviewer may ask for explanations (explanation_requested) or submit their review (review_submitted). You can call get_pending_events between responding to the user — it never blocks."),
 		mcp.WithString("repoPath", mcp.Required(), mcp.Description("Absolute path to the git repository to review")),
 		mcp.WithString("mode", mcp.Description("Diff mode: working tree vs HEAD, staged changes, or two refs"), mcp.Enum("working", "staged", "refs")),
 		mcp.WithString("baseRef", mcp.Description("Base ref for refs mode")),
 		mcp.WithString("headRef", mcp.Description("Head ref for refs mode")),
-		mcp.WithString("harness", mcp.Description("Agent harness that runs the review passes: agy, codex, or opencode. Overrides the project/global config; omit to use the configured value, or to receive a needs_input question when nothing is configured"), mcp.Enum("agy", "codex", "opencode")),
+		mcp.WithString("harness", mcp.Description("Agent harness that runs the review passes: agy, codex, opencode, or claude. Overrides the project/global config; omit to use the configured value, or to receive a needs_input question when nothing is configured"), mcp.Enum("agy", "codex", "opencode", "claude")),
 		mcp.WithString("model", mcp.Description("Model id passed to the harness. Overrides the project/global config; empty falls back to the configured model, then the harness default (gemini-3.8-flash-low)")),
 	), m.handleRequestCodeReview)
 	s.AddTool(mcp.NewTool("get_pending_events",
@@ -288,7 +288,7 @@ func (m *MCPServer) handleMarkFeedbackApplied(ctx context.Context, req mcp.CallT
 
 // connect wires the tool calls to their HTTP backend, exactly once. When
 // something already listens on the configured address the MCP server joins
-// that letsreview server (the root CLI's) as a pure HTTP client; otherwise
+// that gitlayers server (the root CLI's) as a pure HTTP client; otherwise
 // it starts an embedded server on the address, which then owns this
 // process's database.
 func (m *MCPServer) connect() error {
@@ -299,8 +299,8 @@ func (m *MCPServer) connect() error {
 	}
 
 	if serverListening(m.addr) {
-		if !healthyLetsreviewServer(m.addr) {
-			return fmt.Errorf("address %s is in use by a non-letsreview server", m.addr)
+		if !healthyGitlayersServer(m.addr) {
+			return fmt.Errorf("address %s is in use by a non-gitlayers server", m.addr)
 		}
 		m.joined = true
 	} else {
@@ -370,10 +370,10 @@ func serverListening(addr string) bool {
 	return true
 }
 
-// healthyLetsreviewServer probes /api/health so a foreign listener on the
+// healthyGitlayersServer probes /api/health so a foreign listener on the
 // address fails fast with a clear error instead of confusing tool failures
 // later.
-func healthyLetsreviewServer(addr string) bool {
+func healthyGitlayersServer(addr string) bool {
 	client := &http.Client{Timeout: 2 * time.Second}
 	resp, err := client.Get("http://" + addr + "/api/health")
 	if err != nil {

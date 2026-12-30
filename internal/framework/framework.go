@@ -1,4 +1,4 @@
-// Package framework serves letsreview's HTTP routes through Laravel for Go.
+// Package framework serves gitlayers's HTTP routes through Laravel for Go.
 //
 // Laravel's router matches requests and calls each registered net/http
 // handler directly. The application adds no middleware of its own: the
@@ -30,7 +30,7 @@ type Routes func(route *routing.Router)
 // scheduler.
 type Scheduled func(ctx context.Context, s *schedule.Schedule)
 
-// App is the Laravel application that serves letsreview's routes and owns its
+// App is the Laravel application that serves gitlayers's routes and owns its
 // schedule.
 type App struct {
 	app     *laravel.App

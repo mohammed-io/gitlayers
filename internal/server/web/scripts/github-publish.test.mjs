@@ -36,7 +36,7 @@ test("PR target accepts a number or GitHub PR URL and ignores subpaths/fragments
   assert.match(prTargetError("https://github.com/acme/widgets/pull/"), /GitHub pull request/);
   assert.match(prTargetError("not a pr"), /Use a PR number/);
   assert.equal(DEFAULT_PUBLISH_TRANSPORT, "gh");
-  assert.equal(PUBLISH_ATTRIBUTION, "comment by letsreview");
+  assert.equal(PUBLISH_ATTRIBUTION, "comment by gitlayers");
   assert.equal(transportLabel("gh"), "gh CLI");
   assert.equal(transportLabel("api"), "GitHub API");
 });

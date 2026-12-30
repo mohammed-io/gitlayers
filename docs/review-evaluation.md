@@ -23,7 +23,7 @@ three-simplification cap, empty blast/diagrams) without any network.
    unchanged) over each eval diff:
 
    ```sh
-   letsreview layers <scratch-repo> --diff-file internal/layergen/testdata/prompt-quality/eval/<scenario>.diff \
+   gitlayers layers <scratch-repo> --diff-file internal/layergen/testdata/prompt-quality/eval/<scenario>.diff \
      -o /tmp/eval-baseline/<scenario>
    ```
 

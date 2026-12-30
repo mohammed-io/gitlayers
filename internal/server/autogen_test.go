@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/layergen"
-	"github.com/mohammed-io/letsreview/internal/runner"
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/runner"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 // autoGenTestServer serves with fake passes and automatic generation on or

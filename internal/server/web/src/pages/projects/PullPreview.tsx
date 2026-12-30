@@ -106,7 +106,7 @@ export default function PullPreview({
           }
           action={
             <button type="button" onClick={onOpen} disabled={opening} title="Opens a local snapshot of the PR diff for review by layer or file" className="focus-ring inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#62dfaa] px-4 text-sm font-semibold text-[#10281f] hover:bg-[#7ce8bc] disabled:cursor-wait disabled:opacity-70">
-            {opening ? (<><IconSpinner size={14} /> Preparing snapshot…</>) : (<>Open in letsreview <IconArrowUpRight size={13} /></>)}
+            {opening ? (<><IconSpinner size={14} /> Preparing snapshot…</>) : (<>Open in gitlayers <IconArrowUpRight size={13} /></>)}
           </button>
           }
           state={info?.state ?? pull.state}

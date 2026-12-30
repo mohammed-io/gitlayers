@@ -8,7 +8,7 @@ export type PublishTransport = "gh" | "api";
 export const DEFAULT_PUBLISH_TRANSPORT: PublishTransport = "gh";
 
 /** Exact visible attribution line the server appends to every posted body. */
-export const PUBLISH_ATTRIBUTION = "comment by letsreview";
+export const PUBLISH_ATTRIBUTION = "comment by gitlayers";
 
 export interface GitHubPublishRequest {
   /** PR number ("123") or GitHub pull request URL. */
@@ -392,7 +392,7 @@ export function prVerificationReasonLabel(reason?: string): string {
 export function publishErrorHint(error: GitHubPublishApiError): string {
   if (error.status === 503) {
     if (error.reason === "token_missing") {
-      return "Set GITHUB_TOKEN or GH_TOKEN for the letsreview server, or choose gh CLI.";
+      return "Set GITHUB_TOKEN or GH_TOKEN for the gitlayers server, or choose gh CLI.";
     }
     if (error.reason === "gh_not_found") {
       return "Install the GitHub CLI (gh) or choose GitHub API.";

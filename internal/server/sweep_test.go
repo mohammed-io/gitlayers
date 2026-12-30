@@ -11,7 +11,7 @@ import (
 	"context"
 
 	"fmt"
-	"github.com/mohammed-io/letsreview/internal/store/storetest"
+	"github.com/mohammed-io/gitlayers/internal/store/storetest"
 	"io"
 	"io/fs"
 	"os"
@@ -19,7 +19,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 // makeSweepRepo builds a deterministic fixture repo whose default branch

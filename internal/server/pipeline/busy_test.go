@@ -3,7 +3,7 @@ package pipeline
 import (
 	"testing"
 
-	"github.com/mohammed-io/letsreview/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
 )
 
 func TestRunBeingSetUpIsPendingNotIdle(t *testing.T) {

@@ -29,7 +29,7 @@ type HarnessStatus struct {
 	StatusDetail      string   `json:"statusDetail"`
 	SetupInstructions []string `json:"setupInstructions"`
 	// Installable is true when the only thing missing to install is an
-	// adapter that letsreview can fetch itself.
+	// adapter that gitlayers can fetch itself.
 	Installable bool `json:"installable"`
 }
 

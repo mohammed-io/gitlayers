@@ -42,7 +42,7 @@ export function showSettingsTab(tab: SettingsTab) {
  * event on the window. It opens the overlay by changing the hash, so the page
  * underneath stays mounted and nothing reloads.
  */
-export const OPEN_SETTINGS_EVENT = "letsreview:open-settings";
+export const OPEN_SETTINGS_EVENT = "gitlayers:open-settings";
 
 export function listenForOpenSettings(target: EventTarget = window): () => void {
   const onOpen = () => openSettings("models");

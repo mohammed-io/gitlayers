@@ -283,12 +283,12 @@ func loadPullConversation(ctx context.Context, provider PullProvider, target Pul
 	}
 	const pageCap = pullConversationMaxPages * pullConversationPerPage
 	if len(comments) >= pageCap || len(reviews) >= pageCap || len(reviewComments) >= pageCap {
-		conversation.Notices = append(conversation.Notices, "GitHub has more items than letsreview loads for this pull request; the list is truncated.")
+		conversation.Notices = append(conversation.Notices, "GitHub has more items than gitlayers loads for this pull request; the list is truncated.")
 	}
 	if threadsErr != nil {
 		conversation.Notices = append(conversation.Notices, "Review thread state could not be read; inline comments show resolved as false.")
 	} else if threadsTruncated {
-		conversation.Notices = append(conversation.Notices, "More review threads exist than letsreview loads; resolved state may be incomplete.")
+		conversation.Notices = append(conversation.Notices, "More review threads exist than gitlayers loads; resolved state may be incomplete.")
 	}
 	return conversation, nil
 }

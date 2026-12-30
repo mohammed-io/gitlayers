@@ -1,13 +1,13 @@
-# letsreview Handbook
+# gitlayers Handbook
 
-`letsreview` is a local code-review assistant. It opens a browser UI for Git diffs, lets a human leave line feedback, then exposes submitted feedback to an AI agent through MCP.
+`gitlayers` is a local code-review assistant. It opens a browser UI for Git diffs, lets a human leave line feedback, then exposes submitted feedback to an AI agent through MCP.
 
 ## Mental Model
 
 There are two binaries:
 
-- `letsreview`: CLI + local HTTP server + embedded web UI. Subcommands: `mcp`, `stop`.
-- `letsreview mcp`: same binary in stdio MCP server mode for agents.
+- `gitlayers`: CLI + local HTTP server + embedded web UI. Subcommands: `mcp`, `stop`.
+- `gitlayers mcp`: same binary in stdio MCP server mode for agents.
 
 There are two review surfaces:
 
@@ -36,15 +36,15 @@ snapshot.
 From repo root:
 
 ```sh
-go build -o letsreview .
+go build -o gitlayers .
 ```
 
-On macOS this links the desktop window (cgo, Cocoa and WebKit through Wails); it needs Xcode Command Line Tools. `CGO_ENABLED=0 go build .` on macOS, and any Linux or Windows build, produces the CLI without `letsreview app` (see [Desktop window](#desktop-window-letsreview-app)).
+On macOS this links the desktop window (cgo, Cocoa and WebKit through Wails); it needs Xcode Command Line Tools. `CGO_ENABLED=0 go build .` on macOS, and any Linux or Windows build, produces the CLI without `gitlayers app` (see [Desktop window](#desktop-window-gitlayers-app)).
 
 During sandboxed/local dev, use writable Go cache if needed:
 
 ```sh
-GOCACHE=/private/tmp/letsreview-gocache go build -o letsreview .
+GOCACHE=/private/tmp/gitlayers-gocache go build -o gitlayers .
 ```
 
 ## Web UI development (React SPA)
@@ -58,7 +58,7 @@ Production build (two steps — the Go binary embeds `web/dist`):
 
 ```sh
 make web-build
-go build -o letsreview .
+go build -o gitlayers .
 ```
 
 Release tags also commit the built SPA as `internal/server/web/dist.zip`
@@ -79,10 +79,10 @@ make go-watch REPO=/path/to/git/repo
 cd internal/server/web && npm run dev
 ```
 
-Or run the Go server without reload (`./letsreview /path/to/git/repo`).
+Or run the Go server without reload (`./gitlayers /path/to/git/repo`).
 A second backend on another port stays paired with its own vite:
 `make go-watch REPO=/path/to/repo ARGS="--addr 127.0.0.1:55599"` plus
-`LETSREVIEW_ADDR=http://127.0.0.1:55599 npm run dev` (vite on :55598).
+`GITLAYERS_ADDR=http://127.0.0.1:55599 npm run dev` (vite on :55598).
 
 Opening a project in dev: either take the URL the Go process prints
 (`http://127.0.0.1:55492//project/<id>/overview`) and swap the port to
@@ -99,8 +99,8 @@ npm run review -- /path/to/git/repo
 same idempotent `POST /api/projects` a CLI join uses) and opens the vite
 overview URL in your browser. It never starts a server for you: with
 nothing answering it exits non-zero and tells you to run
-`letsreview <repo>` first. It honors `LETSREVIEW_ADDR` exactly like the
-vite proxy (vite port = API port minus one), and `LETSREVIEW_NO_OPEN=1`
+`gitlayers <repo>` first. It honors `GITLAYERS_ADDR` exactly like the
+vite proxy (vite port = API port minus one), and `GITLAYERS_NO_OPEN=1`
 prints the URL instead of opening a browser.
 
 The bare vite URL (`http://127.0.0.1:55491/`) also works: the API probe
@@ -110,14 +110,14 @@ pick one.
 #### MCP playground
 
 `npm run mcp` (also from `internal/server/web`) is the interactive
-playground for the MCP server: it builds the Go binary (`LETSREVIEW_BIN`
+playground for the MCP server: it builds the Go binary (`GITLAYERS_BIN`
 skips the build) and launches the official MCP Inspector against
 `<bin> mcp -a <addr>` — UI at `http://localhost:6274` (Inspector 2.x;
 sandbox on :6275), session token printed on start. Connect, browse the
 tool schemas, call tools, and watch every JSON-RPC message in the
-protocol pane. `LETSREVIEW_ADDR` selects the backend exactly like the
+protocol pane. `GITLAYERS_ADDR` selects the backend exactly like the
 other dev scripts (the MCP server joins that server, or boots an embedded
-one when nothing answers), and `LETSREVIEW_DB` gives the embedded mode a
+one when nothing answers), and `GITLAYERS_DB` gives the embedded mode a
 scratch database.
 
 Headless variants for scripts and CI-ish checks — everything after
@@ -129,14 +129,14 @@ npm run mcp -- --cli --method tools/call --tool-name get_pending_events \
     --tool-arg sessionId=example --tool-arg afterSeq=0
 ```
 
-`LETSREVIEW_ADDR` overrides the proxy target when a second letsreview instance
-runs on another port (e.g. `LETSREVIEW_ADDR=http://127.0.0.1:55599 npm run dev`
+`GITLAYERS_ADDR` overrides the proxy target when a second gitlayers instance
+runs on another port (e.g. `GITLAYERS_ADDR=http://127.0.0.1:55599 npm run dev`
 serves vite on :55598, proxying to :55599).
 
 ## Start UI
 
 ```sh
-./letsreview /path/to/git/repo
+./gitlayers /path/to/git/repo
 ```
 
 Default address:
@@ -148,7 +148,7 @@ Default address:
 Example output:
 
 ```txt
-  letsreview v0.1.2
+  gitlayers v0.1.2
 
   Repo    ~/code/my-repo
   Branch  main
@@ -174,15 +174,19 @@ and `NO_COLOR` are plain text.
 
 Open URL in browser. Running without arguments shows help.
 
-### Desktop window (`letsreview app`)
+### Desktop window (`gitlayers app`)
 
 ```sh
-letsreview app [<repo>]   # <repo> defaults to the current directory
+gitlayers app [<repo>]   # <repo> defaults to the current directory
 ```
 
-The v0.1.0 name, `letsreview desktop`, still works.
+The v0.1.0 subcommand name, `desktop`, still works.
 
-Shows the same web UI as the browser in a native window (Wails v3, WebKit on macOS). It accepts every flag of `letsreview <repo>` (`--addr`, `--db`, `--generate-layers`, the harness flags, …) and follows the same runtime model:
+The tool was called letsreview up to v0.1.2. Its data is still read: `~/.letsreview`,
+`<repo>/.letsreview/config.toml` and `LETSREVIEW_*` variables are used when there is
+no `gitlayers` counterpart. Nothing is moved.
+
+Shows the same web UI as the browser in a native window (Wails v3, WebKit on macOS). It accepts every flag of `gitlayers <repo>` (`--addr`, `--db`, `--generate-layers`, the harness flags, …) and follows the same runtime model:
 
 - If no server owns the address, the process starts one. The window loads `http://<addr>//project/<id>/overview`.
 - If a server already owns the address, the process joins it as a project and heartbeats until the window closes. Closing a joining window does not stop the other server; the project expires on the server after its heartbeats stop.
@@ -191,20 +195,20 @@ Shows the same web UI as the browser in a native window (Wails v3, WebKit on mac
 
 #### App name, bundle, and menus
 
-macOS takes the menu-bar title, About box, and Dock name from an app bundle's `Info.plist`; a bare binary shows its file name (`letsreview`). So on macOS `letsreview app` writes `LetsReview.app` to `<UserCacheDir>/letsreview/` (`~/Library/Caches/letsreview/` on a Mac), copies the running executable into it with its `Info.plist` (`CFBundleName` `LetsReview`, bundle ID `io.github.mohammed-io.letsreview`), and runs that copy. The command waits for the window process and exits with its status. The bundle is replaced on every launch, so it follows the installed version. The window process sets `LETSREVIEW_APP_BUNDLE=1`, so it does not relaunch itself.
+macOS takes the menu-bar title, About box, and Dock name from an app bundle's `Info.plist`; a bare binary shows its file name (`gitlayers`). So on macOS `gitlayers app` writes `GitLayers.app` to `<UserCacheDir>/gitlayers/` (`~/Library/Caches/gitlayers/` on a Mac), copies the running executable into it with its `Info.plist` (`CFBundleName` `GitLayers`, bundle ID `io.github.mohammed-io.gitlayers`), and runs that copy. The command waits for the window process and exits with its status. The bundle is replaced on every launch, so it follows the installed version. The window process sets `GITLAYERS_APP_BUNDLE=1`, so it does not relaunch itself.
 
 There is no app icon: the repo has none, so the Dock shows the default app icon.
 
 The menu bar is the standard macOS set:
 
-- **LetsReview**: About LetsReview, **Settings… (Cmd+,)**, Services, Hide, Hide Others, Show All, Quit.
+- **GitLayers**: About GitLayers, **Settings… (Cmd+,)**, Services, Hide, Hide Others, Show All, Quit.
 - **File**: Close Window (Cmd+W).
 - **Edit**: Undo, Redo, Cut, Copy, Paste, Select All, acting on the page.
 - **View**: Reload, Zoom In, Zoom Out, Actual Size, Toggle Full Screen.
 - **Window**: Minimize, Zoom, Bring All to Front.
-- **Help**: LetsReview on GitHub, plus macOS Help search.
+- **Help**: GitLayers on GitHub, plus macOS Help search.
 
-Settings… asks the page to open its settings overlay on the current page (the same `…/settings/models` suffix the sidebar's Settings button uses). The page underneath stays mounted and nothing reloads, from the projects page or a review. Pressing it again leaves the same route. The menu sends the event `letsreview:open-settings` to the page.
+Settings… asks the page to open its settings overlay on the current page (the same `…/settings/models` suffix the sidebar's Settings button uses). The page underneath stays mounted and nothing reloads, from the projects page or a review. Pressing it again leaves the same route. The menu sends the event `gitlayers:open-settings` to the page.
 
 Quitting (Cmd+Q, or closing the last window) first shuts down the server: pipelines are cancelled, the store closes with its WAL checkpoint, and the pid entry is removed. Only then does the process exit.
 
@@ -218,7 +222,7 @@ Platform support is set by the build, not the command:
 ## CLI Flags
 
 ```sh
-letsreview <repo>
+gitlayers <repo>
 ```
 
 A repo path is required. No default is assumed.
@@ -239,7 +243,7 @@ Available flags:
 
 -db string
     SQLite database file for the review store. Precedence: --db, then the
-    config [db].path, then LETSREVIEW_DB, then ~/.letsreview/letsreview-v2.db.
+    config [db].path, then GITLAYERS_DB, then ~/.gitlayers/gitlayers-v2.db.
     ":memory:" opens an ephemeral in-memory database.
 
 -open
@@ -261,7 +265,7 @@ Available flags:
 
 -generate-layers (default true; `-generate-layers=false` disables)
     Generate the layer/describe/security/review JSON with the AI pipeline
-    (same passes as `letsreview layers`, in the background) and load each
+    (same passes as `gitlayers layers`, in the background) and load each
     artifact as its pass lands. Runs at boot for this repo, and for every
     review opened or joined while this server runs. A branch that already has
     a run is not generated again automatically (see "Automatic generation").
@@ -276,18 +280,18 @@ Available flags:
     JSONs and per-run snapshots under the artifact directory plus the
     persisted pipeline state in the repo's git storage. Explicit
     --layers-json / --findings-json files are yours and are never touched.
-    Also available on `letsreview layers` (clears --out plus the state).
+    Also available on `gitlayers layers` (clears --out plus the state).
 
 -reasoning string
     Reasoning effort for all five passes (default: REASONING env or the
     harness default). Validated per harness: agy takes low|medium|high
     (--effort), codex takes low|medium|high|xhigh
     (-c model_reasoning_effort), opencode appends minimal|low|medium|high
-    as a model #variant. Also available on `letsreview layers`.
+    as a model #variant. Also available on `gitlayers layers`.
 
 -version
     Print the release version plus the stamped commit and Go toolchain,
-    then exit — e.g. "letsreview version v0.1.0 (commit abc1234, go
+    then exit — e.g. "gitlayers version v0.1.0 (commit abc1234, go
     go1.27.5)". Release builds stamp the commit via -ldflags; plain source
     builds show only the version and Go version.
 ```
@@ -297,18 +301,18 @@ Global flag, valid on every subcommand:
 ```txt
 -log-level string
     Log verbosity: debug|info|warn|error. Precedence: --log-level, then
-    LETSREVIEW_LOG, then info. Applies to the whole process (CLI and the
+    GITLAYERS_LOG, then info. Applies to the whole process (CLI and the
     embedded server's diagnostics); see Logging.
 ```
 
-### `letsreview init`
+### `gitlayers init`
 
 Writes a starter config file so you can edit it in place:
 
 ```sh
-letsreview init                 # writes <cwd>/.letsreview/config.toml
-letsreview init /path/to/repo   # explicit repo
-letsreview init -g              # writes ~/.letsreview/config.toml
+gitlayers init                 # writes <cwd>/.gitlayers/config.toml
+gitlayers init /path/to/repo   # explicit repo
+gitlayers init -g              # writes ~/.gitlayers/config.toml
 ```
 
 - Without `-g`/`--global` the target is the project config, so `<repo>`
@@ -316,17 +320,17 @@ letsreview init -g              # writes ~/.letsreview/config.toml
   config lives inside the repo. `-g` ignores any repo argument and writes
   the global config instead.
 - The file is written verbatim as the default template under
-  [Configuration](#configuration). Created `.letsreview` directories get
+  [Configuration](#configuration). Created `.gitlayers` directories get
   mode `0700`, the file itself `0644`.
 - An existing config file is never overwritten (the CLI's hard rule): the
   command exits 1 naming the path; pass `--force` to replace it.
 
-### `letsreview layers`
+### `gitlayers layers`
 
 Generates the capability-layer, describe, security, and review JSON for a repo:
 
 ```sh
-letsreview layers <repo> [--base main...HEAD] [--diff-file diff-example2] [-o dir] [--bin agy] [--model id]
+gitlayers layers <repo> [--base main...HEAD] [--diff-file diff-example2] [-o dir] [--bin agy] [--model id]
 ```
 
 Five passes, each its own state machine (`pending` → `running` →
@@ -508,12 +512,12 @@ the server consumes via `--findings-json` and stores per run (QALAMIO-54).
   the missing result into a successful review.
   On disk the run leaves only private retry state (snapshot bytes and
   per-run artifact copies the retry machinery reads) under the server's
-  run root, `~/.local/share/letsreview/layers/<project>/runs/<runID>/` —
+  run root, `~/.local/share/gitlayers/layers/<project>/runs/<runID>/` —
   pruned with its run by retention, never user-facing storage;
-  `letsreview layers -o <dir>` still exports the four JSON files when
+  `gitlayers layers -o <dir>` still exports the four JSON files when
   explicitly asked
 - an empty review scope (no differences after trimming whitespace) runs
-  nothing: `letsreview layers` prints a skip message and exits 0, server
+  nothing: `gitlayers layers` prints a skip message and exits 0, server
   boot skips the background run, and the pipeline retry endpoint reports
   `{"status":"empty"}` — no pass starts, no state is persisted
 - layers runs first as a lean grouping pass: the model names
@@ -568,16 +572,16 @@ the server consumes via `--findings-json` and stores per run (QALAMIO-54).
   diagrams gets the same per-layer format. These passes do not depend
   on sibling analysis results
 - prints per-pass timings (`layers 2m28s (agy · …)`) plus the exact
-  `letsreview <repo> --layers-json … --findings-json …` command to serve
+  `gitlayers <repo> --layers-json … --findings-json …` command to serve
   the result
 
-Plain `letsreview <repo>` (no JSON flags) triggers the same background
+Plain `gitlayers <repo>` (no JSON flags) triggers the same background
 generation on boot and serves previous artifacts from the default dir until
 fresh ones land — each section shows its generating state meanwhile.
 Explicit `--layers-json` / `--findings-json` flags skip the auto-run.
 
 The agent calls send the diff to your configured AI provider — nothing is
-uploaded by letsreview itself. Serving a repo without JSON flags starts a
+uploaded by gitlayers itself. Serving a repo without JSON flags starts a
 background generation run automatically; pass explicit JSON flags to serve
 static artifacts instead.
 
@@ -695,24 +699,24 @@ what each harness actually received per mode: staged payload files for
 `fileRef`, the attached prompt file for `attach`, and the prompt bytes
 themselves for `stdin`.
 
-### `letsreview findings`
+### `gitlayers findings`
 
 Reads the AI findings back for a repo from the running server:
 
 ```sh
-letsreview findings <repo> [--severity critical,major] [--json] [-a addr]
+gitlayers findings <repo> [--severity critical,major] [--json] [-a addr]
 ```
 
 Prints each finding as `[SEVERITY] file:line  ID — title` with detail,
 status, labels and layer, ordered by severity. `--json` emits the raw array
 (for agents); `--severity` filters (comma-separated).
 
-### `letsreview comments`
+### `gitlayers comments`
 
 Reads the human reviewer's comments from the project's latest review session:
 
 ```sh
-letsreview comments <repo> [--json] [-a addr]
+gitlayers comments <repo> [--json] [-a addr]
 ```
 
 Prints each comment with its resolved state and file:line anchor — the same
@@ -721,42 +725,42 @@ unresolved set an agent receives on submit review.
 Examples:
 
 ```sh
-./letsreview ~/Projects/email-client
-./letsreview --addr 127.0.0.1:6000 ~/Projects/email-client
-./letsreview -open .
+./gitlayers ~/Projects/email-client
+./gitlayers --addr 127.0.0.1:6000 ~/Projects/email-client
+./gitlayers -open .
 ```
 
-### `letsreview sweep`
+### `gitlayers sweep`
 
 Deletes review data for branches that no longer exist in their repos (see
 [Branch sweep](#branch-sweep-gone-branches) for the full semantics). The
 database is resolved like `mcp`: `--db`, then config `[db].path`, then
-`LETSREVIEW_DB`, then `~/.letsreview/letsreview-v2.db`.
+`GITLAYERS_DB`, then `~/.gitlayers/gitlayers-v2.db`.
 
 ```sh
-letsreview sweep                        # dry run: lists candidates, deletes nothing
-letsreview sweep --live                 # delete the gone-branch rows
-letsreview sweep --live --merged        # also sweep branches fully merged into main/master
-letsreview sweep --db /path/to/review.db --live
+gitlayers sweep                        # dry run: lists candidates, deletes nothing
+gitlayers sweep --live                 # delete the gone-branch rows
+gitlayers sweep --live --merged        # also sweep branches fully merged into main/master
+gitlayers sweep --db /path/to/review.db --live
 ```
 
 The default is a dry run — candidates print with the rows that would go.
 `--live` performs the sweep; `--merged` adds branches that still exist but
 are fully merged into their base (`main`, else `master`).
 
-### `letsreview prune`
+### `gitlayers prune`
 
 Applies the pipeline-run retention policy (see
 [Run retention](#run-retention-prune) for the full semantics). The database
 is resolved exactly like `sweep`: `--db`, then config `[db].path`, then
-`LETSREVIEW_DB`, then `~/.letsreview/letsreview-v2.db`.
+`GITLAYERS_DB`, then `~/.gitlayers/gitlayers-v2.db`.
 
 ```sh
-letsreview prune                        # dry run: per-project candidate counts, deletes nothing
-letsreview prune --live                 # perform the prune (20 newest per project + newer than 30 days stay)
-letsreview prune --live --keep 10 --days 14   # override the defaults
-letsreview prune --live --vacuum        # prune, then VACUUM and report the db size before/after
-letsreview prune --db /path/to/review.db --live
+gitlayers prune                        # dry run: per-project candidate counts, deletes nothing
+gitlayers prune --live                 # perform the prune (20 newest per project + newer than 30 days stay)
+gitlayers prune --live --keep 10 --days 14   # override the defaults
+gitlayers prune --live --vacuum        # prune, then VACUUM and report the db size before/after
+gitlayers prune --db /path/to/review.db --live
 ```
 
 The default is a dry run — per-project counts of what would go. `--live`
@@ -767,7 +771,7 @@ age window in days (default 30). `--vacuum` only acts together with
 the freed space, and prints the database file size before and after. Passing
 `--keep 0 --days 0` is refused: that would delete every run.
 
-### `letsreview doctor`
+### `gitlayers doctor`
 
 One-shot health report — one line per check with a fix hint for every
 failure. Every line starts with a green `✓` when the check passes and a
@@ -776,28 +780,28 @@ or pipe the output for plain text). Exits 0 only when every check passes,
 1 otherwise:
 
 ```sh
-letsreview doctor                    # global config, db, harnesses, server, environment
-letsreview doctor /path/to/repo      # also parses the project config of that repo
-letsreview doctor --db /path/to/review.db -a 127.0.0.1:55492
+gitlayers doctor                    # global config, db, harnesses, server, environment
+gitlayers doctor /path/to/repo      # also parses the project config of that repo
+gitlayers doctor --db /path/to/review.db -a 127.0.0.1:55492
 ```
 
 Checks, in order:
 
-- **config** — which of `~/.letsreview/config.toml` and (with a repo
-  argument) `<repo>/.letsreview/config.toml` were found, whether they parse
+- **config** — which of `~/.gitlayers/config.toml` and (with a repo
+  argument) `<repo>/.gitlayers/config.toml` were found, whether they parse
   (a malformed file fails with `file:line` from the TOML error), and the
   effective `harness/model` per pass (`layers`, `describe`, `security`,
   `review`) resolved through the same precedence chain a run uses:
   per-pass flag → shared flag → per-pass config → shared config → env →
   compiled default. A missing global config fails the check (run
-  `letsreview init -g`); a missing project config is only a note.
+  `gitlayers init -g`); a missing project config is only a note.
 - **database** — opens the resolved store (`--db` > config `[db].path` >
-  `LETSREVIEW_DB` > `~/.letsreview/letsreview-v2.db`) and closes it again.
+  `GITLAYERS_DB` > `~/.gitlayers/gitlayers-v2.db`) and closes it again.
   A successful open means the schema is migrated; the check also reports
   the single-owner lock state (a database held by a running server fails
   with the holder's pid and the join hint) and the file size. Like any
   `Open`, it moves a pre-Laravel database aside and errors on a file that is
-  not a letsreview database or is newer than known.
+  not a gitlayers database or is newer than known.
 - **harness `agy`/`codex`/…** — one line per distinct harness the
   configuration can put on a pass, including second-opinion pairs
   (labeled `second opinion`): `exec.LookPath` plus, when the binary
@@ -806,25 +810,25 @@ Checks, in order:
   requires: a harness that hangs or errors on `--version` still passes,
   with the version reported as `unknown (no response within 5s)`. A
   missing one fails and names the config file that set it —
-  `set in <repo>/.letsreview/config.toml but not found in PATH` (the
+  `set in <repo>/.gitlayers/config.toml but not found in PATH` (the
   project file wins over the global one in the wording) — or
   `built-in default` when nobody configured it.
 - **server** — `GET http://<addr>/api/health` with a 2s timeout; reports
   running (and the version when the response carries one) or fails with
   the start hint.
 - **environment** — `git` on PATH (with its version) and, when
-  `~/.letsreview` exists, its permissions (it holds the review database;
+  `~/.gitlayers` exists, its permissions (it holds the review database;
   group/other access fails the check).
 
-### `letsreview status`
+### `gitlayers status`
 
 Read-only summary of the **running** server — the same state the web UI
 shows, one block per project:
 
 ```sh
-letsreview status                    # all projects on 127.0.0.1:55492
-letsreview status -a 127.0.0.1:6000  # another server instance
-letsreview status --json             # raw GET /api/status payload
+gitlayers status                    # all projects on 127.0.0.1:55492
+gitlayers status -a 127.0.0.1:6000  # another server instance
+gitlayers status --json             # raw GET /api/status payload
 ```
 
 Per project: the registered path and its state (`active`/`stale`/`pinned`),
@@ -832,7 +836,7 @@ the branch rows with their last-seen times, the latest pipeline run (state,
 created/finished times, error message), and the unresolved comment count.
 The first line carries the server address and version. With no server
 running, the command fails cleanly with the start hint
-(`letsreview <repo>`).
+(`gitlayers <repo>`).
 
 ## Logging
 
@@ -848,31 +852,31 @@ shipped as-is:
 ```
 
 Verbosity: `--log-level debug|info|warn|error` (valid on every
-subcommand), falling back to the `LETSREVIEW_LOG` environment variable; an
+subcommand), falling back to the `GITLAYERS_LOG` environment variable; an
 explicit flag wins, and the default is `info`.
 
 The server's Laravel application logs through this same handler (framework
 entries such as recovered panics carry the request attributes), so there is
 one stream and one format. Nothing is written to stdout for logging, which
-keeps `letsreview mcp` stdio output to protocol messages only.
+keeps `gitlayers mcp` stdio output to protocol messages only.
 
 Scope: the server's diagnostics (boot repairs such as orphan-run recovery,
 branch sweep and run retention; store write failures; panic recovery)
-log through slog. The `letsreview: …` plain-text lines on stderr that
+log through slog. The `gitlayers: …` plain-text lines on stderr that
 commands print directly — CLI-facing messages like "second signal" — are
 user output, not log lines, and stay verbatim. The opt-in pipeline tracer
-(`LETSREVIEW_PIPELINE_DEBUG=1`, `[pipeline-debug] …` lines) keeps its
+(`GITLAYERS_PIPELINE_DEBUG=1`, `[pipeline-debug] …` lines) keeps its
 plain-text format. Agent-harness CLIs (`agy`, `codex`, `opencode`) and the
 layergen pipeline write their own diagnostics and are not part of this
 handler.
 
 ## Configuration
 
-Two optional TOML files configure letsreview:
+Two optional TOML files configure gitlayers:
 
 ```txt
-~/.letsreview/config.toml          global defaults
-<repo>/.letsreview/config.toml     per-project overrides
+~/.gitlayers/config.toml          global defaults
+<repo>/.gitlayers/config.toml     per-project overrides
 ```
 
 The files merge field by field: a project value replaces the global one,
@@ -889,7 +893,7 @@ a missing file is not an error. A malformed file is a hard error naming
 the path and line, and unknown keys are rejected (typos fail loudly).
 A leading `~` in `[db] path` expands to your home directory.
 
-Default file — the full key reference (`letsreview init` writes it
+Default file — the full key reference (`gitlayers init` writes it
 verbatim):
 
 ```toml
@@ -897,7 +901,7 @@ verbatim):
 addr = "127.0.0.1:55492"          # host:port the web UI listens on
 
 [db]
-path = "~/.letsreview/letsreview-v2.db"  # ~ expands; ":memory:" = ephemeral
+path = "~/.gitlayers/gitlayers-v2.db"  # ~ expands; ":memory:" = ephemeral
 
 # Shared defaults for every pipeline pass (layers, describe, security,
 # review).
@@ -962,8 +966,8 @@ Key reference:
 
 | Key | Applies to | Meaning |
 | --- | --- | --- |
-| `server.addr` | `letsreview <repo>`, `mcp`, `findings`, `comments` | Listen/connect address. Empty keeps `127.0.0.1:55492`. A `--addr` flag wins. |
-| `db.path` | review store | SQLite file; `~` expands, `:memory:` gives an ephemeral database. The server opens it at startup — `--db` outranks this key; an empty value defers to `LETSREVIEW_DB`, then `~/.letsreview/letsreview-v2.db`. |
+| `server.addr` | `gitlayers <repo>`, `mcp`, `findings`, `comments` | Listen/connect address. Empty keeps `127.0.0.1:55492`. A `--addr` flag wins. |
+| `db.path` | review store | SQLite file; `~` expands, `:memory:` gives an ephemeral database. The server opens it at startup — `--db` outranks this key; an empty value defers to `GITLAYERS_DB`, then `~/.gitlayers/gitlayers-v2.db`. |
 | `harness.name` / `harness.model` | all five pipeline passes | Shared harness + model default. Harness must be one the pipeline can sandbox (`agy`, `codex`, `opencode`); anything else fails closed at launch, exactly like an unsupported flag value. |
 | `harness.reasoning` | all five passes | Reasoning effort; empty means the harness default. Validated per harness like `--reasoning`. |
 | `harness.timeout` | all five passes | Per-pass bound as a Go duration (`"30m"`). Invalid durations are rejected. |
@@ -1026,9 +1030,9 @@ run without restarting the server.
 
 ## Multiple Repos
 
-First `letsreview` process starts HTTP server.
+First `gitlayers` process starts HTTP server.
 
-If another `letsreview` process starts with same `-addr`, it does not start a second server. It registers its repo with existing server through:
+If another `gitlayers` process starts with same `-addr`, it does not start a second server. It registers its repo with existing server through:
 
 ```txt
 POST /api/projects        {"repoPath": "<abs path>", "generateLayers": true}
@@ -1116,7 +1120,7 @@ Behavior:
 ## Review Delivery Adapters
 
 Submitted reviews always land in the server's SQLite store — the
-local adapter that `letsreview comments` and the MCP agent read. Additional
+local adapter that `gitlayers comments` and the MCP agent read. Additional
 delivery targets plug in through the `ReviewSink` interface
 (`internal/server/review_sink.go`): `GitHubReviewSink` is the reserved seam
 for posting comments directly onto a GitHub pull request; until implemented
@@ -1194,7 +1198,7 @@ active (2-second polling otherwise — see "Pipeline status stream" below):
   answers 409). An empty retry resumes the whole tail and still needs
   every pass idle
 - after a restart a named retry rebuilds the project's latest stored run
-  from its persisted snapshot (`<repo>/.git/letsreview/state.json` plus
+  from its persisted snapshot (`<repo>/.git/gitlayers/state.json` plus
   `runs/<runID>/`) and re-runs only that pass; the other passes keep their
   stored results and no new run row is created. A stored run that cannot
   be rebuilt (missing or mismatched state, corrupt snapshot, or a latest run
@@ -1244,7 +1248,7 @@ active (2-second polling otherwise — see "Pipeline status stream" below):
 - layer contents are passed by file reference to tools that can read staged
   files (claude, agy): the prompt carries paths, never the diff. Codex and
   opencode cannot read them, so their prompts carry the records inline
-- the CLI prints the same per-pass timings after `letsreview layers`
+- the CLI prints the same per-pass timings after `gitlayers layers`
 
 API (default and project-scoped forms):
 
@@ -1350,7 +1354,7 @@ open response:
 - `POST /api/pulls/open` (after the snapshot is stored) and the large-PR
   job (after its checkout finishes),
 - `POST /api/projects` (a local repo registering or joining the server),
-- the owning CLI process at boot (`letsreview <repo>`).
+- the owning CLI process at boot (`gitlayers <repo>`).
 
 An automatic start happens only when the **branch has no run at all**. Any
 earlier run stands: completed, in flight, failed, cancelled, or stale because
@@ -1509,7 +1513,7 @@ row on read; their stored overall is left untouched.
 
 After every state transition the pipeline writes its state machine to the
 repo's git storage via `git rev-parse --git-path` — `<repo>/.git/
-letsreview/state.json` for a plain checkout, the per-worktree path for
+gitlayers/state.json` for a plain checkout, the per-worktree path for
 linked worktrees (best effort — persistence never fails a run, and repos
 without usable git storage skip it). Inside git storage the file is
 invisible to git status, so it can never join the repo's own diff.
@@ -1555,7 +1559,7 @@ Behavior:
   relationship kind, label, badge, confidence, and detail
 - `Esc` clears node / edge / finding selection
 - empty graphs render `No material blast radius` with the
-  `letsreview layers <repo>` command; graphs without concerns render
+  `gitlayers layers <repo>` command; graphs without concerns render
   `Changed code structure` but keep the impact map
 - blast nodes carry optional `filePath`, `layerId`, and `why`; edges carry
   optional `confidence` and `detail`. The server backfills `layerId` /
@@ -2028,7 +2032,7 @@ Flow:
 Start MCP server:
 
 ```sh
-./letsreview mcp
+./gitlayers mcp
 ```
 
 For interactive testing during development, `npm run mcp` (in
@@ -2044,29 +2048,29 @@ Default HTTP address:
 Override:
 
 ```sh
-./letsreview mcp --addr 127.0.0.1:6000
+./gitlayers mcp --addr 127.0.0.1:6000
 ```
 
 Owner-mode database override (same precedence as the root command: `--db`,
-then config `[db].path`, then `LETSREVIEW_DB`, then the default path):
+then config `[db].path`, then `GITLAYERS_DB`, then the default path):
 
 ```sh
-./letsreview mcp --db /path/to/review.db
+./gitlayers mcp --db /path/to/review.db
 ```
 
-`letsreview mcp` never opens the review database itself — its tools talk to
+`gitlayers mcp` never opens the review database itself — its tools talk to
 the owning HTTP server over the same API the UI and CLI use (single-writer
 discipline for SQLite). What happens on `-a` depends on the address:
 
-- If a letsreview server already listens there (the root CLI's), the MCP
+- If a gitlayers server already listens there (the root CLI's), the MCP
   server joins it as a plain HTTP client. Repos the agent reviews are
   registered through `POST /api/projects` — the exact flow the CLI uses —
   and kept alive with the CLI's heartbeat, so they show up in that
   server's database and UI.
 - If nothing listens, the MCP server starts an embedded HTTP server on the
   address, UI included. That embedded server owns the configured review
-  database — `--db` > config `[db].path` > `LETSREVIEW_DB` >
-  `~/.letsreview/letsreview-v2.db` — so sessions and reviews written in this
+  database — `--db` > config `[db].path` > `GITLAYERS_DB` >
+  `~/.gitlayers/gitlayers-v2.db` — so sessions and reviews written in this
   mode survive restarts like any server-owned data. An explicit path that
   cannot be opened is a hard error, never a silent fallback.
 
@@ -2087,7 +2091,7 @@ Protocol version is negotiated by the SDK (supports `2024-11-05` and newer).
 Server info:
 
 ```txt
-name: letsreview
+name: gitlayers
 ```
 
 Version tracks `internal/version.Version`.
@@ -2115,7 +2119,7 @@ Events are stored in the `events` table (one replay-safe log per project). Agent
 
 ### `request_code_review`
 
-Joins the running letsreview server or starts the embedded one (see
+Joins the running gitlayers server or starts the embedded one (see
 [MCP Server](#mcp-server)), registers the repo through the server API with
 the CLI heartbeat, creates a review session, opens the browser, and returns
 session info with the event cursor.
@@ -2143,9 +2147,9 @@ For `refs`, provide `baseRef` and `headRef`.
 
 `harness` and `model` are optional and decide which agent harnesses run the
 review passes. Each value resolves in this order: the explicit tool
-parameter, then the project config (`.letsreview/config.toml`,
+parameter, then the project config (`.gitlayers/config.toml`,
 `[harness.<pass>]` before `[harness]`), then the global config
-(`~/.letsreview/config.toml`), then the built-in defaults. The layers pass
+(`~/.gitlayers/config.toml`), then the built-in defaults. The layers pass
 (the pipeline's first pass) decides whether a harness is configured at all.
 
 #### Clarify (`needs_input`)
@@ -2161,7 +2165,8 @@ starts nothing — no project, no session:
   "options": [
     { "name": "agy", "defaultModel": "gemini-3.8-flash-low", "structuredOutput": true, "readOnlySandbox": true },
     { "name": "codex", "defaultModel": "gemini-3.8-flash-low", "structuredOutput": true, "readOnlySandbox": true },
-    { "name": "opencode", "defaultModel": "gemini-3.8-flash-low", "structuredOutput": true, "readOnlySandbox": false }
+    { "name": "opencode", "defaultModel": "gemini-3.8-flash-low", "structuredOutput": true, "readOnlySandbox": false },
+    { "name": "claude", "defaultModel": "gemini-3.8-flash-low", "structuredOutput": true, "readOnlySandbox": false }
   ]
 }
 ```
@@ -2169,7 +2174,7 @@ starts nothing — no project, no session:
 The calling agent relays the question to the user, then calls
 `request_code_review` again with the chosen `harness` (and optionally
 `model`). An unknown `harness` value fails closed with a tool error naming
-the supported options (`agy`, `codex`, `opencode`) — the same fail-closed
+the supported options (`agy`, `codex`, `opencode`, `claude`) — the same fail-closed
 rule the pipeline enforces at launch. `model` ids pass through to the
 harness CLI unvalidated.
 
@@ -2452,7 +2457,7 @@ Recommended agent flow:
 - `GET /api/settings/models` — the global model settings (`defaultProvider`,
   `defaultModel`, `defaultEffort`, `steps`, `providers`).
 - `PUT /api/settings/models` — replace those settings; body is the same
-  JSON. Writes the global `~/.letsreview/config.toml` atomically and
+  JSON. Writes the global `~/.gitlayers/config.toml` atomically and
   returns the reloaded settings. Invalid input is `400` with `{"error": …}`.
   Each `steps.<step>` carries `disabled` (boolean, default `false`) for
   describe, security, review and diagrams; `disabled: true` on `layers` is
@@ -2501,7 +2506,7 @@ in a separate project. Local suggestion writes are disabled for snapshots.
   The job removes the worktree it created; the bare cache clone is kept.
 - `GET /api/pulls/worktrees` — tracked large-PR checkouts:
   `[{id, repo, number, path, sizeBytes, createdAt, lastUsedAt, projectId}]`.
-  Checkouts live under `<user cache>/letsreview/large-pulls/` (`repos/`
+  Checkouts live under `<user cache>/gitlayers/large-pulls/` (`repos/`
   bare partial clones, `worktrees/`, `snapshots/`, `registry.json`); nothing
   is written to user repositories. Checkouts unused for 14 days are removed
   when the server starts. Network access uses `gh auth git-credential`, so a
@@ -2560,7 +2565,7 @@ See [Pull requests](PULLS-API.md) for the provider and snapshot contracts.
 selected unresolved human comments after confirmation in Comments. Supply
 `pr` (number or URL), optional `commentIds`, `sides` and `transport` (`gh`
 by default, or `api` using `GITHUB_TOKEN` or `GH_TOKEN`). The server checks
-PR coordinates before posting, appends `comment by letsreview`, and records
+PR coordinates before posting, appends `comment by gitlayers`, and records
 deliveries for retries. Local submission does not publish to GitHub.
 See [GitHub delivery](GITHUB-API.md) for request and result examples.
 
@@ -2617,7 +2622,7 @@ Project registry and health:
 
 ```txt
 GET    /api/health                                  ({"status":"ok"} — no project fields)
-GET    /api/status                                  (read-only ops summary: server version + per-project branches, latest run, unresolved comment count — what `letsreview status` reads)
+GET    /api/status                                  (read-only ops summary: server version + per-project branches, latest run, unresolved comment count — what `gitlayers status` reads)
 GET    /api/projects                                (list registered projects, oldest first)
 POST   /api/projects                                (register/join with {"repoPath"})
 DELETE /api/projects/{projectID}                    (close: delete the project and its review state)
@@ -2701,10 +2706,10 @@ is the shareable part of the URL.
 
 The server resolves the database file in this order:
 
-1. `--db` flag: `letsreview ~/repo --db /path/to/review.db`
+1. `--db` flag: `gitlayers ~/repo --db /path/to/review.db`
 2. config `[db].path` (`~` expands; `:memory:` gives an ephemeral database)
-3. `LETSREVIEW_DB` environment variable
-4. default: `~/.letsreview/letsreview-v2.db`
+3. `GITLAYERS_DB` environment variable
+4. default: `~/.gitlayers/gitlayers-v2.db`
 
 The directory is created with `0700` and the file kept `0600`. The schema is
 declared with Laravel's schema builder in the `0001_init` migration and
@@ -2725,7 +2730,7 @@ diff moved on).
 
 ### Graceful shutdown
 
-SIGINT/SIGTERM (including `letsreview stop`) run a graceful sequence on the
+SIGINT/SIGTERM (including `gitlayers stop`) run a graceful sequence on the
 server process: live AI pipelines are canceled first — each harness runs in
 its own process group and dies with the pass — then in-flight HTTP requests
 drain with a 5s deadline, pipeline goroutines record their terminal run
@@ -2781,7 +2786,7 @@ are gone. Each sweep logs one line per branch:
 swept <project path> <branch>: N runs, M sessions, K comments kept
 ```
 
-The manual sweep (dry run by default) is [`letsreview sweep`](#letsreview-sweep).
+The manual sweep (dry run by default) is [`gitlayers sweep`](#gitlayers-sweep).
 
 ### Run retention (prune)
 
@@ -2803,7 +2808,7 @@ The policy runs in three places:
 - **After every run reaches a terminal state** (successful, errored, or the
   ready skip), for that run's project — so a busy project never grows past
   the window between runs.
-- On demand via [`letsreview prune`](#letsreview-prune), dry run by
+- On demand via [`gitlayers prune`](#gitlayers-prune), dry run by
   default, with `--keep` / `--days` overrides and an optional `--vacuum`.
 
 Each application logs one line per affected project:
@@ -2812,7 +2817,7 @@ Each application logs one line per affected project:
 pruned <project path>: N of M run(s) deleted, K kept
 ```
 
-With `LETSREVIEW_PIPELINE_DEBUG=1` the boot prune additionally reports the
+With `GITLAYERS_PIPELINE_DEBUG=1` the boot prune additionally reports the
 surviving run count and the database file size.
 
 ### Harness output bound (raw_output)
@@ -2822,7 +2827,7 @@ durable: while a run is in flight the store keeps a trailing 1 MiB window
 (`MaxRawOutputBytes`, failures surface at the end of stdout). When the run
 reaches a terminal state the adapter rewrites the column once into the
 final bounded form — the **first 8 KiB**, an elision note
-(`[letsreview] output elided: N bytes omitted`), and the **last 64 KiB**.
+(`[gitlayers] output elided: N bytes omitted`), and the **last 64 KiB**.
 layergen's in-memory capture (32 MiB) is untouched and stays available for
 parsing; only the bounded form is stored, so a captured row never exceeds
 ~72 KiB.
@@ -2830,7 +2835,7 @@ parsing; only the bounded form is stored, so a captured row never exceeds
 ### Legacy import (one-time, best-effort)
 
 On the first open of an empty database, the server imports pre-SQLite
-history if present: `<repo>/.git/letsreview/reviews.json` (submitted reviews
+history if present: `<repo>/.git/gitlayers/reviews.json` (submitted reviews
 → sessions + agent comments) and the pipeline's `findings-output.json`
 (summaries + diagrams, anchored to a synthetic finished run). The import is
 guarded per project (`meta` table) and never fails the server start; errors
@@ -2851,19 +2856,19 @@ order (details in [Database location](#database-location)):
 
 1. `--db` flag
 2. config `[db].path`
-3. `LETSREVIEW_DB` environment variable
-4. default: `~/.letsreview/letsreview-v2.db`
+3. `GITLAYERS_DB` environment variable
+4. default: `~/.gitlayers/gitlayers-v2.db`
 
 **No automatic snapshots.** The binary does not write backup files. Keep
 your own copies of the database if you need one.
 
-**Manual backup.** Stop the server first (`letsreview stop` or SIGINT) —
-the single-owner lock below keeps other letsreview processes out anyway,
+**Manual backup.** Stop the server first (`gitlayers stop` or SIGINT) —
+the single-owner lock below keeps other gitlayers processes out anyway,
 and the graceful close checkpoints the WAL so the `.db` file alone is
 complete. Then copy the file, or use the sqlite3 CLI:
 
 ```sh
-sqlite3 ~/.letsreview/letsreview-v2.db ".backup '/backups/letsreview-$(date +%F).db'"
+sqlite3 ~/.gitlayers/gitlayers-v2.db ".backup '/backups/gitlayers-$(date +%F).db'"
 ```
 
 A plain file copy **while the server runs** is not a reliable backup:
@@ -2881,7 +2886,7 @@ sqlite3 /path/to/restored.db "PRAGMA integrity_check;"
 
 ### Single-owner lock
 
-A file-backed database belongs to exactly one letsreview process at a
+A file-backed database belongs to exactly one gitlayers process at a
 time. Opening it takes an exclusive non-blocking `flock` on the sidecar
 `<db>.lock`, held until the store closes, and the owner stamps its pid
 into the sidecar. A second opener fails fast — it never waits — with the
@@ -2889,23 +2894,23 @@ into the sidecar. A second opener fails fast — it never waits — with the
 pid and the join hint:
 
 ```txt
-database in use by another letsreview process (pid 12345) — stop the
-server or join it with `letsreview -a <addr>` (~/.letsreview/letsreview-v2.db)
+database in use by another gitlayers process (pid 12345) — stop the
+server or join it with `gitlayers -a <addr>` (~/.gitlayers/gitlayers-v2.db)
 ```
 
-Enforced everywhere a letsreview process opens the file:
+Enforced everywhere a gitlayers process opens the file:
 
 - a second **server** refuses to open a database a running server owns;
-- `letsreview sweep` and `letsreview prune` **refuse** while a server owns
+- `gitlayers sweep` and `gitlayers prune` **refuse** while a server owns
   the database — stop the server first, or work through the running one;
-- `letsreview doctor` turns the same failure into its database check
+- `gitlayers doctor` turns the same failure into its database check
   result, reporting the holder's pid and the stop-or-join hint (it opens
   and immediately closes the store);
-- `letsreview mcp` never opens the file at all while a healthy server
+- `gitlayers mcp` never opens the file at all while a healthy server
   answers on the address: it joins as an HTTP client instead.
 
 The escape hatch is joining, not concurrent opening:
-`letsreview -a <addr> <repo>` registers the repo with the running server.
+`gitlayers -a <addr> <repo>` registers the repo with the running server.
 
 After a crash there is no stale lock to clean up: the kernel drops the
 `flock` when the owning process dies and the next `Open` takes it. The pid
@@ -2926,11 +2931,11 @@ that acquires the single-owner lock renames the file and its `-wal`/`-shm`
 sidecars to `<name>.pre-laravel-<unix time>` (a collision gets a `-2`, `-3`, …
 suffix so nothing is overwritten), logs one line, and creates a fresh
 migrated database at the original path. If another process holds the lock the
-old database is left untouched; if the file is not a letsreview database, or
+old database is left untouched; if the file is not a gitlayers database, or
 records a migration newer than this binary knows, `Open` returns an error and
-leaves the file unchanged. The earlier default `~/.letsreview/letsreview.db`
-is no longer copied: this version uses `~/.letsreview/letsreview-v2.db` and
-leaves the old file alone. Stop an older letsreview server before upgrading.
+leaves the file unchanged. The earlier default `~/.gitlayers/gitlayers.db`
+is no longer copied: this version uses `~/.gitlayers/gitlayers-v2.db` and
+leaves the old file alone. Stop an older gitlayers server before upgrading.
 
 Connections run with `synchronous=NORMAL` in WAL mode: commits survive a
 crash of the application, and only a power loss can drop the most recent
@@ -2939,7 +2944,7 @@ commits.
 Read the applied migrations with:
 
 ```sh
-sqlite3 ~/.letsreview/letsreview-v2.db \
+sqlite3 ~/.gitlayers/gitlayers-v2.db \
   "SELECT migration, batch FROM migrations ORDER BY id;"
 ```
 
@@ -2952,32 +2957,32 @@ summary:
 
 | Concern | Policy | Applied |
 | --- | --- | --- |
-| Pipeline runs | keep the newest **20** per project and everything newer than **30 days** | every server boot, every run reaching a terminal state (per project), and `letsreview prune` |
-| Gone branches | branch rows and their cascaded runs/sessions deleted; merged-but-present branches only with `--merged` | every server boot, and `letsreview sweep` |
+| Pipeline runs | keep the newest **20** per project and everything newer than **30 days** | every server boot, every run reaching a terminal state (per project), and `gitlayers prune` |
+| Gone branches | branch rows and their cascaded runs/sessions deleted; merged-but-present branches only with `--merged` | every server boot, and `gitlayers sweep` |
 | Comment history | always survives both — rows detach (session/branch/run reference NULLed) and keep their `branch_name` snapshot and text | — |
 | Review events | session-scoped, never run-pruned; they go only when their session or branch does | — |
 | Run `raw_output` | stored bounded: first **8 KiB** + elision note + last **64 KiB** (~72 KiB max per row) | terminal write of each run |
 | `:memory:` database | config `[db] path = ":memory:"` is ephemeral: nothing survives the process | — |
 
 Both deletion CLIs are dry-run by default (`--live` writes), and
-`letsreview prune --vacuum` only acts together with `--live`.
+`gitlayers prune --vacuum` only acts together with `--live`.
 
 ### Diagnostics
 
-- **`letsreview doctor`** — one PASS/FAIL line per check with a fix hint:
+- **`gitlayers doctor`** — one PASS/FAIL line per check with a fix hint:
   config, database, harnesses, server, environment
-  ([details](#letsreview-doctor)). Exits `0` only when every check passes,
+  ([details](#gitlayers-doctor)). Exits `0` only when every check passes,
   `1` otherwise. The database check opens the same migrated store described
   under [Upgrade path](#upgrade-path).
-- **`letsreview status`** — read-only summary of the running server: the
+- **`gitlayers status`** — read-only summary of the running server: the
   server version, then per project the registered path, state
   (`active`/`stale`/`pinned`), branch rows with last-seen times, the
   latest pipeline run (state, created/finished times, error message) and
   the unresolved comment count; `--json` for the raw payload
-  ([details](#letsreview-status)).
+  ([details](#gitlayers-status)).
 - **Logging** — one `log/slog` JSON handler on stderr for the whole
   process, tiered by `--log-level debug|info|warn|error` with
-  `LETSREVIEW_LOG` as the fallback (an explicit flag wins)
+  `GITLAYERS_LOG` as the fallback (an explicit flag wins)
   ([Logging](#logging)).
 - **Expected, not a bug:** pipeline runs failed with
   `errored: interrupted by server restart` are the mark of a previously
@@ -3032,10 +3037,10 @@ Both deletion CLIs are dry-run by default (`--live` writes), and
 | Event | What happens | What to do |
 | --- | --- | --- |
 | Server killed outright (`SIGKILL`, power loss) | run rows stay `running`; the OS releases the database lock at process death | nothing — the next boot repairs the rows to `errored: interrupted by server restart` before serving, re-runs the sweep/prune boot hooks, and takes the lock; retry the run from the UI |
-| A pass fails with "no rows for this pass … the agent appended nothing" | the harness returned but appended no WAL rows (model behavior, soft-denied tools, or an MCP connection failure — the harness transcript has the detail) | rerun with `LETSREVIEW_PASS_LOGS=1` (streams every pass's harness stdout to stderr) and `LETSREVIEW_KEEP_RUN=1` (keeps the run's `inputs/`, `output/`, `.agents/` for inspection); the UI run view carries the same pass logs |
-| Graceful stop (SIGINT/SIGTERM, `letsreview stop`) | pipelines canceled first (each harness process group dies), in-flight HTTP drains with a 5s deadline, pipeline goroutines record their terminal run rows, the store closes with a WAL checkpoint, the pid entry is removed last | see [Graceful shutdown](#graceful-shutdown) |
+| A pass fails with "no rows for this pass … the agent appended nothing" | the harness returned but appended no WAL rows (model behavior, soft-denied tools, or an MCP connection failure — the harness transcript has the detail) | rerun with `GITLAYERS_PASS_LOGS=1` (streams every pass's harness stdout to stderr) and `GITLAYERS_KEEP_RUN=1` (keeps the run's `inputs/`, `output/`, `.agents/` for inspection); the UI run view carries the same pass logs |
+| Graceful stop (SIGINT/SIGTERM, `gitlayers stop`) | pipelines canceled first (each harness process group dies), in-flight HTTP drains with a 5s deadline, pipeline goroutines record their terminal run rows, the store closes with a WAL checkpoint, the pid entry is removed last | see [Graceful shutdown](#graceful-shutdown) |
 | Second signal during shutdown | immediate exit (exit code `128 + <signal>`); whatever the graceful sequence had not finished is finished by the next boot's repair hooks | nothing |
-| `letsreview stop` | SIGTERMs every live pid entry, waits for each graceful sequence, resorts to SIGKILL only when one hangs | see [PID File](#pid-file) |
+| `gitlayers stop` | SIGTERMs every live pid entry, waits for each graceful sequence, resorts to SIGKILL only when one hangs | see [PID File](#pid-file) |
 
 ## Static Assets
 
@@ -3048,12 +3053,12 @@ internal/server/web
 For development, override static root:
 
 ```sh
-WEB_UI_ROOT=/path/to/web/root ./letsreview /path/to/repo
+WEB_UI_ROOT=/path/to/web/root ./gitlayers /path/to/repo
 ```
 
 ## Safety Boundaries
 
-`letsreview`:
+`gitlayers`:
 
 - reads Git metadata/diffs
 - does not initialize repos
@@ -3070,7 +3075,7 @@ Agent behavior happens outside this binary. MCP only passes review requests/resu
 Server PID file location:
 
 ```txt
-~/.local/share/letsreview/server.pid
+~/.local/share/gitlayers/server.pid
 ```
 
 Format: one entry per line (`<pid> <addr>`).
@@ -3080,9 +3085,9 @@ Format: one entry per line (`<pid> <addr>`).
 12346 127.0.0.1:55492
 ```
 
-Each `letsreview` server process appends its PID on start. On exit — including the graceful SIGINT/SIGTERM sequence — it removes its own entry; other entries are left alone. If the file becomes empty, it is deleted.
+Each `gitlayers` server process appends its PID on start. On exit — including the graceful SIGINT/SIGTERM sequence — it removes its own entry; other entries are left alone. If the file becomes empty, it is deleted.
 
-`letsreview stop` reads all entries, skips stale ones, and SIGTERMs the live servers. It then waits for each server's graceful sequence to finish (pipeline kill, HTTP drain, store checkpoint — up to 15s) before reporting `stopped`, resorting to SIGKILL only then, and clears the file only when no live entry remains.
+`gitlayers stop` reads all entries, skips stale ones, and SIGTERMs the live servers. It then waits for each server's graceful sequence to finish (pipeline kill, HTTP drain, store checkpoint — up to 15s) before reporting `stopped`, resorting to SIGKILL only then, and clears the file only when no live entry remains.
 
 ## Troubleshooting
 
@@ -3091,7 +3096,7 @@ Each `letsreview` server process appends its PID on start. On exit — including
 Another server may already be running. Current CLI tries to join it by registering repo. If join also fails, use different address:
 
 ```sh
-./letsreview --addr 127.0.0.1:6000 /path/to/repo
+./gitlayers --addr 127.0.0.1:6000 /path/to/repo
 ```
 
 ### Non-Git directory error
@@ -3102,7 +3107,7 @@ Path must already be Git repo:
 git -C /path/to/repo rev-parse --show-toplevel
 ```
 
-If this fails, fix repo outside `letsreview`.
+If this fails, fix repo outside `gitlayers`.
 
 ### No diff shown
 
@@ -3117,7 +3122,7 @@ Check current mode:
 ### Comments missing after restart
 
 Check you restarted against the same database — `--db`, config `[db].path`,
-and `LETSREVIEW_DB` must all point at the same file. A `:memory:` database
+and `GITLAYERS_DB` must all point at the same file. A `:memory:` database
 intentionally keeps nothing beyond the running process.
 
 ### MCP cannot connect
@@ -3125,21 +3130,21 @@ intentionally keeps nothing beyond the running process.
 Make sure address matches:
 
 ```sh
-./letsreview mcp --addr 127.0.0.1:55492
+./gitlayers mcp --addr 127.0.0.1:55492
 ```
 
 If MCP starts its embedded HTTP server itself, it uses the same address
-value. If a foreign process holds the address, `letsreview mcp` refuses to
-start its tools with an `address ... is in use by a non-letsreview server`
+value. If a foreign process holds the address, `gitlayers mcp` refuses to
+start its tools with an `address ... is in use by a non-gitlayers server`
 error — stop that process or pick another address.
 
 ### `database in use` error
 
 The review database is single-owner: a running server holds the
 `<db>.lock` `flock`, and `sweep`/`prune`/`doctor`/a second server fail
-fast with `database in use by another letsreview process (pid …)` while it
-runs. Stop the server (`letsreview stop`) or join it
-(`letsreview -a <addr> <repo>`); see [Single-owner lock](#single-owner-lock).
+fast with `database in use by another gitlayers process (pid …)` while it
+runs. Stop the server (`gitlayers stop`) or join it
+(`gitlayers -a <addr> <repo>`); see [Single-owner lock](#single-owner-lock).
 
 ### Nothing generated — empty diff
 
@@ -3185,14 +3190,14 @@ After Go changes:
 
 ```sh
 gofmt -w <changed-go-files>
-GOCACHE=/private/tmp/letsreview-gocache go test ./...
-GOCACHE=/private/tmp/letsreview-gocache go vet ./...
+GOCACHE=/private/tmp/gitlayers-gocache go test ./...
+GOCACHE=/private/tmp/gitlayers-gocache go vet ./...
 ```
 
 Before release/build:
 
 ```sh
-GOCACHE=/private/tmp/letsreview-gocache go build .
+GOCACHE=/private/tmp/gitlayers-gocache go build .
 ```
 
 ## Addresses

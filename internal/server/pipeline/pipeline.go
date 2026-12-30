@@ -15,15 +15,15 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/gitdiff"
-	"github.com/mohammed-io/letsreview/internal/layergen"
-	"github.com/mohammed-io/letsreview/internal/runner"
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/gitdiff"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/runner"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 // debugPipeline enables per-request branch tracing on the pipeline snapshot
-// (stderr). Opt-in via LETSREVIEW_PIPELINE_DEBUG=1.
-var debugPipeline = os.Getenv("LETSREVIEW_PIPELINE_DEBUG") == "1"
+// (stderr). Opt-in via GITLAYERS_PIPELINE_DEBUG=1.
+var debugPipeline = os.Getenv("GITLAYERS_PIPELINE_DEBUG") == "1"
 
 // Service reconstructs pipeline snapshots and the stale/readiness
 // judgments around them. The server wires the dependencies at boot; the

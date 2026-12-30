@@ -13,7 +13,7 @@ function relative(iso: string): string {
   return hours < 36 ? `${hours}h ago` : `${Math.round(hours / 24)}d ago`;
 }
 
-const isPullCheckout = (project: ProjectInfo) => /\/letsreview\/(pulls|large-pulls)\//.test(project.repoPath.replace(/\\/g, "/"));
+const isPullCheckout = (project: ProjectInfo) => /\/(gitlayers|letsreview)\/(pulls|large-pulls)\//.test(project.repoPath.replace(/\\/g, "/"));
 
 /** The one line that says whether this review is ready to read. */
 function generation(pipeline?: PipelineSnapshot): { text: string; tone: string } {

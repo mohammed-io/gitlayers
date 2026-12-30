@@ -29,8 +29,8 @@ function MenuIcon() {
 }
 
 /**
- * The header identity strip: letsreview branding, the live review context and
- * the real letsreview flow — unresolved comments submitted to the MCP agent.
+ * The header identity strip: gitlayers branding, the live review context and
+ * the real gitlayers flow — unresolved comments submitted to the MCP agent.
  */
 /** Unresolved count and Submit review: in the sidebar on desktop, in the top bar on phones. */
 export function HeaderActions({ docked = false }: { docked?: boolean }) {
@@ -151,7 +151,7 @@ export default function Header({ onOpenSidebar }: { onOpenSidebar?: () => void }
           onClick={() =>
             navigate(routeToHash({ name: "overview", projectID: route.projectID }))
           }
-          aria-label="letsreview overview"
+          aria-label="gitlayers overview"
           className="focus-ring flex min-w-0 items-center rounded-md"
         >
           <Brand />

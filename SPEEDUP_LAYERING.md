@@ -235,7 +235,7 @@ model-facing diff at 512 KiB total / 64 KiB per file, cuts at line
 boundaries, and marks each elision:
 
 ```go
-fmt.Fprintf(&b, "[letsreview] context budget: %s truncated — first %d of %d bytes shown; manifest.json holds the full file metadata\n",
+fmt.Fprintf(&b, "[gitlayers] context budget: %s truncated — first %d of %d bytes shown; manifest.json holds the full file metadata\n",
     path, len(kept), len(sec))
 ```
 
@@ -282,7 +282,7 @@ impressive rather than falling apart.
 ## Reproduce it
 
 ```sh
-GOCACHE=/private/tmp/letsreview-gocache go test ./internal/layergen/...
+GOCACHE=/private/tmp/gitlayers-gocache go test ./internal/layergen/...
 ```
 
 Covers `BuildManifest`, strict grouping decode/validation, backfill and test

@@ -5,8 +5,8 @@ root = "."
 tmp_dir = "tmp"
 
 [build]
-cmd = "go build -o ./tmp/letsreview ."
-entrypoint = ["./tmp/letsreview"]
+cmd = "go build -o ./tmp/gitlayers ."
+entrypoint = ["./tmp/gitlayers"]
 # The web UI is served by `npm run dev` in development, so frontend churn
 # must not restart Go; the embedded dist/ is only used for `go build`
 # releases. tmp/ holds the air-built binary itself.

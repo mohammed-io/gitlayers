@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/changestack"
-	"github.com/mohammed-io/letsreview/internal/layergen"
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/changestack"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 // Drawing a layer continues the run's Layering session, in that run's own
@@ -45,7 +45,7 @@ func TestDrawDiagramsForksLayeringSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := opts.DiagramsSession()
-	runDir := filepath.Join(os.TempDir(), "letsreview-run-fork-"+strconv.FormatInt(time.Now().UnixNano(), 10))
+	runDir := filepath.Join(os.TempDir(), "gitlayers-run-fork-"+strconv.FormatInt(time.Now().UnixNano(), 10))
 
 	var got layergen.QuestionRequest
 	app.answerQuestion = func(_ context.Context, req layergen.QuestionRequest) (layergen.QuestionAnswer, error) {

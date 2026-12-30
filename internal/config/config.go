@@ -1,6 +1,6 @@
-// Package config loads letsreview's TOML configuration from two files: the
-// global ~/.letsreview/config.toml and the per-project
-// <repo>/.letsreview/config.toml.
+// Package config loads gitlayers's TOML configuration from two files: the
+// global ~/.gitlayers/config.toml and the per-project
+// <repo>/.gitlayers/config.toml.
 //
 // The merged result slots into the CLI's precedence chain between the
 // explicitly-set flags above and the environment variables below:
@@ -19,6 +19,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/mohammed-io/gitlayers/internal/legacy"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,8 +48,8 @@ type Server struct {
 type DB struct {
 	// Path is the SQLite database file. A leading ~ expands to the home
 	// directory and ":memory:" opens an ephemeral in-memory database.
-	// Empty defers to internal/store's own resolution (LETSREVIEW_DB env,
-	// then ~/.letsreview/letsreview-v2.db).
+	// Empty defers to internal/store's own resolution (GITLAYERS_DB env,
+	// then ~/.gitlayers/gitlayers-v2.db).
 	Path string `toml:"path"`
 }
 
@@ -121,13 +122,13 @@ type SecondOpinion struct {
 }
 
 // globalConfigPath returns the global config file's location. It is a
-// variable so tests can redirect ~/.letsreview/config.toml.
+// variable so tests can redirect ~/.gitlayers/config.toml.
 var globalConfigPath = func() string {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, ".letsreview", "config.toml")
+	return filepath.Join(legacy.DotDir(home), "config.toml")
 }
 
 // Load reads the global and per-project config files and returns their
@@ -143,7 +144,7 @@ func Load(projectRepoPath string) (Config, error) {
 		}
 	}
 	if projectRepoPath != "" {
-		if err := mergeFile(&cfg, filepath.Join(projectRepoPath, ".letsreview", "config.toml")); err != nil {
+		if err := mergeFile(&cfg, filepath.Join(legacy.DotDir(projectRepoPath), "config.toml")); err != nil {
 			return Config{}, err
 		}
 	}
@@ -165,7 +166,7 @@ func HarnessesBySource(projectRepoPath string) ([]string, map[string][]string, e
 	}
 	var files []src
 	if projectRepoPath != "" {
-		p := filepath.Join(projectRepoPath, ".letsreview", "config.toml")
+		p := filepath.Join(legacy.DotDir(projectRepoPath), "config.toml")
 		cfg := Config{}
 		if err := mergeFile(&cfg, p); err != nil {
 			return nil, nil, err
@@ -329,7 +330,7 @@ func expandHome(path string) string {
 	return filepath.Join(home, path[2:])
 }
 
-// DefaultTOML is the default config file template. `letsreview init`
+// DefaultTOML is the default config file template. `gitlayers init`
 // writes it verbatim, so it doubles as the key reference; it decodes
 // cleanly under the strict rules Load enforces.
 func DefaultTOML() string {
@@ -337,7 +338,7 @@ func DefaultTOML() string {
 addr = "127.0.0.1:55492"          # host:port the web UI listens on
 
 [db]
-path = "~/.letsreview/letsreview-v2.db"  # ~ expands; ":memory:" = ephemeral
+path = "~/.gitlayers/gitlayers-v2.db"  # ~ expands; ":memory:" = ephemeral
 
 # Shared defaults for every pipeline pass (layers, describe, security,
 # review).

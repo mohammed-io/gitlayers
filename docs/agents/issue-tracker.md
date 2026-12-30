@@ -5,7 +5,7 @@ Issues and specs for this repo live in Linear. Use the Linear MCP tools for all 
 Workspace: **Qalam I/O** (`https://linear.app/qalam-io`)
 Team: **Qalam I/O** (use `team: "Qalam I/O"` when creating issues)
 
-GitHub remote (`mohammed-io/letsreview`) is code hosting only — do not use `gh issue` for planning.
+GitHub remote (`mohammed-io/gitlayers`) is code hosting only — do not use `gh issue` for planning.
 
 ## Conventions
 

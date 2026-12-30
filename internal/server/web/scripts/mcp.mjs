@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Dev-only playground for the MCP server: `npm run mcp` builds the Go
-// binary (unless LETSREVIEW_BIN points at one) and launches the official
-// MCP Inspector against `letsreview mcp` — the stdio MCP server. The
+// binary (unless GITLAYERS_BIN points at one) and launches the official
+// MCP Inspector against `gitlayers mcp` — the stdio MCP server. The
 // Inspector UI opens on http://localhost:6274 (proxy on :6277); the MCP
-// server joins whatever answers at LETSREVIEW_ADDR (default
+// server joins whatever answers at GITLAYERS_ADDR (default
 // 127.0.0.1:55492) or boots an embedded one owning the configured
 // database, so this works standalone too.
 //
@@ -24,21 +24,21 @@ import { fileURLToPath } from "node:url";
 const webDir = path.dirname(fileURLToPath(import.meta.url));
 
 function fail(message) {
-  console.error(`letsreview mcp: ${message}`);
+  console.error(`gitlayers mcp: ${message}`);
   process.exit(1);
 }
 
 // -a takes host:port (the CLI's resolveAddr spelling), so a URL-valued
-// LETSREVIEW_ADDR works too.
+// GITLAYERS_ADDR works too.
 const addr = (
-  process.env.LETSREVIEW_ADDR ?? "127.0.0.1:55492"
+  process.env.GITLAYERS_ADDR ?? "127.0.0.1:55492"
 )
   .replace(/^https?:\/\//, "")
   .replace(/\/+$/, "");
 
-let bin = process.env.LETSREVIEW_BIN;
+let bin = process.env.GITLAYERS_BIN;
 if (!bin) {
-  bin = path.join(os.tmpdir(), "letsreview-dev", "letsreview");
+  bin = path.join(os.tmpdir(), "gitlayers-dev", "gitlayers");
   fs.mkdirSync(path.dirname(bin), { recursive: true });
   const build = spawnSync("go", ["build", "-o", bin, "."], {
     cwd: path.resolve(webDir, "..", "..", "..", ".."),
@@ -46,7 +46,7 @@ if (!bin) {
   });
   if (build.status !== 0) {
     fail(
-      `go build failed (exit ${build.status}) — set LETSREVIEW_BIN to a prebuilt binary to skip the build`,
+      `go build failed (exit ${build.status}) — set GITLAYERS_BIN to a prebuilt binary to skip the build`,
     );
   }
 }

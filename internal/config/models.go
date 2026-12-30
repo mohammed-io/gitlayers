@@ -13,7 +13,7 @@ import (
 )
 
 // ModelSettings is the global model/effort selection, the JSON shape of the
-// [harness] tables in ~/.letsreview/config.toml:
+// [harness] tables in ~/.gitlayers/config.toml:
 //
 //	[harness]                 name/model/reasoning -> DefaultProvider/Model/Effort
 //	[harness.<step>]          name/model/reasoning -> Steps[step]
@@ -53,7 +53,7 @@ type ProviderStep struct {
 	Effort string `json:"effort"`
 }
 
-// providerIDs are the harness providers letsreview can drive.
+// providerIDs are the harness providers gitlayers can drive.
 var providerIDs = []string{"agy", "opencode", "codex", "claude"}
 
 // stepNames are the pipeline steps that can carry a model/effort pin.

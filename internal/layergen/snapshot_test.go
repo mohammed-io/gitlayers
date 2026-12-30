@@ -174,18 +174,18 @@ func TestStatePathResolvesWorktreeStorage(t *testing.T) {
 	repo := gitRepoWithChanges(t)
 	// Plain repo: state lives under real git storage.
 	p := DefaultStatePath(repo)
-	if !strings.Contains(p, "letsreview") || !strings.Contains(p, "state.json") {
+	if !strings.Contains(p, "gitlayers") || !strings.Contains(p, "state.json") {
 		t.Fatalf("state path malformed: %s", p)
 	}
 	// A linked worktree stores .git as a file; the resolved path must not
-	// naively join <worktree>/.git/letsreview.
+	// naively join <worktree>/.git/gitlayers.
 	wt := filepath.Join(t.TempDir(), "wt")
 	if out, err := execCommand(repo, "worktree", "add", wt, "HEAD"); err != nil {
 		t.Skipf("worktree creation unavailable: %v %s", err, out)
 	}
 	wp := DefaultStatePath(wt)
-	if !strings.Contains(wp, "letsreview") {
-		t.Fatalf("state must stay in the letsreview namespace: %s", wp)
+	if !strings.Contains(wp, "gitlayers") {
+		t.Fatalf("state must stay in the gitlayers namespace: %s", wp)
 	}
 	if strings.HasPrefix(wp, filepath.Join(wt, ".git")+string(os.PathSeparator)) && !strings.Contains(wp, "worktrees") {
 		t.Fatalf("worktree state mis-placed (would treat the .git file as a dir): %s", wp)

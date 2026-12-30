@@ -25,7 +25,7 @@ interface ReviewRecord {
 }
 
 // Review history, persisted per project in the review database
-// (~/.letsreview/letsreview.db) so it survives restarts. One entry per
+// (~/.gitlayers/gitlayers.db) so it survives restarts. One entry per
 // submitted review, newest first.
 export default function HistoryPage() {
   const projectID = useProjectID();

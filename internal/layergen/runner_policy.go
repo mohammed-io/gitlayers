@@ -28,7 +28,7 @@ package layergen
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/mohammed-io/letsreview/internal/sandbox"
+	"github.com/mohammed-io/gitlayers/internal/sandbox"
 	"os"
 	"os/exec"
 	"path/filepath"

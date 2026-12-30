@@ -1,4 +1,4 @@
-module github.com/mohammed-io/letsreview
+module github.com/mohammed-io/gitlayers
 
 go 1.27
 

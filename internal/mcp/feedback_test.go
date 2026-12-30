@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohammed-io/letsreview/internal/server"
+	"github.com/mohammed-io/gitlayers/internal/server"
 )
 
 // getFeedback decodes the get_feedback tool result.

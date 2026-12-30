@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mohammed-io/letsreview/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
 )
 
 // Per-pass routes answer by the pass's state: stopping an idle pass is a

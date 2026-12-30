@@ -11,9 +11,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/mohammed-io/letsreview/internal/gitdiff"
-	"github.com/mohammed-io/letsreview/internal/layergen"
-	"github.com/mohammed-io/letsreview/internal/store"
+	"github.com/mohammed-io/gitlayers/internal/gitdiff"
+	"github.com/mohammed-io/gitlayers/internal/layergen"
+	"github.com/mohammed-io/gitlayers/internal/store"
 )
 
 // Store is the manager's persistence seam — exactly the run-lifecycle
@@ -240,7 +240,7 @@ const (
 // RawOutputElisionMarker is the note stitched between head and tail;
 // omitted counts only the bytes this bound elided.
 func RawOutputElisionMarker(omitted int) string {
-	return fmt.Sprintf("\n[letsreview] output elided: %d bytes omitted\n", omitted)
+	return fmt.Sprintf("\n[gitlayers] output elided: %d bytes omitted\n", omitted)
 }
 
 // BoundRawOutput caps durable harness output at head + marker + tail.

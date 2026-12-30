@@ -63,7 +63,7 @@ func captureStderr(t *testing.T, fn func()) string {
 	return string(out)
 }
 
-// A pre-Laravel letsreview database is moved aside untouched (never changed
+// A pre-Laravel gitlayers database is moved aside untouched (never changed
 // or deleted), one line is logged, and a fresh migrated database is created
 // at the original path.
 func TestOpenMovesOldDatabaseAsideAndCreatesFresh(t *testing.T) {
@@ -108,7 +108,7 @@ func TestOpenMovesOldDatabaseAsideAndCreatesFresh(t *testing.T) {
 	}
 	oldConn.Close()
 
-	// The original path is a fresh migrated letsreview database with no old
+	// The original path is a fresh migrated gitlayers database with no old
 	// rows, and its migrations table is Laravel's.
 	if got := mustCount(t, db, `SELECT COUNT(*) FROM projects`); got != 0 {
 		t.Fatalf("fresh database has %d old project rows, want 0", got)
@@ -147,7 +147,7 @@ func TestOpenRespectsExistingLockAndLeavesOldDatabase(t *testing.T) {
 	}
 }
 
-func TestOpenRejectsFileThatIsNotALetsreviewDatabase(t *testing.T) {
+func TestOpenRejectsFileThatIsNotAGitlayersDatabase(t *testing.T) {
 	t.Run("not sqlite", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "notes.db")
 		content := []byte("this is definitely not a sqlite database\n")
@@ -159,8 +159,8 @@ func TestOpenRejectsFileThatIsNotALetsreviewDatabase(t *testing.T) {
 			db.Close()
 			t.Fatal("Open accepted a non-SQLite file")
 		}
-		if !strings.Contains(err.Error(), "not a letsreview database") {
-			t.Fatalf("error %q does not say it is not a letsreview database", err)
+		if !strings.Contains(err.Error(), "not a gitlayers database") {
+			t.Fatalf("error %q does not say it is not a gitlayers database", err)
 		}
 		if got := fileBytes(t, path); string(got) != string(content) {
 			t.Fatal("non-SQLite file was modified")
@@ -192,8 +192,8 @@ func TestOpenRejectsFileThatIsNotALetsreviewDatabase(t *testing.T) {
 			db.Close()
 			t.Fatal("Open accepted an unrelated SQLite database")
 		}
-		if !strings.Contains(err.Error(), "not a letsreview database") {
-			t.Fatalf("error %q does not say it is not a letsreview database", err)
+		if !strings.Contains(err.Error(), "not a gitlayers database") {
+			t.Fatalf("error %q does not say it is not a gitlayers database", err)
 		}
 		if got := fileBytes(t, path); string(got) != string(before) {
 			t.Fatal("unrelated SQLite database was modified")
@@ -237,7 +237,7 @@ func TestOpenRejectsNewerThanKnownDatabase(t *testing.T) {
 		opened.Close()
 		t.Fatal("Open accepted a newer-than-known database")
 	}
-	if !strings.Contains(err.Error(), "newer letsreview") || !strings.Contains(err.Error(), "0002_future") {
+	if !strings.Contains(err.Error(), "newer gitlayers") || !strings.Contains(err.Error(), "0002_future") {
 		t.Fatalf("error %q does not name the newer database and migration", err)
 	}
 	if got := fileBytes(t, path); string(got) != string(before) {

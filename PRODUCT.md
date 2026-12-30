@@ -8,7 +8,7 @@ web
 
 ## Audience and purpose
 
-Developers use letsreview locally to review changes made by coding agents before sending feedback from the browser back to the agent.
+Developers use gitlayers locally to review changes made by coding agents before sending feedback from the browser back to the agent.
 
 ## Review workflow
 

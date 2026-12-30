@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/mohammed-io/letsreview/internal/proc"
+	"github.com/mohammed-io/gitlayers/internal/proc"
 	"go.laravel.com/httpclient"
 	"io"
 	"net/http"
@@ -291,7 +291,7 @@ func (b *RESTBackend) do(ctx context.Context, method, path string, body any, out
 		Timeout(base.Timeout).
 		Header("Accept", "application/vnd.github+json").
 		Header("X-GitHub-Api-Version", githubAPIVersion).
-		Header("User-Agent", "letsreview")
+		Header("User-Agent", "gitlayers")
 	if body != nil {
 		client = client.Body(payload, "application/json")
 	}

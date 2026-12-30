@@ -3,7 +3,7 @@ package layergen
 import (
 	"strings"
 
-	"github.com/mohammed-io/letsreview/internal/gitdiff"
+	"github.com/mohammed-io/gitlayers/internal/gitdiff"
 )
 
 // Hunk-level test classification for the content-bearing layering index.

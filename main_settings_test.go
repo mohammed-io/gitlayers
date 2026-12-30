@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"github.com/mohammed-io/letsreview/internal/config"
+	"github.com/mohammed-io/gitlayers/internal/config"
 )
 
 // Saved global model settings reach the pipeline options, provider-aware,

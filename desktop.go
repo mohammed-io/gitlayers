@@ -9,9 +9,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// errDesktopUnsupported explains why `letsreview app` cannot open a
+// errDesktopUnsupported explains why `gitlayers app` cannot open a
 // window in this build. Only macOS builds with cgo carry the window.
-var errDesktopUnsupported = errors.New("letsreview app needs a macOS build with cgo (go install on macOS); on this platform run `letsreview <repo>` and open the printed URL")
+var errDesktopUnsupported = errors.New("gitlayers app needs a macOS build with cgo (go install on macOS); on this platform run `gitlayers <repo>` and open the printed URL")
 
 // runDesktopWindow shows url in a native window on the calling goroutine
 // and blocks until the window closes or ctx ends. stopServer must be called
@@ -21,11 +21,11 @@ var errDesktopUnsupported = errors.New("letsreview app needs a macOS build with 
 var runDesktopWindow = openDesktopWindow
 
 // desktopBundleLauncher hands the command to a named .app bundle so macOS
-// shows the LetsReview name. It reports handled=true when the bundle ran the
+// shows the GitLayers name. It reports handled=true when the bundle ran the
 // command instead. Only macOS sets it; elsewhere the command runs in place.
 var desktopBundleLauncher = func(args []string) (bool, error) { return false, nil }
 
-// newDesktopCmd serves a repo exactly like `letsreview <repo>` and shows the
+// newDesktopCmd serves a repo exactly like `gitlayers <repo>` and shows the
 // review UI in a native window instead of a browser tab. The server keeps
 // the same loopback bind, Host/Origin guard, and SSE stream.
 func newDesktopCmd(ctx context.Context) *cobra.Command {
@@ -33,7 +33,7 @@ func newDesktopCmd(ctx context.Context) *cobra.Command {
 		Use:     "app [<repo>]",
 		Aliases: []string{"desktop"}, // the name in v0.1.0
 		Short:   "Open the review UI in a native desktop window",
-		Long: "Serves the repo like `letsreview <repo>` (joining a running server when one\n" +
+		Long: "Serves the repo like `gitlayers <repo>` (joining a running server when one\n" +
 			"owns the address) and shows the same web UI in a native window. Closing the\n" +
 			"window stops this process's server; joining processes only drop their heartbeat.\n\n" +
 			"Native windows are available in macOS builds with cgo. Other platforms print\n" +
