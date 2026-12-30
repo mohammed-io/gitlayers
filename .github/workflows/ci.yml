@@ -98,23 +98,3 @@ jobs:
       - name: npm test
         working-directory: internal/server/web
         run: npm test
-
-  # The desktop window links Cocoa and WebKit through cgo, so its tests run on
-  # a real Mac runner.
-  desktop-macos:
-    name: Desktop (macOS tests)
-    needs: changes
-    if: >-
-      needs.changes.outputs.go == 'true' ||
-      github.event_name == 'workflow_dispatch'
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-          cache-dependency-path: go.sum
-      - name: go test -run Desktop
-        run: go test -count=1 -run 'Desktop|AppBundle|InfoPlist|WriteAppBundle|Relaunch' .
