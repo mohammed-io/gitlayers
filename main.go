@@ -703,6 +703,8 @@ func addServeFlags(cmd *cobra.Command) {
 type serveHooks struct {
 	open    bool
 	onReady func(url string)
+	// onShutdownStep reports what a graceful shutdown is doing.
+	onShutdownStep func(step string)
 }
 
 // serveRepo loads the repo's config and flags, then serves it until ctx ends.
@@ -738,7 +740,7 @@ func serveRepo(ctx context.Context, cmd *cobra.Command, repo string, hooks serve
 		return pipelineOptions(cmd, &fresh)
 	}
 	allowRemote, _ := cmd.Flags().GetBool("allow-remote")
-	return runServer(ctx, cmd.OutOrStdout(), addr, repo, hooks.open, layersJSON, findingsJSON, baseRef, generate, clearCache, dbPath, allowRemote, resolveOptions, hooks.onReady)
+	return runServer(ctx, cmd.OutOrStdout(), addr, repo, hooks.open, layersJSON, findingsJSON, baseRef, generate, clearCache, dbPath, allowRemote, resolveOptions, hooks.onReady, hooks.onShutdownStep)
 }
 
 func runSweep(stdout io.Writer, dbPath string, live, merged bool) error {
@@ -902,7 +904,7 @@ func checkGitRepo(dir string) error {
 // runServer serves repoPath, or joins the server already listening on addr.
 // onReady (optional) receives the project URL once it is printed and the
 // server accepts connections.
-func runServer(ctx context.Context, stdout io.Writer, addr string, repoPath string, open bool, layersJSON string, findingsJSON string, baseRef string, generate bool, clearCache bool, dbPath string, allowRemote bool, genOpts func() (layergen.Options, error), onReady func(url string)) error {
+func runServer(ctx context.Context, stdout io.Writer, addr string, repoPath string, open bool, layersJSON string, findingsJSON string, baseRef string, generate bool, clearCache bool, dbPath string, allowRemote bool, genOpts func() (layergen.Options, error), onReady func(url string), onShutdownStep func(step string)) error {
 	// Bind enforcement: the local server has no authentication — it reads
 	// repo diffs and applies review fixes — so a non-loopback bind is only
 	// allowed when explicitly requested with --allow-remote.
@@ -974,6 +976,7 @@ func runServer(ctx context.Context, stdout io.Writer, addr string, repoPath stri
 	// The server owns the SQLite database: flag > config [db].path, else the
 	// store's own tiers (GITLAYERS_DB, then ~/.gitlayers/gitlayers-v2.db).
 	opts = append(opts, server.WithDBPath(dbPath))
+	opts = append(opts, server.WithShutdownProgress(onShutdownStep))
 	app, err := server.New(absRepo, opts...)
 	if err != nil {
 		listener.Close()
@@ -1054,6 +1057,9 @@ func runServer(ctx context.Context, stdout io.Writer, addr string, repoPath stri
 	// the store — the WAL checkpoint happens on close — and only then drop
 	// the pid entry, so the next start never races the checkpoint.
 	serveErr := app.ServeWithShutdown(serveCtx, listener)
+	if onShutdownStep != nil {
+		onShutdownStep("Saving review data")
+	}
 	if err := app.Close(); err != nil {
 		fmt.Fprintf(os.Stderr, "gitlayers: close review store: %v\n", err)
 	}

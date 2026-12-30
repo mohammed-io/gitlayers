@@ -345,6 +345,8 @@ func (s *Server) projectPipelineStream(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done(): // client disconnect
 			return
+		case <-s.lifetime.context().Done(): // server shutting down
+			return
 		case msg := <-ch:
 			if msg.id <= snapshotID {
 				continue // superseded by the snapshot above

@@ -203,7 +203,7 @@ func (s *Server) startHunkAnswer(projectID string, row store.Session, h reviewHu
 	}
 	s.questionRuns[req.ID] = run
 	s.questionMu.Unlock()
-	go s.runHunkAnswer(projectID, row, h, req, run)
+	s.lifetime.run(func() { s.runHunkAnswer(projectID, row, h, req, run) })
 }
 
 // runHunkAnswer produces, persists and records one answer. The explanation
@@ -262,7 +262,7 @@ func (s *Server) askHunkQuestion(projectID string, row store.Session, h reviewHu
 	}
 	// Explanations are the Summaries step's work, so they follow its switch.
 	engineer := opts.ForEngineer(layergen.PassDescribe)
-	res, err := answer(context.Background(), layergen.QuestionRequest{
+	res, err := answer(s.lifetime.context(), layergen.QuestionRequest{
 		Saved:       saved,
 		ForkPrompt:  hunkQuestionPrompt(h, req.Question, "", engineer),
 		FreshPrompt: hunkQuestionPrompt(h, req.Question, s.hunkAnalysis(projectID, row, h), engineer),

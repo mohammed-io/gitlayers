@@ -131,7 +131,10 @@ type Server struct {
 	diagramsMu sync.Mutex
 	// diagramJobs tracks on-demand draws that outlive their request.
 	diagramJobs diagramJobs
-	Runner      *runner.Manager
+
+	lifetime         lifetime
+	shutdownProgress func(step string)
+	Runner           *runner.Manager
 	// Pipeline reconstructs the pipeline snapshot the UI polls — live
 	// pipe, newest run row, or persisted state machine — plus the stale
 	// flag and the layers-readiness/legacy-dir checks around it. The run
@@ -875,6 +878,7 @@ func (s *Server) Close() error {
 		}
 	})
 	s.reaperWG.Wait()
+	s.lifetime.stop()
 	s.diagramJobs.cancelAll()
 	if s.Runner != nil {
 		s.Runner.StopBackground()
@@ -922,11 +926,19 @@ func (s *Server) ServeWithShutdown(ctx context.Context, listener net.Listener) e
 	case err := <-errCh:
 		return err
 	case <-ctx.Done():
+		s.shutdownStep("Stopping review runs")
+		s.lifetime.stop()
+		s.diagramJobs.cancelAll()
 		s.Runner.CancelAll()
+		s.shutdownStep("Closing open connections")
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), drainTimeout)
 		defer cancel()
-		_ = srv.Shutdown(shutdownCtx)
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			_ = srv.Close()
+		}
+		s.shutdownStep("Waiting for AI tools to stop")
 		s.Runner.Wait(pipelineWaitTimeout)
+		s.lifetime.wait(pipelineWaitTimeout)
 		return <-errCh
 	}
 }

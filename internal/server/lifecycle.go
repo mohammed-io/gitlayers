@@ -27,7 +27,11 @@ const (
 	// drainTimeout bounds in-flight request draining once the server is
 	// asked to shut down; `gitlayers stop` waits longer than this before
 	// resorting to SIGKILL.
-	drainTimeout = 5 * time.Second
+	// Long work is cancelled before the drain starts, so this is short: it
+	// only has to let requests that are about to finish do so. Connections
+	// still open afterwards are closed; Go would otherwise wait 5s on the
+	// unused ones a webview opens ahead of time.
+	drainTimeout = time.Second
 	// pipelineWaitTimeout bounds how long shutdown waits for background
 	// pipeline goroutines to record their terminal run rows before the
 	// caller closes the store.

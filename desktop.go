@@ -16,7 +16,7 @@ var errDesktopUnsupported = errors.New("gitlayers app needs a macOS build with c
 // runDesktopWindow shows url in a native window on the calling goroutine
 // and blocks until the window closes or ctx ends. stopServer must be called
 // before the process exits on quit: it cancels the server and waits for its
-// graceful shutdown. Each platform file provides it alongside
+// graceful shutdown, calling progress for each step. Each platform file provides it alongside
 // desktopSupported.
 var runDesktopWindow = openDesktopWindow
 
@@ -68,8 +68,12 @@ func runDesktop(ctx context.Context, cmd *cobra.Command, repo string) error {
 
 	ready := make(chan string, 1)
 	served := make(chan error, 1)
+	steps := &shutdownSteps{}
 	go func() {
-		served <- serveRepo(ctx, cmd, repo, serveHooks{onReady: func(url string) { ready <- url }})
+		served <- serveRepo(ctx, cmd, repo, serveHooks{
+			onReady:        func(url string) { ready <- url },
+			onShutdownStep: steps.add,
+		})
 	}()
 
 	// Cocoa exits the process as soon as the app terminates, so the shutdown
@@ -87,7 +91,10 @@ func runDesktop(ctx context.Context, cmd *cobra.Command, repo string) error {
 
 	select {
 	case url := <-ready:
-		windowErr := runDesktopWindow(ctx, url, func() { _ = waitServed() })
+		windowErr := runDesktopWindow(ctx, url, func(progress func(done []string)) {
+			steps.watch(progress)
+			_ = waitServed()
+		})
 		return errors.Join(windowErr, waitServed())
 	case err := <-served:
 		return err

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -79,7 +80,8 @@ func TestDesktopWindowShowsServedProjectAndStopsServerOnClose(t *testing.T) {
 
 	var windowURL string
 	var pageStatus int
-	runDesktopWindow = func(ctx context.Context, url string, stopServer func()) error {
+	var steps []string
+	runDesktopWindow = func(ctx context.Context, url string, stopServer func(func([]string))) error {
 		windowURL = url
 		resp, err := http.Get(url)
 		if err != nil {
@@ -88,7 +90,7 @@ func TestDesktopWindowShowsServedProjectAndStopsServerOnClose(t *testing.T) {
 		resp.Body.Close()
 		pageStatus = resp.StatusCode
 		// Quitting the app runs the shutdown hook before the process exits.
-		stopServer()
+		stopServer(func(sofar []string) { steps = sofar })
 		return nil
 	}
 
@@ -105,6 +107,10 @@ func TestDesktopWindowShowsServedProjectAndStopsServerOnClose(t *testing.T) {
 	}
 	if pageStatus != http.StatusOK {
 		t.Fatalf("window page must load from the server, got status %d", pageStatus)
+	}
+	want := []string{"Stopping review runs", "Closing open connections", "Waiting for AI tools to stop", "Saving review data"}
+	if !slices.Equal(steps, want) {
+		t.Fatalf("shutdown steps = %q, want %q", steps, want)
 	}
 	if _, err := os.Stat(pidPath); !os.IsNotExist(err) {
 		t.Fatal("closing the window must shut the owned server down and drop its pid entry")
