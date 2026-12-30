@@ -1,3 +1,6 @@
+import { isAllTest } from "../../lib/test-file";
+import { scrollBehavior } from "../../lib/scroll";
+import { changedRange } from "./review-hunks-model";
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { HunkSummary, Layer, LayerFile, ReviewFinding } from "../../types";
 import { parseUnifiedDiff } from "../files/parseDiff";
@@ -14,6 +17,7 @@ import {
   IconChevronDown,
   IconComment,
   IconCopy,
+  IconFlask,
   IconEye,
   IconEyeOff,
   IconFile,
@@ -24,7 +28,7 @@ import { CommentBlock, FindingBlock, severityTone, type CommentDisplay } from ".
 
 // ---------- inline comment composer ----------
 
-function CommentComposer({
+export function CommentComposer({
   filePath,
   anchorLine,
   endLine = anchorLine,
@@ -64,7 +68,11 @@ function CommentComposer({
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {
           if ((e.metaKey || e.ctrlKey) && e.key === "Enter") void save();
-          if (e.key === "Escape") closeComposer();
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            closeComposer();
+          }
         }}
         rows={3}
         placeholder={`What should change on ${target}?`}
@@ -131,7 +139,7 @@ function WhitespaceBody() {
 
 // ---------- comment indexing ----------
 
-function toDisplay(f: {
+export function toDisplay(f: {
   id: string;
   filePath: string;
   startLine: number;
@@ -215,7 +223,7 @@ export function SummaryItem({
   const key = summaryKey(useProjectID() ?? "", file.path, index);
   const isSeen = !!seen[key];
   const s = summary;
-  const lines = s.end - s.start + 1;
+  const shown = changedRange([file], file.path, s.start, s.end);
   const target = commentTarget(sections, s.start, s.end);
   const commentHere = () => {
     if (target)
@@ -240,10 +248,7 @@ export function SummaryItem({
             className={`shrink-0 text-txt-faint transition-transform ${collapsed ? "-rotate-90" : ""}`}
           />
           <span className="shrink-0 rounded bg-ink-700 px-1.5 py-px font-mono text-2xs font-normal tabular-nums text-txt-mid">
-            {s.start === s.end ? `${s.start}` : `${s.start}–${s.end}`}
-          </span>
-          <span className="shrink-0 text-2xs text-txt-faint">
-            {lines} {lines === 1 ? "line" : "lines"}
+            {shown.start === shown.end ? `${shown.start}` : `${shown.start}–${shown.end}`}
           </span>
           <Chip tone={HUNK_SEV_TONE[s.severity] ?? "neutral"}>
             {s.severity}
@@ -257,8 +262,8 @@ export function SummaryItem({
             {isSeen ? <IconEyeOff size={13} /> : <IconEye size={13} />}
           </IconBtn>
           <IconBtn
-            label={`Go to line ${s.start}`}
-            onClick={() => scrollToCanvasLine(file.path, s.start)}
+            label={`Go to line ${shown.start}`}
+            onClick={() => scrollToCanvasLine(file.path, shown.start)}
           >
             <IconArrowUpRight size={13} />
           </IconBtn>
@@ -434,7 +439,7 @@ export function FileCard({
       }
       if (target && !didScroll.current) {
         didScroll.current = true;
-        el.scrollIntoView({ block: "start" });
+        el.scrollIntoView({ block: "start", behavior: scrollBehavior() });
       }
     },
     [target],
@@ -556,7 +561,7 @@ export function FileCard({
     <div
       ref={cardRef}
       data-lr-file-index={index}
-      className="scroll-mt-[52px] overflow-visible rounded-lg border border-ink-700 bg-[#131316]"
+      className="scroll-mt-[68px] overflow-visible rounded-lg border border-ink-700 bg-[#131316]"
     >
       {/* header */}
       <div className="flex min-h-11 flex-wrap items-center gap-x-2 border-b border-ink-700 bg-ink-850 px-2 sm:px-3">
@@ -579,6 +584,12 @@ export function FileCard({
           {dir && <span className="min-w-0 truncate text-txt-mid">{dir}</span>}
           <span className="max-w-full shrink-0 truncate font-semibold text-txt-hi">{base}</span>
         </span>
+        {isAllTest(file) ? (
+          <span title="Test file: every changed line is a test" className="shrink-0 text-[#cbb6ff]">
+            <IconFlask size={13} />
+            <span className="sr-only">Test file</span>
+          </span>
+        ) : null}
         <IconBtn
           label="Copy path"
           onClick={() => {

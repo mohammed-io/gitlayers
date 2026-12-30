@@ -25,7 +25,7 @@ func TestHunkQuestionPromptContainsUntrustedHunk(t *testing.T) {
 			// Markdown fence, so it is the hostile case.
 			h := reviewHunk{filePath: "a.md", header: "@@ -1 +1 @@", start: 1, end: 1,
 				lines: []gitdiff.Line{{Kind: "context", Text: tc.line}}}
-			prompt := hunkQuestionPrompt(h, "Why?", "")
+			prompt := hunkQuestionPrompt(h, "Why?", "", false)
 			_, rest, ok := strings.Cut(prompt, "\n"+tc.fence+"diff\n")
 			if !ok {
 				t.Fatalf("hunk is not opened with fence %q:\n%s", tc.fence, prompt)

@@ -41,7 +41,7 @@ export default function ProjectRow({ project, progress, close }: { project: Proj
   const severity = stats?.severity;
   return (
     <article className="flex flex-col gap-1 px-3 py-2.5 hover:bg-ink-850 sm:flex-row sm:items-center sm:gap-4">
-      <a href={`#/project/${project.id}/overview`} title={project.repoPath} className="focus-ring min-w-0 flex-1 rounded">
+      <a href={`/project/${project.id}/overview`} title={project.repoPath} className="focus-ring min-w-0 flex-1 rounded">
         <span className="flex items-center gap-2">
           <span className="truncate text-sm font-semibold text-txt-hi">{project.repo}</span>
           <span className="shrink-0 text-[11px] text-txt-lo">

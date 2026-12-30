@@ -40,7 +40,7 @@ func renderPrompt(tmpl string, vals map[string]string, readFiles ...string) stri
 		exceptions = "- " + strings.Join(files, "\n- ")
 	}
 	policy := strings.ReplaceAll(reviewPolicy, "__READ_FILE_EXCEPTIONS__", exceptions)
-	return policy + "\n" + body
+	return policy + "\n" + WritingRules + "\n" + body
 }
 
 // Result carries the written artifact paths. FindingsPath is the merged
@@ -158,6 +158,9 @@ type Options struct {
 	// a resume, a retry or an automatic retry — and is left out of the
 	// snapshot. Layers can never be disabled and ignores this map.
 	DisabledPasses map[PassName]bool
+	// Engineer overrides which passes write for a new engineer
+	// (configuration: [harness.<step>] for_engineer). See ForEngineer.
+	Engineer map[PassName]bool
 	// Batches saves each batch outcome of the run as it finishes, so a
 	// restart or partial failure reuses what succeeded. Nil saves nothing.
 	Batches BatchSink
@@ -243,6 +246,13 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// DescribeSession is the harness the summaries pass runs on: what a hunk
+// question uses when there is no saved session to continue.
+func (o Options) DescribeSession() ACPSession {
+	r := o.runners("", "")[PassDescribe]
+	return ACPSession{Bin: r.Bin, Model: r.Model, Reasoning: r.Reasoning}
 }
 
 // runners resolves the agent adapter per pass. Harness and model switch per

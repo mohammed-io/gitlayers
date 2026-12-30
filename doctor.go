@@ -19,6 +19,7 @@ import (
 
 	"github.com/mohammed-io/letsreview/internal/config"
 	"github.com/mohammed-io/letsreview/internal/layergen"
+	"github.com/mohammed-io/letsreview/internal/proc"
 	"github.com/mohammed-io/letsreview/internal/server"
 	"github.com/mohammed-io/letsreview/internal/store"
 )
@@ -393,11 +394,11 @@ func doctorCheckHarnesses(rep *doctorReport, repo string, cfg config.Config, pas
 func harnessVersion(bin string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), harnessProbeBudget)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "--version").Output()
+	res, err := proc.Run(ctx, bin, []string{"--version"}, proc.Options{})
 	if err != nil || ctx.Err() != nil {
 		return ""
 	}
-	line := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
+	line := strings.TrimSpace(strings.SplitN(string(res.Stdout), "\n", 2)[0])
 	if len(line) > 120 {
 		line = line[:120]
 	}

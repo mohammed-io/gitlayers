@@ -14,8 +14,8 @@ import (
 // base is a fixed epoch for deterministic timestamps.
 var base = time.Unix(1_700_000_000, 0).UTC()
 
-// openStores returns one :memory: and one temp-file store, both migrated
-// from the shipped 0001_init.sql (nil FS = embedded migrations).
+// openStores returns one :memory: and one temp-file store, both migrated by
+// Laravel's migrations.
 func openStores(t *testing.T) []struct {
 	name string
 	db   *DB
@@ -71,28 +71,50 @@ func seedRunWithState(t *testing.T, db *DB, projectID string, branchID int64, ru
 	return id
 }
 
-func TestSchemaObjectsCreatedFromEmbeddedScript(t *testing.T) {
+func TestSchemaObjectsCreatedFromMigrations(t *testing.T) {
 	db := openAt(t, ":memory:")
 
 	for _, obj := range []struct{ kind, name string }{
 		{"table", "projects"},
 		{"table", "branches"},
 		{"table", "pipeline_runs"},
-		{"index", "idx_pipeline_runs_project"},
-		{"index", "idx_pipeline_runs_branch"},
 		{"table", "sessions"},
 		{"table", "summaries"},
 		{"table", "comments"},
 		{"table", "explanations"},
 		{"table", "explanation_requests"},
-		{"table", "hunk_decisions"},
-		{"index", "idx_hunk_decisions_session"},
 		{"table", "events"},
+		{"table", "diagrams"},
+		{"table", "diagram_participants"},
+		{"table", "diagram_messages"},
+		{"table", "meta"},
+		{"table", "pipeline_pass_logs"},
+		{"table", "pipeline_artifacts"},
+		{"table", "pipeline_pass_inputs"},
+		{"table", "pipeline_pass_input_files"},
+		{"table", "pipeline_input_blobs"},
+		{"table", "hunk_decisions"},
+		{"table", "pipeline_pass_states"},
+		{"table", "pass_acp_sessions"},
+		{"table", "hunk_question_answers"},
+		{"table", "pipeline_batches"},
+		{"table", "github_comment_deliveries"},
+		{"index", "idx_pipeline_runs_project"},
+		{"index", "idx_pipeline_runs_branch"},
 		{"index", "idx_summaries_run"},
 		{"index", "idx_summaries_anchor"},
 		{"index", "idx_comments_session"},
 		{"index", "idx_comments_unresolved"},
+		{"index", "idx_comments_sent"},
 		{"index", "idx_events_project"},
+		{"index", "idx_pipeline_artifacts_project"},
+		{"index", "idx_hunk_decisions_session"},
+		{"index", "idx_explanation_requests_hunk"},
+		{"index", "idx_projects_path_branch"},
+		{"index", "idx_projects_path"},
+		{"index", "idx_github_deliveries_session"},
+		{"index", "pipeline_runs_run_id_unique"},
+		{"index", "branches_project_id_name_unique"},
 	} {
 		var n int64
 		if err := db.QueryRow(

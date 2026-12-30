@@ -6,8 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"github.com/mohammed-io/letsreview/internal/proc"
+	"go.laravel.com/validation"
+	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
-	"io"
 	"net/http"
 	"os"
 	"strconv"
@@ -31,10 +32,26 @@ var githubBackendFor = func(transport string, env func(string) string, host stri
 }
 
 type githubPRCommentsRequest struct {
-	PR         json.RawMessage   `json:"pr"`
+	PR         any               `json:"pr"`
 	CommentIDs []string          `json:"commentIds"`
 	Transport  string            `json:"transport"`
 	Sides      map[string]string `json:"sides"`
+}
+
+type githubSidesRule struct{}
+
+func (githubSidesRule) Validate(_ context.Context, f validation.Field) error {
+	sides, ok := f.Value.(map[string]string)
+	if !ok {
+		return nil
+	}
+	for commentID, side := range sides {
+		normalized := strings.ToUpper(strings.TrimSpace(side))
+		if normalized != githubpr.SideLeft && normalized != githubpr.SideRight {
+			return f.Fail(fmt.Sprintf("sides[%q] must be LEFT or RIGHT", commentID))
+		}
+	}
+	return nil
 }
 
 type githubPRInfo struct {
@@ -110,11 +127,18 @@ func (s *Server) projectPostGitHubPRComments(r *web.Request) *web.Response {
 	sessionID := r.PathValue("id")
 
 	var req githubPRCommentsRequest
-	decoder := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
-	if err := decoder.Decode(&req); err != nil {
+	if err := bindJSON(r, 1<<20, &req); err != nil {
 		return writeGitHubSimpleError(http.StatusBadRequest, "invalid_request", "invalid JSON request body")
 	}
-	pullRef, err := githubpr.ParsePullField(req.PR)
+	var rawPR json.RawMessage
+	if req.PR != nil {
+		encoded, err := json.Marshal(req.PR)
+		if err != nil {
+			return writeGitHubSimpleError(http.StatusBadRequest, "invalid_request", "pr is invalid")
+		}
+		rawPR = encoded
+	}
+	pullRef, err := githubpr.ParsePullField(rawPR)
 	if err != nil {
 		return writeGitHubSimpleError(http.StatusBadRequest, "invalid_request", err.Error())
 	}
@@ -122,13 +146,12 @@ func (s *Server) projectPostGitHubPRComments(r *web.Request) *web.Response {
 	if err != nil {
 		return writeGitHubSimpleError(http.StatusBadRequest, "invalid_request", err.Error())
 	}
+	if err := validateBoundForm(r.Context(), &req, rule.Field(&req.Sides, githubSidesRule{})); err != nil {
+		return writeGitHubSimpleError(http.StatusBadRequest, "invalid_request", err.Error())
+	}
 	sides := make(map[string]string, len(req.Sides))
 	for commentID, side := range req.Sides {
-		normalized := strings.ToUpper(strings.TrimSpace(side))
-		if normalized != githubpr.SideLeft && normalized != githubpr.SideRight {
-			return writeGitHubSimpleError(http.StatusBadRequest, "invalid_request", fmt.Sprintf("sides[%q] must be LEFT or RIGHT", commentID))
-		}
-		sides[commentID] = normalized
+		sides[commentID] = strings.ToUpper(strings.TrimSpace(side))
 	}
 
 	project, ok := s.project(projectID)

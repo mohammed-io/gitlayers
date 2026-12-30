@@ -1,6 +1,8 @@
 // Settings is a suffix on the current page's URL (…/settings/providers), so the
 // page underneath survives opening, reloading and closing it.
 
+import { appLocation, setAppLocation } from "./location.ts";
+
 export const SETTINGS_TABS = ["models", "providers", "storage", "shortcuts"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
@@ -27,12 +29,12 @@ let openedHere = false;
 
 export function openSettings(tab: SettingsTab = "models") {
   openedHere = true;
-  window.location.hash = withSettings(window.location.hash, tab);
+  setAppLocation(withSettings(appLocation(), tab));
 }
 
 /** Switching tabs replaces the entry, so one Back closes settings. */
 export function showSettingsTab(tab: SettingsTab) {
-  window.location.replace(withSettings(window.location.hash, tab));
+  setAppLocation(withSettings(appLocation(), tab), { replace: true });
 }
 
 /**
@@ -50,6 +52,6 @@ export function listenForOpenSettings(target: EventTarget = window): () => void 
 
 export function closeSettings() {
   if (openedHere) window.history.back();
-  else window.location.replace(splitSettings(window.location.hash).base);
+  else setAppLocation(splitSettings(appLocation()).base, { replace: true });
   openedHere = false;
 }

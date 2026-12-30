@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
-	"errors"
 	"time"
+
+	"go.laravel.com/db"
+	"go.laravel.com/model"
 )
 
 // GitHubDelivery is one inline review comment posted to a GitHub pull request.
@@ -43,24 +45,56 @@ const (
 	GitHubClaimInProgress
 )
 
-// githubDeliveryRow is a github_comment_deliveries row as stored: timestamps
-// are Unix seconds.
-type githubDeliveryRow struct {
-	GitHubDelivery
-	CreatedAt int64 `db:"created_at"`
-	UpdatedAt int64 `db:"updated_at"`
+// githubDeliveryModel is the Laravel model of a github_comment_deliveries
+// row; timestamps are Unix seconds.
+type githubDeliveryModel struct {
+	model.Model
+	ID              string `db:"dedup_key"`
+	ProjectID       string `db:"project_id"`
+	SessionID       string `db:"session_id"`
+	CommentID       string `db:"comment_id"`
+	RepoFullName    string `db:"repo_full_name"`
+	PRNumber        int    `db:"pr_number"`
+	CommitID        string `db:"commit_id"`
+	Path            string `db:"path"`
+	Side            string `db:"side"`
+	StartLine       int    `db:"start_line"`
+	Line            int    `db:"line"`
+	Body            string `db:"body"`
+	Status          string `db:"status"`
+	GitHubCommentID string `db:"github_comment_id"`
+	HTMLURL         string `db:"html_url"`
+	Error           string `db:"error"`
+	Attempts        int    `db:"attempts"`
+	CreatedAt       int64  `db:"created_at"`
+	UpdatedAt       int64  `db:"updated_at"`
 }
 
-func (r githubDeliveryRow) delivery() GitHubDelivery {
-	out := r.GitHubDelivery
-	out.CreatedAt = time.Unix(r.CreatedAt, 0).UTC()
-	out.UpdatedAt = time.Unix(r.UpdatedAt, 0).UTC()
-	return out
-}
+func (githubDeliveryModel) TableName() string { return "github_comment_deliveries" }
 
-const githubDeliveryColumns = `dedup_key, project_id, session_id, comment_id, repo_full_name, pr_number,` +
-	` commit_id, path, side, start_line, line, body, status, github_comment_id,` +
-	` html_url, error, attempts, created_at, updated_at`
+func (r githubDeliveryModel) delivery() GitHubDelivery {
+	return GitHubDelivery{
+		DedupKey:        r.ID,
+		ProjectID:       r.ProjectID,
+		SessionID:       r.SessionID,
+		CommentID:       r.CommentID,
+		RepoFullName:    r.RepoFullName,
+		PRNumber:        r.PRNumber,
+		CommitID:        r.CommitID,
+		Path:            r.Path,
+		Side:            r.Side,
+		StartLine:       r.StartLine,
+		Line:            r.Line,
+		Body:            r.Body,
+		Status:          r.Status,
+		GitHubCommentID: r.GitHubCommentID,
+		HTMLURL:         r.HTMLURL,
+		Error:           r.Error,
+		Attempts:        r.Attempts,
+		CreatedAt:       time.Unix(r.CreatedAt, 0).UTC(),
+		UpdatedAt:       time.Unix(r.UpdatedAt, 0).UTC(),
+	}
+}
 
 // ClaimGitHubDelivery atomically claims rec's dedup key for a posting attempt.
 // A posted key is never claimed again; a fresh pending claim reports in
@@ -68,6 +102,9 @@ const githubDeliveryColumns = `dedup_key, project_id, session_id, comment_id, re
 // staleBefore is the cutoff below which a pending claim counts as abandoned.
 func (d *DB) ClaimGitHubDelivery(rec GitHubDelivery, staleBefore time.Time) (GitHubDelivery, GitHubClaim, error) {
 	ctx := d.bind(context.Background())
+	// Kept as raw SQL: the claim is one atomic upsert whose DO UPDATE has a
+	// conditional WHERE (posted keys are skipped, fresh pending claims are
+	// left alone), which Laravel's Upsert/UpsertSet cannot express.
 	affected, err := execRows(ctx, `
 		INSERT INTO github_comment_deliveries (
 			dedup_key, project_id, session_id, comment_id, repo_full_name, pr_number,
@@ -114,9 +151,10 @@ func (d *DB) ClaimGitHubDelivery(rec GitHubDelivery, staleBefore time.Time) (Git
 
 // GetGitHubDelivery returns the delivery for dedupKey, or ErrNotFound.
 func (d *DB) GetGitHubDelivery(dedupKey string) (GitHubDelivery, error) {
-	row, err := selectRow[githubDeliveryRow](d.bind(context.Background()),
-		`SELECT `+githubDeliveryColumns+` FROM github_comment_deliveries WHERE dedup_key = ?`, dedupKey)
-	if errors.Is(err, ErrNotFound) {
+	row, err := model.Query[githubDeliveryModel]().
+		Where("dedup_key", "=", dedupKey).
+		First(d.bind(context.Background()))
+	if db.IsNotFound(err) {
 		return GitHubDelivery{}, ErrNotFound
 	}
 	if err != nil {
@@ -127,23 +165,23 @@ func (d *DB) GetGitHubDelivery(dedupKey string) (GitHubDelivery, error) {
 
 // MarkGitHubDeliveryPosted records the GitHub comment a successful post created.
 func (d *DB) MarkGitHubDeliveryPosted(dedupKey, githubCommentID, htmlURL string, at time.Time) error {
-	_, err := execRows(d.bind(context.Background()), `
-		UPDATE github_comment_deliveries
-		SET status = 'posted', github_comment_id = ?, html_url = ?, error = '', updated_at = ?
-		WHERE dedup_key = ?`,
-		githubCommentID, htmlURL, at.Unix(), dedupKey,
-	)
+	_, err := model.Query[githubDeliveryModel]().
+		Where("dedup_key", "=", dedupKey).
+		Update(d.bind(context.Background()), db.Values{
+			"status": "posted", "github_comment_id": githubCommentID,
+			"html_url": htmlURL, "error": "", "updated_at": at.Unix(),
+		})
 	return err
 }
 
 // MarkGitHubDeliveryFailed records a failed post attempt. It only applies to a
 // pending claim, so a posted comment is never downgraded.
 func (d *DB) MarkGitHubDeliveryFailed(dedupKey, message string, at time.Time) error {
-	_, err := execRows(d.bind(context.Background()), `
-		UPDATE github_comment_deliveries
-		SET status = 'failed', error = ?, updated_at = ?
-		WHERE dedup_key = ? AND status = 'pending'`,
-		message, at.Unix(), dedupKey,
-	)
+	_, err := model.Query[githubDeliveryModel]().
+		Where("dedup_key", "=", dedupKey).
+		Where("status", "=", "pending").
+		Update(d.bind(context.Background()), db.Values{
+			"status": "failed", "error": message, "updated_at": at.Unix(),
+		})
 	return err
 }

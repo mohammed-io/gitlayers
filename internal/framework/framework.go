@@ -8,19 +8,44 @@
 package framework
 
 import (
+	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
 
 	laravel "go.laravel.com"
 	"go.laravel.com/config"
+	"go.laravel.com/console"
 	"go.laravel.com/routing"
+	"go.laravel.com/schedule"
 	"go.laravel.com/web"
 )
 
 // Routes registers the application's routes on route.
 type Routes func(route *routing.Router)
+
+// Scheduled registers the application's scheduled tasks with Laravel's
+// scheduler.
+type Scheduled func(ctx context.Context, s *schedule.Schedule)
+
+// App is the Laravel application that serves letsreview's routes and owns its
+// schedule.
+type App struct {
+	app     *laravel.App
+	handler http.Handler
+}
+
+// Handler returns the application's HTTP handler.
+func (a *App) Handler() http.Handler { return a.handler }
+
+// RunSchedule runs the scheduled tasks due in the current minute through
+// Laravel's schedule:run command, logging failures through the application's
+// logger.
+func (a *App) RunSchedule(ctx context.Context) error {
+	return a.app.Call(ctx, console.New(nil, io.Discard, io.Discard), "schedule:run")
+}
 
 // unlimited lifts Laravel's request size and count limits (2 MiB bodies by
 // default). The handlers bound their own bodies where they need to, as they
@@ -36,6 +61,16 @@ var unlimited = web.Limits{Body: web.NoLimit, Uploads: web.NoLimit, Fields: web.
 // New builds the application. middleware runs on every request before
 // routing, in order, so a check placed here also covers unmatched paths.
 func New(logger *slog.Logger, routes Routes, middleware ...web.Middleware) (http.Handler, error) {
+	app, err := NewApp(logger, routes, nil, middleware...)
+	if err != nil {
+		return nil, err
+	}
+	return app.Handler(), nil
+}
+
+// NewApp builds the Laravel application with routes registered through
+// Laravel's router and scheduled tasks registered through Laravel's scheduler.
+func NewApp(logger *slog.Logger, routes Routes, scheduled Scheduled, middleware ...web.Middleware) (*App, error) {
 	app, err := laravel.New(laravel.Options{
 		// The application logs through the process logger, so framework
 		// entries share its handler (stderr, level, JSON) and carry the
@@ -49,7 +84,9 @@ func New(logger *slog.Logger, routes Routes, middleware ...web.Middleware) (http
 		}),
 		Routes: laravel.Routes{
 			Bare: func(route *routing.Router, _ *config.Config) {
-				routes(route.Limits(unlimited))
+				// No route timeout either (Laravel's default is a 503 after
+				// 30s): some actions answer only when an AI tool finishes.
+				routes(route.Limits(unlimited).Timeout(0))
 			},
 		},
 		Middleware: func(m *laravel.Middleware, _ *config.Config) {
@@ -59,6 +96,7 @@ func New(logger *slog.Logger, routes Routes, middleware ...web.Middleware) (http
 			m.Global = web.Stack{}
 			m.Global.Append(middleware...)
 		},
+		Schedule: scheduled,
 		Errors: web.Errors{
 			Respond: plainStatusBodies,
 		},
@@ -66,7 +104,7 @@ func New(logger *slog.Logger, routes Routes, middleware ...web.Middleware) (http
 	if err != nil {
 		return nil, err
 	}
-	return app, nil
+	return &App{app: app, handler: app}, nil
 }
 
 // plainStatusBodies keeps the framework's unmatched-route answers in the

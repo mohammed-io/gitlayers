@@ -2,10 +2,11 @@ package store
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 	"unicode/utf8"
+
+	"go.laravel.com/db"
 )
 
 // AppendPassLog appends one harness invocation's output to the pass's log
@@ -19,12 +20,12 @@ func (d *DB) AppendPassLog(runRowID int64, pass, chunk string) error {
 		return nil
 	}
 	ctx := d.bind(context.Background())
-	current, err := selectRow[string](ctx,
-		`SELECT log FROM pipeline_pass_logs WHERE run_row_id = ? AND pass = ?`,
-		runRowID, pass,
-	)
+	current, err := db.Table("pipeline_pass_logs").
+		Where("run_row_id", "=", runRowID).
+		Where("pass", "=", pass).
+		Value[string](ctx, "log")
 	switch {
-	case errors.Is(err, ErrNotFound):
+	case db.IsNotFound(err):
 		current = ""
 	case err != nil:
 		return fmt.Errorf("%s: %w", op, err)
@@ -38,14 +39,19 @@ func (d *DB) AppendPassLog(runRowID int64, pass, chunk string) error {
 	if trimmed {
 		truncated = 1
 	}
-	_, err = execRows(ctx, `
-		INSERT INTO pipeline_pass_logs (run_row_id, pass, log, truncated, updated_at)
-		VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT (run_row_id, pass) DO UPDATE SET
-			log = excluded.log,
-			truncated = MAX(excluded.truncated, pipeline_pass_logs.truncated),
-			updated_at = excluded.updated_at
-	`, runRowID, pass, combined, truncated, time.Now().Unix())
+	now := time.Now().Unix()
+	_, err = db.Table("pipeline_pass_logs").UpsertSet(ctx,
+		[]db.Values{{
+			"run_row_id": runRowID, "pass": pass, "log": combined,
+			"truncated": truncated, "updated_at": now,
+		}},
+		[]string{"run_row_id", "pass"},
+		db.Values{
+			"log":        db.Excluded("log"),
+			"truncated":  db.Raw("MAX(?, pipeline_pass_logs.truncated)", db.Excluded("truncated")),
+			"updated_at": db.Excluded("updated_at"),
+		},
+	)
 	if err != nil {
 		return fmt.Errorf("%s: %w", op, err)
 	}
@@ -65,13 +71,13 @@ type PassLog struct {
 // ErrNotFound when the run/pass has no log (pass not started).
 func (d *DB) GetPassLog(runRowID int64, pass string) (PassLog, error) {
 	const op = "store: get pass log"
-	row, err := selectRow[passLogRow](d.bind(context.Background()), `
-		SELECT pass, log, truncated, updated_at
-		FROM pipeline_pass_logs
-		WHERE run_row_id = ? AND pass = ?
-	`, runRowID, pass)
+	row, err := db.Table("pipeline_pass_logs").
+		Select("pass", "log", "truncated", "updated_at").
+		Where("run_row_id", "=", runRowID).
+		Where("pass", "=", pass).
+		First[passLogRow](d.bind(context.Background()))
 	if err != nil {
-		if errors.Is(err, ErrNotFound) {
+		if db.IsNotFound(err) {
 			return PassLog{}, ErrNotFound
 		}
 		return PassLog{}, fmt.Errorf("%s: %w", op, err)

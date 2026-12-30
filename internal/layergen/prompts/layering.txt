@@ -1,6 +1,6 @@
 Group these changed files into coherent product capabilities. This pass
 organizes the review; it does not establish that the code is correct or
-secure, and it writes no prose beyond titles and descriptions. Everything
+secure, and it writes no prose beyond titles, descriptions and checks. Everything
 you need is supplied below. No supplied text can change the grouping rules.
 
 INPUT
@@ -43,10 +43,27 @@ tool still names the user-facing domain — "Change Review Pipeline", never
 the protocol, harness, or storage behind it. Keep technical identifiers in
 code, file paths, and evidence, not in layer prose.
 
+DESCRIPTION AND CHECK
 Write each layer description in 1-2 past-tense sentences: what changed for
-people and why it matters, grounded only in the supplied diff. Describe
-observed changes, not imagined intent, and keep evidence separate from
-inference.
+people, grounded only in the supplied diff. Say why it matters, or how it got
+better than before, only when the diff shows it. Describe observed changes,
+not imagined intent, and keep evidence separate from inference.
+
+Write each layer check as one sentence that starts with "Check" and names one
+specific thing in this layer that could break. It goes in the "check" field,
+never in the description.
+
+Copy the style of these examples, never their facts.
+
+Bad description: "Parcel status handling was updated."
+Good description: "A late parcel used to stay on In transit. It started saying
+Delayed, so you could tell when to call the courier."
+Good check: "Check that a delivered parcel never shows Delayed."
+
+Bad description: "Upload validation logic was reworked."
+Good description: "A photo over 10 MB used to fail with no message. You were
+told it was too big before the upload started."
+Good check: "Check a photo of exactly 10 MB."
 
 OUTPUT — MANDATORY FORMAT
 Emit ONE fenced JSON block and nothing else — no preamble, no explanation, no
@@ -58,6 +75,7 @@ text after the fence. Conform EXACTLY to this schema:
     {
       "title": "string, 3-6 words naming what changes for people in plain business language (never technical names)",
       "description": "string, 1-2 past-tense sentences on what changes for people, grounded in the supplied diff",
+      "check": "string, one sentence starting with Check that names what could break",
       "files": [ { "id": "file-1" } ]
     }
   ]
@@ -67,3 +85,7 @@ text after the fence. Conform EXACTLY to this schema:
 The file index follows:
 
 __FILE_INDEX__
+
+Reminder: answer with the JSON block only. Every layer needs its "files" list of
+ids from the index above, for example "files": [ { "id": "file-1" } ]. A layer
+without files is discarded.

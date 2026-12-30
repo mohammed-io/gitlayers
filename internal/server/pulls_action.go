@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 	"net/http"
 	"net/url"
@@ -162,16 +163,42 @@ func normalizeCommentBody(raw string) (string, error) {
 	return raw, nil
 }
 
-// pullActionFromRequest checks the shape of one action request. Presence is
-// required for the fields each action uses, so a missing "logins" can never
-// be read as "clear every assignee".
+// validatePullActionRequest validates the fields each action requires, so
+// a missing "logins" can never be read as "clear every assignee".
+func validatePullActionRequest(ctx context.Context, req *pullActionRequest) error {
+	loginAction := req.Action == "set-reviewers" || req.Action == "set-assignees" || req.Action == "request-review-and-assign"
+	mergeAction := req.Action == "merge"
+	failure, err := validateBoundFields(ctx, req,
+		rule.Field(&req.Logins, rule.When(loginAction, requiredValueRule{message: "logins is required"})),
+		rule.Field(&req.Labels, rule.When(req.Action == "set-labels", requiredValueRule{message: "labels is required"})),
+		rule.Field(&req.Title, rule.When(req.Action == "set-title", requiredValueRule{message: "title is required"})),
+		rule.Field(&req.Body, rule.When(req.Action == "comment", requiredValueRule{message: "body is required"})),
+		rule.Field(&req.Number, rule.When(req.Action == "set-milestone",
+			requiredValueRule{message: "number is required; 0 clears the milestone"},
+			nonNegativeIntRule{message: "number is required; 0 clears the milestone"})),
+		rule.Field(&req.Method, rule.When(mergeAction, allowedStringsRule{
+			message: "method must be squash, merge or rebase",
+			allowed: pullMethods,
+		})),
+		rule.Field(&req.ExpectedHeadSHA, rule.When(mergeAction, requiredRegexRule{
+			pattern: pullSHARe,
+			message: "expectedHeadSha is required for merge",
+		})),
+	)
+	if err != nil {
+		return err
+	}
+	if failure != nil {
+		return badPullRequest(failure.Messages[0])
+	}
+	return nil
+}
+
+// pullActionFromRequest normalizes one validated action request.
 func pullActionFromRequest(req pullActionRequest) (PullAction, error) {
 	act := PullAction{Action: req.Action}
 	switch req.Action {
 	case "set-reviewers", "set-assignees", "request-review-and-assign":
-		if req.Logins == nil {
-			return act, badPullRequest("logins is required")
-		}
 		logins, err := normalizeLogins(*req.Logins)
 		if err != nil {
 			return act, err
@@ -182,9 +209,6 @@ func pullActionFromRequest(req pullActionRequest) (PullAction, error) {
 		act.Logins = logins
 		return act, nil
 	case "set-labels":
-		if req.Labels == nil {
-			return act, badPullRequest("labels is required")
-		}
 		labels, err := normalizeLabels(*req.Labels)
 		if err != nil {
 			return act, err
@@ -192,9 +216,6 @@ func pullActionFromRequest(req pullActionRequest) (PullAction, error) {
 		act.Labels = labels
 		return act, nil
 	case "set-title":
-		if req.Title == nil {
-			return act, badPullRequest("title is required")
-		}
 		title, err := normalizeTitle(*req.Title)
 		if err != nil {
 			return act, err
@@ -202,9 +223,6 @@ func pullActionFromRequest(req pullActionRequest) (PullAction, error) {
 		act.Title = title
 		return act, nil
 	case "comment":
-		if req.Body == nil {
-			return act, badPullRequest("body is required")
-		}
 		body, err := normalizeCommentBody(*req.Body)
 		if err != nil {
 			return act, err
@@ -212,18 +230,9 @@ func pullActionFromRequest(req pullActionRequest) (PullAction, error) {
 		act.Body = body
 		return act, nil
 	case "set-milestone":
-		if req.Number == nil || *req.Number < 0 {
-			return act, badPullRequest("number is required; 0 clears the milestone")
-		}
 		act.Number = *req.Number
 		return act, nil
 	case "merge":
-		if !slices.Contains(pullMethods, req.Method) {
-			return act, badPullRequest("method must be squash, merge or rebase")
-		}
-		if !pullSHARe.MatchString(req.ExpectedHeadSHA) {
-			return act, badPullRequest("expectedHeadSha is required for merge")
-		}
 		act.Method = req.Method
 		act.ExpectedHeadSHA = req.ExpectedHeadSHA
 		return act, nil
@@ -536,7 +545,7 @@ func (s *Server) pullMetaProvider() (PullMetaProvider, error) {
 // handlePullDetail reads PR metadata for POST /api/pulls/detail {url}.
 func (s *Server) handlePullDetail(r *web.Request) *web.Response {
 	var req pullURLRequest
-	if err := decodePullJSON(r.Request, &req); err != nil {
+	if err := decodePullJSON(r, &req); err != nil {
 		return writePullError(err)
 	}
 	target, err := pullPRTarget(req.URL)
@@ -558,7 +567,7 @@ func (s *Server) handlePullDetail(r *web.Request) *web.Response {
 // repository behind {url}.
 func (s *Server) handlePullOptions(r *web.Request) *web.Response {
 	var req pullURLRequest
-	if err := decodePullJSON(r.Request, &req); err != nil {
+	if err := decodePullJSON(r, &req); err != nil {
 		return writePullError(err)
 	}
 	target, err := parsePullTarget(req.URL)
@@ -580,11 +589,14 @@ func (s *Server) handlePullOptions(r *web.Request) *web.Response {
 // plus the action's output (revertUrl; empty for other actions).
 func (s *Server) handlePullAction(r *web.Request) *web.Response {
 	var req pullActionRequest
-	if err := decodePullJSON(r.Request, &req); err != nil {
+	if err := decodePullJSON(r, &req); err != nil {
 		return writePullError(err)
 	}
 	target, err := pullPRTarget(req.URL)
 	if err != nil {
+		return writePullError(err)
+	}
+	if err := validatePullActionRequest(r.Context(), &req); err != nil {
 		return writePullError(err)
 	}
 	act, err := pullActionFromRequest(req)

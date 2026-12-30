@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"html"
 	"io"
@@ -8,6 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/mohammed-io/letsreview/internal/proc"
 )
 
 // appBundleName is the macOS bundle the desktop window runs from. macOS takes
@@ -82,7 +85,7 @@ func writeAppBundle(bundleDir string, exePath string, version string) (string, e
 	}
 	// Ad-hoc signing seals the bundle so macOS treats it as one app. It is
 	// best effort: the bundle still launches without it.
-	_ = exec.Command("codesign", "--force", "--sign", "-", bundleDir).Run()
+	_, _ = proc.Run(context.Background(), "codesign", []string{"--force", "--sign", "-", bundleDir}, proc.Options{})
 	return bundleExe, nil
 }
 
@@ -130,6 +133,9 @@ func relaunchInBundle(args []string, exePath string, cacheDir string, version st
 	if err != nil {
 		return true, err
 	}
+	// Kept on os/exec: Laravel's process runner always pipes stdin and runs
+	// the child in its own process group, while this re-exec must inherit
+	// the terminal's os.Stdin/out/err and stay in the caller's process group.
 	child := exec.Command(bundleExe, args...)
 	child.Env = append(os.Environ(), appBundleEnv+"=1")
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr

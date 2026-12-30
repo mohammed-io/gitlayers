@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -95,5 +96,55 @@ func TestAppBundleLivesInUserCacheDir(t *testing.T) {
 	cache := "/Users/example/Library/Caches"
 	if got, want := appBundleDir(cache), filepath.Join(cache, "letsreview", "LetsReview.app"); got != want {
 		t.Fatalf("bundle dir = %q, want %q", got, want)
+	}
+}
+
+func TestWriteAppBundleAdHocSignsBestEffort(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake codesign is POSIX-only")
+	}
+	dir := t.TempDir()
+	log := filepath.Join(t.TempDir(), "args")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + log + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "codesign"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+
+	src := filepath.Join(t.TempDir(), "letsreview")
+	if err := os.WriteFile(src, []byte("binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Join(t.TempDir(), "LetsReview.app")
+	if _, err := writeAppBundle(bundle, src, "v1.0.0"); err != nil {
+		t.Fatalf("writeAppBundle: %v", err)
+	}
+	got, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatalf("codesign did not run: %v", err)
+	}
+	want := "--force\n--sign\n-\n" + bundle
+	if strings.TrimSpace(string(got)) != want {
+		t.Fatalf("codesign args = %q, want %q", strings.TrimSpace(string(got)), want)
+	}
+}
+
+func TestWriteAppBundleIgnoresCodesignFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake codesign is POSIX-only")
+	}
+	dir := t.TempDir()
+	script := "#!/bin/sh\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "codesign"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	src := filepath.Join(t.TempDir(), "letsreview")
+	if err := os.WriteFile(src, []byte("binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Join(t.TempDir(), "LetsReview.app")
+	if _, err := writeAppBundle(bundle, src, "v1.0.0"); err != nil {
+		t.Fatalf("codesign failure must not fail the bundle: %v", err)
 	}
 }

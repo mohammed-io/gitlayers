@@ -3,11 +3,11 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
 
 	"go.laravel.com/db"
+	"go.laravel.com/model"
 )
 
 // PipelineRun lifecycle states (schema §1, pipeline_runs.state). The state
@@ -84,10 +84,50 @@ func WithErrorMessage(msg string) RunStateOption {
 	return func(u *RunStateUpdate) { u.ErrorMessage = msg }
 }
 
-// runColumns lists pipeline_runs columns in scan order.
-const runColumns = `id, run_id, project_id, branch_id, state, error_message,` +
-	` raw_output, pid, diff_hash, base_ref, head_commit, passes, created_at,` +
-	` started_at, errored_at, success_at`
+// runModel is the Laravel model of a pipeline_runs row; timestamps are Unix
+// seconds and NULL timestamps are nil pointers.
+type runModel struct {
+	model.Model
+	ID           int64  `db:"id"`
+	RunID        string `db:"run_id"`
+	ProjectID    string `db:"project_id"`
+	BranchID     int64  `db:"branch_id"`
+	State        string `db:"state"`
+	ErrorMessage string `db:"error_message"`
+	RawOutput    string `db:"raw_output"`
+	PID          int    `db:"pid"`
+	DiffHash     string `db:"diff_hash"`
+	BaseRef      string `db:"base_ref"`
+	HeadCommit   string `db:"head_commit"`
+	Passes       []byte `db:"passes"`
+	CreatedAt    int64  `db:"created_at"`
+	StartedAt    *int64 `db:"started_at"`
+	ErroredAt    *int64 `db:"errored_at"`
+	SuccessAt    *int64 `db:"success_at"`
+}
+
+func (runModel) TableName() string { return "pipeline_runs" }
+
+func (r runModel) run() PipelineRun {
+	return PipelineRun{
+		ID:           r.ID,
+		RunID:        r.RunID,
+		ProjectID:    r.ProjectID,
+		BranchID:     r.BranchID,
+		State:        r.State,
+		ErrorMessage: r.ErrorMessage,
+		RawOutput:    r.RawOutput,
+		PID:          r.PID,
+		DiffHash:     r.DiffHash,
+		BaseRef:      r.BaseRef,
+		HeadCommit:   r.HeadCommit,
+		Passes:       json.RawMessage(r.Passes),
+		CreatedAt:    time.Unix(r.CreatedAt, 0).UTC(),
+		StartedAt:    nullUnixTime(r.StartedAt),
+		ErroredAt:    nullUnixTime(r.ErroredAt),
+		SuccessAt:    nullUnixTime(r.SuccessAt),
+	}
+}
 
 // CreatePipelineRun inserts run and returns its row id. Empty State defaults
 // to RunRunning, nil Passes to the empty pass list, and a zero CreatedAt to
@@ -107,26 +147,31 @@ func (d *DB) CreatePipelineRun(run PipelineRun) (int64, error) {
 	}
 	createdAt = createdAt.UTC().Truncate(time.Second)
 
-	var started any
+	var started *int64
 	if run.StartedAt != nil {
-		started = run.StartedAt.UTC().Truncate(time.Second).Unix()
+		ms := run.StartedAt.UTC().Truncate(time.Second).Unix()
+		started = &ms
 	}
 
-	res, err := db.Exec(d.bind(context.Background()), `
-		INSERT INTO pipeline_runs
-			(run_id, project_id, branch_id, state, error_message, raw_output,
-			 pid, diff_hash, base_ref, head_commit, passes, created_at, started_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, run.RunID, run.ProjectID, run.BranchID, state, run.ErrorMessage, run.RawOutput,
-		run.PID, run.DiffHash, run.BaseRef, run.HeadCommit, []byte(passes), createdAt.Unix(), started)
-	if err != nil {
+	m := runModel{
+		RunID:        run.RunID,
+		ProjectID:    run.ProjectID,
+		BranchID:     run.BranchID,
+		State:        state,
+		ErrorMessage: run.ErrorMessage,
+		RawOutput:    run.RawOutput,
+		PID:          run.PID,
+		DiffHash:     run.DiffHash,
+		BaseRef:      run.BaseRef,
+		HeadCommit:   run.HeadCommit,
+		Passes:       []byte(passes),
+		CreatedAt:    createdAt.Unix(),
+		StartedAt:    started,
+	}
+	if err := model.Create(d.bind(context.Background()), &m); err != nil {
 		return 0, fmt.Errorf("store: create run %s: %w", run.RunID, err)
 	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return 0, fmt.Errorf("store: create run %s: row id: %w", run.RunID, err)
-	}
-	return id, nil
+	return m.ID, nil
 }
 
 // UpdatePipelineRunState moves run row runRowID into newState. The state
@@ -155,9 +200,10 @@ func (d *DB) UpdatePipelineRunState(runRowID int64, newState string, opts ...Run
 	}
 
 	return d.inTx(func(ctx context.Context) error {
-		state, err := selectRow[string](ctx, `SELECT state FROM pipeline_runs WHERE id = ?`, runRowID)
+		state, err := model.Query[runModel]().Where("id", "=", runRowID).
+			Value[string](ctx, "state")
 		switch {
-		case errors.Is(err, ErrNotFound):
+		case db.IsNotFound(err):
 			return fmt.Errorf("store: run row %d: %w", runRowID, ErrNotFound)
 		case err != nil:
 			return fmt.Errorf("store: read run row %d state: %w", runRowID, err)
@@ -168,16 +214,14 @@ func (d *DB) UpdatePipelineRunState(runRowID int64, newState string, opts ...Run
 		}
 
 		now := time.Now().UTC().Unix()
-		if _, err := execRows(ctx, `
-			UPDATE pipeline_runs SET
-				state = ?,
-				pid = 0,
-				success_at = CASE WHEN ? = 'successful' THEN ? ELSE success_at END,
-				errored_at = CASE WHEN ? = 'errored' THEN ? ELSE errored_at END,
-				error_message = CASE WHEN ? <> '' THEN ? ELSE error_message END
-			WHERE id = ?
-		`, newState, newState, now, newState, now, upd.ErrorMessage, upd.ErrorMessage, runRowID,
-		); err != nil {
+		_, err = model.Query[runModel]().Where("id", "=", runRowID).Update(ctx, db.Values{
+			"state":         newState,
+			"pid":           0,
+			"success_at":    db.Raw("CASE WHEN ? = 'successful' THEN ? ELSE success_at END", newState, now),
+			"errored_at":    db.Raw("CASE WHEN ? = 'errored' THEN ? ELSE errored_at END", newState, now),
+			"error_message": db.Raw("CASE WHEN ? <> '' THEN ? ELSE error_message END", upd.ErrorMessage, upd.ErrorMessage),
+		})
+		if err != nil {
 			return fmt.Errorf("store: transition run %d to %q: %w", runRowID, newState, err)
 		}
 		return nil
@@ -190,9 +234,10 @@ func (d *DB) UpdatePipelineRunState(runRowID int64, newState string, opts ...Run
 // ErrNotFound.
 func (d *DB) AppendPipelineOutput(runRowID int64, chunk string) error {
 	return d.inTx(func(ctx context.Context) error {
-		existing, err := selectRow[string](ctx, `SELECT raw_output FROM pipeline_runs WHERE id = ?`, runRowID)
+		existing, err := model.Query[runModel]().Where("id", "=", runRowID).
+			Value[string](ctx, "raw_output")
 		switch {
-		case errors.Is(err, ErrNotFound):
+		case db.IsNotFound(err):
 			return fmt.Errorf("store: run row %d: %w", runRowID, ErrNotFound)
 		case err != nil:
 			return fmt.Errorf("store: read run row %d output: %w", runRowID, err)
@@ -202,8 +247,8 @@ func (d *DB) AppendPipelineOutput(runRowID int64, chunk string) error {
 		if over := len(combined) - MaxRawOutputBytes; over > 0 {
 			combined = combined[over:]
 		}
-		if _, err := execRows(ctx, `UPDATE pipeline_runs SET raw_output = ? WHERE id = ?`,
-			combined, runRowID); err != nil {
+		if _, err := model.Query[runModel]().Where("id", "=", runRowID).
+			Update(ctx, db.Values{"raw_output": combined}); err != nil {
 			return fmt.Errorf("store: append run %d output: %w", runRowID, err)
 		}
 		return nil
@@ -220,24 +265,23 @@ func (d *DB) SetPipelinePasses(runRowID int64, passes json.RawMessage) error {
 	if !json.Valid(passes) {
 		return fmt.Errorf("store: set passes for run %d: not valid JSON", runRowID)
 	}
-	return updateOne(d, "set passes",
-		`UPDATE pipeline_runs SET passes = ? WHERE id = ?`, []byte(passes), runRowID)
+	n, err := model.Query[runModel]().Where("id", "=", runRowID).
+		Update(d.bind(context.Background()), db.Values{"passes": []byte(passes)})
+	return checkedUpdate("set passes", n, err)
 }
 
 // ListRuns returns the project's runs newest-first (created_at DESC, row id
 // DESC as the same-second tiebreak). A positive limit caps the result;
 // zero or negative means unlimited.
 func (d *DB) ListRuns(projectID string, limit int) ([]PipelineRun, error) {
-	if limit <= 0 {
-		limit = -1 // SQLite: negative LIMIT = no upper bound
+	q := model.Query[runModel]().
+		Where("project_id", "=", projectID).
+		OrderByDesc("created_at").
+		OrderByDesc("id")
+	if limit > 0 {
+		q = q.Limit(limit)
 	}
-	rows, err := selectRows[runRow](d.bind(context.Background()), `
-		SELECT `+runColumns+`
-		FROM pipeline_runs
-		WHERE project_id = ?
-		ORDER BY created_at DESC, id DESC
-		LIMIT ?
-	`, projectID, limit)
+	rows, err := q.Get(d.bind(context.Background()))
 	if err != nil {
 		return nil, fmt.Errorf("store: list runs of %s: %w", projectID, err)
 	}
@@ -253,25 +297,20 @@ func (d *DB) ListRuns(projectID string, limit int) ([]PipelineRun, error) {
 // has changed since its last run still has one: the stale run stands until
 // the user asks to regenerate.
 func (d *DB) HasRunsForBranch(branchID int64) (bool, error) {
-	found, err := selectRow[int](d.bind(context.Background()), `
-		SELECT EXISTS (SELECT 1 FROM pipeline_runs WHERE branch_id = ?)
-	`, branchID)
+	found, err := model.Query[runModel]().Where("branch_id", "=", branchID).
+		Exists(d.bind(context.Background()))
 	if err != nil {
 		return false, fmt.Errorf("store: runs of branch %d: %w", branchID, err)
 	}
-	return found != 0, nil
+	return found, nil
 }
 
 // GetPipelineRun returns the run row with the given integer id, or
 // ErrNotFound.
 func (d *DB) GetPipelineRun(rowID int64) (PipelineRun, error) {
-	r, err := selectRow[runRow](d.bind(context.Background()), `
-		SELECT `+runColumns+`
-		FROM pipeline_runs
-		WHERE id = ?
-	`, rowID)
+	r, err := model.Query[runModel]().Where("id", "=", rowID).First(d.bind(context.Background()))
 	if err != nil {
-		return PipelineRun{}, fmt.Errorf("store: run row %d: %w", rowID, err)
+		return PipelineRun{}, fmt.Errorf("store: run row %d: %w", rowID, notFound(err))
 	}
 	return r.run(), nil
 }
@@ -279,57 +318,11 @@ func (d *DB) GetPipelineRun(rowID int64) (PipelineRun, error) {
 // GetRunByRunID returns the run with the given layergen RunSnapshot run_id,
 // or ErrNotFound.
 func (d *DB) GetRunByRunID(runID string) (PipelineRun, error) {
-	r, err := selectRow[runRow](d.bind(context.Background()), `
-		SELECT `+runColumns+`
-		FROM pipeline_runs
-		WHERE run_id = ?
-	`, runID)
+	r, err := model.Query[runModel]().Where("run_id", "=", runID).First(d.bind(context.Background()))
 	if err != nil {
-		return PipelineRun{}, fmt.Errorf("store: run %s: %w", runID, err)
+		return PipelineRun{}, fmt.Errorf("store: run %s: %w", runID, notFound(err))
 	}
 	return r.run(), nil
-}
-
-// runRow scans a pipeline_runs row as stored: timestamps are Unix seconds,
-// NULL timestamps are nil.
-type runRow struct {
-	ID           int64  `db:"id"`
-	RunID        string `db:"run_id"`
-	ProjectID    string `db:"project_id"`
-	BranchID     int64  `db:"branch_id"`
-	State        string `db:"state"`
-	ErrorMessage string `db:"error_message"`
-	RawOutput    string `db:"raw_output"`
-	PID          int    `db:"pid"`
-	DiffHash     string `db:"diff_hash"`
-	BaseRef      string `db:"base_ref"`
-	HeadCommit   string `db:"head_commit"`
-	Passes       []byte `db:"passes"`
-	CreatedAt    int64  `db:"created_at"`
-	StartedAt    *int64 `db:"started_at"`
-	ErroredAt    *int64 `db:"errored_at"`
-	SuccessAt    *int64 `db:"success_at"`
-}
-
-func (r runRow) run() PipelineRun {
-	return PipelineRun{
-		ID:           r.ID,
-		RunID:        r.RunID,
-		ProjectID:    r.ProjectID,
-		BranchID:     r.BranchID,
-		State:        r.State,
-		ErrorMessage: r.ErrorMessage,
-		RawOutput:    r.RawOutput,
-		PID:          r.PID,
-		DiffHash:     r.DiffHash,
-		BaseRef:      r.BaseRef,
-		HeadCommit:   r.HeadCommit,
-		Passes:       json.RawMessage(r.Passes),
-		CreatedAt:    time.Unix(r.CreatedAt, 0).UTC(),
-		StartedAt:    nullUnixTime(r.StartedAt),
-		ErroredAt:    nullUnixTime(r.ErroredAt),
-		SuccessAt:    nullUnixTime(r.SuccessAt),
-	}
 }
 
 // nullUnixTime converts a nullable Unix-seconds column to a UTC time
@@ -345,9 +338,10 @@ func nullUnixTime(v *int64) *time.Time {
 // GetRawOutput returns the run's raw_output harness capture. Unknown run
 // rows are ErrNotFound.
 func (d *DB) GetRawOutput(runRowID int64) (string, error) {
-	raw, err := selectRow[string](d.bind(context.Background()), `SELECT raw_output FROM pipeline_runs WHERE id = ?`, runRowID)
+	raw, err := model.Query[runModel]().Where("id", "=", runRowID).
+		Value[string](d.bind(context.Background()), "raw_output")
 	if err != nil {
-		if errors.Is(err, ErrNotFound) {
+		if db.IsNotFound(err) {
 			return "", fmt.Errorf("store: run row %d: %w", runRowID, ErrNotFound)
 		}
 		return "", fmt.Errorf("store: read run %d output: %w", runRowID, err)
@@ -359,6 +353,7 @@ func (d *DB) GetRawOutput(runRowID int64) (string, error) {
 // replaces the in-flight trailing window with its bounded durable form.
 // Unknown run rows are ErrNotFound.
 func (d *DB) SetRawOutput(runRowID int64, raw string) error {
-	return updateOne(d, "set run output",
-		`UPDATE pipeline_runs SET raw_output = ? WHERE id = ?`, raw, runRowID)
+	n, err := model.Query[runModel]().Where("id", "=", runRowID).
+		Update(d.bind(context.Background()), db.Values{"raw_output": raw})
+	return checkedUpdate("set run output", n, err)
 }

@@ -68,17 +68,8 @@ func Open(path string) (*DB, error) {
 		return nil, err
 	}
 	memory := resolved == memoryPath
-	// The first start on the default path brings over the history of the
-	// earlier default database, when there is one.
-	upgradeFrom := resolved
-	if path == "" && os.Getenv(EnvDB) == "" {
-		previous := filepath.Join(filepath.Dir(resolved), previousDefaultName)
-		if _, err := os.Stat(resolved); os.IsNotExist(err) && isLegacy(previous) {
-			upgradeFrom = previous
-		}
-	}
 	if !memory {
-		if err := prepareFile(resolved); err != nil {
+		if err := ensureParentDir(resolved); err != nil {
 			return nil, err
 		}
 	}
@@ -91,10 +82,9 @@ func Open(path string) (*DB, error) {
 			return nil, err
 		}
 		d.lock = lockFile
-	}
-	if !memory && isLegacy(upgradeFrom) {
-		if err := upgradeLocked(upgradeFrom, resolved); err != nil {
+		if err := prepareDatabaseFile(resolved); err != nil {
 			releaseDatabaseLock(d.lock)
+			d.lock = nil
 			return nil, err
 		}
 	}
@@ -115,33 +105,6 @@ func Open(path string) (*DB, error) {
 		}
 	}
 	return d, nil
-}
-
-// previousDefaultName is the default database of letsreview up to v0.0.7.
-const previousDefaultName = "letsreview.db"
-
-// upgradeLocked upgrades src into dst, whose lock the caller holds, and says
-// where the original went. A separate source is locked too: an older
-// letsreview may still be using it.
-func upgradeLocked(src, dst string) error {
-	if src != dst {
-		lock, err := acquireDatabaseLock(src)
-		if err != nil {
-			// The empty destination would stop the next start from trying again.
-			os.Remove(dst)
-			return err
-		}
-		defer releaseDatabaseLock(lock)
-	}
-	backup, err := upgradeLegacy(src, dst)
-	if err != nil {
-		if src != dst {
-			os.Remove(dst)
-		}
-		return fmt.Errorf("store: upgrade %s: %w (the database was not changed)", src, err)
-	}
-	fmt.Fprintf(os.Stderr, "letsreview: upgraded the review database %s; the original is kept at %s\n", dst, backup)
-	return nil
 }
 
 // sqliteURL maps a resolved path to a Laravel SQLite URL. Absolute paths
@@ -194,35 +157,25 @@ func resolvePath(path string) (string, error) {
 	return filepath.Join(home, ".letsreview", "letsreview-v2.db"), nil
 }
 
-// prepareFile creates the database parent directory (0700) when missing and
-// the database file itself (0600) before the driver touches it. Existing
-// directory permissions are left untouched: the directory may be shared (e.g.
-// LETSREVIEW_DB=/tmp/x.db) and we must never chmod directories we did not
-// create.
-func prepareFile(path string) error {
+// ensureParentDir creates the database parent directory (0700) when missing.
+// Existing directory permissions are left untouched: the directory may be
+// shared (e.g. LETSREVIEW_DB=/tmp/x.db) and we must never chmod directories we
+// did not create.
+func ensureParentDir(path string) error {
 	dir := filepath.Dir(path)
-	if dir != "." {
-		if _, err := os.Stat(dir); err != nil {
-			if !os.IsNotExist(err) {
-				return fmt.Errorf("store: stat %s: %w", dir, err)
-			}
-			if err := os.MkdirAll(dir, 0o700); err != nil {
-				return fmt.Errorf("store: create %s: %w", dir, err)
-			}
-			if err := os.Chmod(dir, 0o700); err != nil {
-				return fmt.Errorf("store: chmod %s: %w", dir, err)
-			}
+	if dir == "." {
+		return nil
+	}
+	if _, err := os.Stat(dir); err != nil {
+		if !os.IsNotExist(err) {
+			return fmt.Errorf("store: stat %s: %w", dir, err)
 		}
-	}
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		return fmt.Errorf("store: create %s: %w", path, err)
-	}
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("store: create %s: %w", path, err)
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		return fmt.Errorf("store: chmod %s: %w", path, err)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return fmt.Errorf("store: create %s: %w", dir, err)
+		}
+		if err := os.Chmod(dir, 0o700); err != nil {
+			return fmt.Errorf("store: chmod %s: %w", dir, err)
+		}
 	}
 	return nil
 }

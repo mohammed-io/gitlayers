@@ -108,9 +108,12 @@ func (DiagramsPass) Run(ctx context.Context, env passEnv) error {
 			for _, ld := range part {
 				if existing, ok := byLayer[ld.LayerID]; ok {
 					existing.Diagrams = append(existing.Diagrams, ld.Diagrams...)
+					if existing.Screens == nil {
+						existing.Screens = ld.Screens
+					}
 					continue
 				}
-				byLayer[ld.LayerID] = &changestack.LayerDiagramsIn{LayerID: ld.LayerID, Diagrams: ld.Diagrams}
+				byLayer[ld.LayerID] = &ld
 			}
 			for id := range batches[i].Files {
 				files[id] = true

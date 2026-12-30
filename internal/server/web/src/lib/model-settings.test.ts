@@ -3,6 +3,7 @@ import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import {
   DEFAULT_MODEL_SETTINGS,
+  STEP_IDS,
   fetchModelCatalog,
   fetchModelSettings,
   filterCatalog,
@@ -14,6 +15,7 @@ import {
   saveModelSettings,
   toPayload,
   validateModelSettings,
+  writesForEngineer,
   type ModelSettings,
 } from "./model-settings.ts";
 
@@ -358,6 +360,18 @@ test("a disabled step survives loading and saving", () => {
   const loaded = normalizeModelSettings({ steps: { review: { disabled: true } } });
   assert.equal(toPayload(loaded).steps.review.disabled, true);
   assert.equal(toPayload(loaded).steps.security.disabled, undefined);
+});
+
+test("explain-for-a-new-engineer: defaults per step, and a choice survives loading and saving", () => {
+  assert.deepEqual(
+    STEP_IDS.map((s) => writesForEngineer(DEFAULT_MODEL_SETTINGS, s)),
+    [true, true, false, false, true],
+  );
+  const loaded = normalizeModelSettings({ steps: { security: { forEngineer: true }, layers: { forEngineer: false } } });
+  const sent = toPayload(loaded).steps;
+  assert.equal(sent.security.forEngineer, true);
+  assert.equal(sent.layers.forEngineer, false);
+  assert.equal("forEngineer" in sent.review, false);
 });
 
 test("the dependency check switch survives loading and saving", () => {

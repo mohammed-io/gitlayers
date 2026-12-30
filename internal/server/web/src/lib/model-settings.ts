@@ -15,7 +15,7 @@ export const STEP_IDS = ["layers", "describe", "security", "review", "diagrams"]
 export type ProviderID = (typeof PROVIDER_IDS)[number];
 export type StepID = (typeof STEP_IDS)[number];
 
-export type StepChoice = { provider: string; model: string; effort: string; disabled?: boolean };
+export type StepChoice = { provider: string; model: string; effort: string; disabled?: boolean; forEngineer?: boolean };
 export type ProviderStepChoice = { model: string; effort: string };
 export type ProviderSettings = {
   model: string;
@@ -80,6 +80,12 @@ export const STEP_LABELS: Record<StepID, { label: string; hint: string }> = {
   diagrams: { label: "Diagrams", hint: "Draws layer diagrams" },
 };
 
+/** Steps that explain write for a new engineer unless told otherwise; finding steps do not. Mirrors the server. */
+export const engineerByDefault = (step: StepID): boolean => step === "layers" || step === "describe" || step === "diagrams";
+
+export const writesForEngineer = (settings: ModelSettings, step: StepID): boolean =>
+  settings.steps[step].forEngineer ?? engineerByDefault(step);
+
 export const VALUE_TIER_LABELS: Record<ValueTier, string> = {
   step: "step override",
   "provider-step": "provider step default",
@@ -130,6 +136,7 @@ const normalizeStep = (raw: unknown): StepChoice => {
     model: asString(step.model),
     effort: asString(step.effort),
     ...(step.disabled === true ? { disabled: true } : {}),
+    ...(typeof step.forEngineer === "boolean" ? { forEngineer: step.forEngineer } : {}),
   };
 };
 
@@ -179,7 +186,7 @@ export function toPayload(settings: ModelSettings): ModelSettings {
       ...(Object.fromEntries(
         STEP_IDS.map((s) => {
           const step = settings.steps[s];
-          return [s, { provider: clean(step.provider), model: clean(step.model), effort: clean(step.effort), ...(step.disabled ? { disabled: true } : {}) }];
+          return [s, { provider: clean(step.provider), model: clean(step.model), effort: clean(step.effort), ...(step.disabled ? { disabled: true } : {}), ...(step.forEngineer === undefined ? {} : { forEngineer: step.forEngineer }) }];
         }),
       ) as Record<StepID, StepChoice>),
       ...(settings.depsDisabled ? { deps: { provider: "", model: "", effort: "", disabled: true } } : {}),

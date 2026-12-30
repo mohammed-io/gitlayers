@@ -1,3 +1,4 @@
+import { appLocation } from "./location.ts";
 import { useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { Feedback, ReviewSession } from "../types";
@@ -136,7 +137,7 @@ export function openComposer(
 }
 
 function projectIDFromCache(): string | null {
-  const m = window.location.hash.match(/^#\/project\/([^/?]+)/);
+  const m = appLocation().match(/^#\/project\/([^/?]+)/);
   return m ? m[1] : null;
 }
 

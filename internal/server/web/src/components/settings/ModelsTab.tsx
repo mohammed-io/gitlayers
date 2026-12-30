@@ -1,8 +1,10 @@
 import {
   STEP_IDS,
   STEP_LABELS,
+  engineerByDefault,
   resolve,
   runsDependencyCheck,
+  writesForEngineer,
   type ModelSettings,
   type StepChoice,
   type StepID,
@@ -81,12 +83,28 @@ export function ModelsTab({ draft, onChange }: { draft: ModelSettings; onChange:
               title={STEP_LABELS[step].label}
               description={choice.disabled ? `${STEP_LABELS[step].hint}. Skipped in new runs.` : STEP_LABELS[step].hint}
             >
-              <ModelPicker
-                label={STEP_LABELS[step].label}
-                value={choice}
-                inherited={{ ...inherited, provider: used.provider }}
-                onChange={(c) => setStep(step, c)}
-              />
+              <div className="flex min-w-0 flex-col gap-1">
+                <ModelPicker
+                  label={STEP_LABELS[step].label}
+                  value={choice}
+                  inherited={{ ...inherited, provider: used.provider }}
+                  onChange={(c) => setStep(step, c)}
+                />
+                <label className="flex min-h-9 cursor-pointer items-center gap-2 text-xs text-txt-lo has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-40 sm:min-h-6">
+                  <input
+                    type="checkbox"
+                    className="focus-ring size-3.5 accent-[#62dfaa]"
+                    aria-label={`${STEP_LABELS[step].label}: explain for a new engineer`}
+                    checked={writesForEngineer(draft, step)}
+                    // Hunk explanations and drawing one layer still use a
+                    // skipped Describe or Diagrams step, so theirs stay live.
+                    disabled={choice.disabled && (step === "security" || step === "review")}
+                    // The default is stored as no choice at all.
+                    onChange={(e) => setStep(step, { forEngineer: e.target.checked === engineerByDefault(step) ? undefined : e.target.checked })}
+                  />
+                  Explain for a new engineer
+                </label>
+              </div>
               {step === "layers" ? (
                 // Everything else is organised by layers, so it always runs.
                 <span className="hidden w-11 shrink-0 sm:block" />

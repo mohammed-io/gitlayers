@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import type { DiffSection, ReviewFinding } from "../../types";
+import { scrollBehavior } from "../../lib/scroll";
 import {
   FileHighlightProvider,
   useFileHighlight,
@@ -92,6 +93,9 @@ const NUM_FONT = `12px ${MONO_STACK}`;
 const CODE_FONT = `13px ${MONO_STACK}`;
 /** DOM comment spans render italic; match them for comment token runs. */
 const ITALIC_CODE_FONT = `italic ${CODE_FONT}`;
+/** Small count badge drawn in the reserved left lane of each gutter. */
+const COMMENT_BADGE_LEFT = 3;
+const COMMENT_BADGE_FONT = `600 9px ${MONO_STACK}`;
 
 type ScrollHost = HTMLElement | typeof document.documentElement;
 
@@ -110,6 +114,8 @@ function findScrollHost(el: HTMLElement): ScrollHost {
 // navigation) can scroll a canvas diff without depending on overlay rows
 // being mounted.
 type JumpMode = "center" | "nearest";
+/** Least space left above a jumped-to line: a file header and a few lines. */
+const SCROLL_OFFSET = 96;
 type CanvasJump = (line: number, mode: JumpMode) => void;
 const jumps = new Map<string, Set<CanvasJump>>();
 
@@ -146,6 +152,9 @@ export interface CanvasDiffViewProps {
     endLine?: number;
     node: ReactNode;
   } | null;
+  /** Row keys (`oldNo:newNo`) belonging to the focused card; other rows
+   * paint dimmed so surrounding context recedes. Absent = no dimming. */
+  cardRows?: Set<string>;
 }
 
 /** Wraps the canvas view in the gpu-lexer provider: both file versions parse
@@ -169,6 +178,7 @@ const CanvasDiffViewInner = memo(function CanvasDiffViewInner({
   onResolve,
   onSend,
   composer,
+  cardRows,
 }: CanvasDiffViewProps) {
   const spacerRef = useRef<HTMLDivElement | null>(null);
   const paneRef = useRef<HTMLDivElement | null>(null);
@@ -191,6 +201,8 @@ const CanvasDiffViewInner = memo(function CanvasDiffViewInner({
   const containerWRef = useRef(0);
   const filePathRef = useRef(filePath);
   filePathRef.current = filePath;
+  const cardRowsRef = useRef<Set<string> | undefined>(cardRows);
+  cardRowsRef.current = cardRows;
 
   // Latest-model refs: scroll listeners stay bound while props move.
   const metricsRef = useRef<RowMetrics | null>(null);
@@ -439,6 +451,48 @@ const CanvasDiffViewInner = memo(function CanvasDiffViewInner({
     // Keyboard cursor + shift-selection: painted from the selection store so
     // every row inside the range keeps its tint, painted window or not.
     const selRange = selectionRangeFor(filePathRef.current, m.rows);
+    const focus = cardRowsRef.current;
+    const rowDimmed = (row: CanvasRow): boolean => {
+      if (!focus) return false;
+      if (focus.has(`${row.oldNo}:${row.newNo}`)) return false;
+      if (row.right) {
+        if (focus.has(`${row.oldNo}:0`)) return false;
+        const rightNew = row.right.newNo || row.newNo;
+        if (rightNew > 0 && focus.has(`0:${rightNew}`)) return false;
+      }
+      return true;
+    };
+    const paintCommentBadge = (
+      count: number,
+      left: number,
+      top: number,
+      height: number,
+    ) => {
+      if (count <= 0) return;
+      const label = count > 99 ? "99+" : String(count);
+      ctx.save();
+      ctx.globalAlpha = 1;
+      ctx.font = COMMENT_BADGE_FONT;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const width = Math.max(12, Math.ceil(ctx.measureText(label).width) + 5);
+      const badgeH = 12;
+      const bx = left;
+      const by = top + (height - badgeH) / 2;
+      if (bx + width > 0 && bx < w) {
+        ctx.fillStyle = COLORS.commentBadge;
+        ctx.beginPath();
+        if (typeof ctx.roundRect === "function") {
+          ctx.roundRect(bx, by, width, badgeH, Math.min(6, width / 2));
+        } else {
+          ctx.rect(bx, by, width, badgeH);
+        }
+        ctx.fill();
+        ctx.fillStyle = COLORS.commentBadgeText;
+        ctx.fillText(label, bx + width / 2, by + badgeH / 2 + 0.5);
+      }
+      ctx.restore();
+    };
     for (let i = first; i <= last; i++) {
       const row = m.rows[i];
       const y = offsets.top(i) - offset;
@@ -456,6 +510,10 @@ const CanvasDiffViewInner = memo(function CanvasDiffViewInner({
         ctx.fillText(`${row.count} unmodified lines`, 32, y + lineHeight / 2 + 0.5);
         continue;
       }
+      const badgeCount = anchorsRef.current.byRow.get(i)?.comments.length ?? 0;
+      const dimmed = rowDimmed(row);
+      const baseAlpha = ctx.globalAlpha;
+      if (dimmed) ctx.globalAlpha = 0.45;
       if (m.splitMid > 0 && row.right) {
         // Side-by-side: old column left of the divider, new column right
         // of it. Each half is fixed-width; long cells wrap inside it, so the
@@ -555,34 +613,44 @@ const CanvasDiffViewInner = memo(function CanvasDiffViewInner({
           if (leftSegs[k]) paintCode(ctx, row, row.text, codeX, cw, lineY, scrollX, w, undefined, leftSegs[k]);
           if (cell && rightSegs[k]) paintCode(ctx, row, rightText, rightCodeX, cw, lineY, scrollX, w, cell, rightSegs[k]);
         }
+        if (badgeCount > 0) {
+          const badgeX =
+            row.right.kind !== "empty"
+              ? rightGutterX + COMMENT_BADGE_LEFT - scrollX
+              : COMMENT_BADGE_LEFT - scrollX;
+          paintCommentBadge(badgeCount, badgeX, y, lineHeight);
+        }
+        ctx.globalAlpha = baseAlpha;
         continue;
       }
+      // Tints cover every visual line of a wrapped row.
+      const rowH = rowHeightOf(m, i);
       if (row.kind !== "ctx") {
         const add = row.kind === "add";
         ctx.fillStyle = add ? COLORS.addBg : COLORS.delBg;
-        ctx.fillRect(0, y, w, lineHeight);
+        ctx.fillRect(0, y, w, rowH);
         ctx.fillStyle = add ? COLORS.addBar : COLORS.delBar;
-        ctx.fillRect(0, y, 2, lineHeight);
+        ctx.fillRect(0, y, 2, rowH);
       }
       // selection tints (under the text, like the old row classes)
       if (row.newNo > 0 && flaggedRef.current.has(row.newNo)) {
         ctx.fillStyle = "rgba(239, 189, 107, 0.18)";
-        ctx.fillRect(0, y, w, lineHeight);
+        ctx.fillRect(0, y, w, rowH);
         ctx.fillStyle = "#efbd6b";
-        ctx.fillRect(0, y, 3, lineHeight);
+        ctx.fillRect(0, y, 3, rowH);
       }
       if (ranges.length > 0 && rowInRanges(row, ranges)) {
         ctx.fillStyle = COLORS.threadTint;
-        ctx.fillRect(0, y, w, lineHeight);
+        ctx.fillRect(0, y, w, rowH);
       }
       if (i === selRange.cursor) {
         ctx.fillStyle = COLORS.cursorTint;
-        ctx.fillRect(0, y, w, lineHeight);
+        ctx.fillRect(0, y, w, rowH);
         ctx.fillStyle = COLORS.cursorBar;
-        ctx.fillRect(0, y, 2, lineHeight);
+        ctx.fillRect(0, y, 2, rowH);
       } else if (i >= selRange.lo && i <= selRange.hi) {
         ctx.fillStyle = COLORS.rangeTint;
-        ctx.fillRect(0, y, w, lineHeight);
+        ctx.fillRect(0, y, w, rowH);
       }
       // gutter: old no, new no, +/-/space marker
       ctx.font = NUM_FONT;
@@ -605,10 +673,16 @@ const CanvasDiffViewInner = memo(function CanvasDiffViewInner({
         }
       }
       // code: token runs when highlighting is available, plain mono while
-      // the gpu parse is in flight. Native horizontal pan shows full lines.
+      // the gpu parse is in flight. One wrapped segment per visual line.
       if (row.text) {
-        paintCode(ctx, row, row.text, codeX, cw, y, scrollX, w);
+        wrapSegments(row.text, m.leftCols).forEach((seg, k) =>
+          paintCode(ctx, row, row.text, codeX, cw, y + k * m.lineHeight, scrollX, w, undefined, seg),
+        );
       }
+      if (badgeCount > 0) {
+        paintCommentBadge(badgeCount, COMMENT_BADGE_LEFT - scrollX, y, lineHeight);
+      }
+      ctx.globalAlpha = baseAlpha;
     }
 
     // keyboard-jump flash (summaries rail → line)
@@ -681,6 +755,15 @@ const CanvasDiffViewInner = memo(function CanvasDiffViewInner({
     schedulePaint();
   }, [selection, schedulePaint]);
 
+  // Comment anchors feed the gutter count badges; focused card rows feed
+  // the dimming state. Repaint when either prop moves.
+  useEffect(() => {
+    schedulePaint();
+  }, [anchors, schedulePaint]);
+  useEffect(() => {
+    schedulePaint();
+  }, [cardRows, schedulePaint]);
+
   const jumpToLine = useCallback(
     (line: number, mode: JumpMode = "center") => {
       const m = metricsRef.current;
@@ -731,7 +814,12 @@ const CanvasDiffViewInner = memo(function CanvasDiffViewInner({
         targetVirtual = rowTop + rowHeightOf(m, row) / 2 - viewportH / 2;
       }
       const targetScroll = scrollOffsetForVirtual(vm, targetVirtual);
-      h.scrollTop += sRect.top - hRect.top + targetScroll;
+      // Scroll offset: a centred line still keeps room above it, clear of the
+      // sticky toolbar, when it sits too near the top of its file to centre.
+      const room = (h.querySelector<HTMLElement>("[data-lr-toolbar]")?.offsetHeight ?? 0) + SCROLL_OFFSET;
+      const above = rowTop - virtualOffset(vm, targetScroll);
+      const short = mode === "center" ? Math.max(0, room - above) : 0;
+      h.scrollTo({ top: h.scrollTop + sRect.top - hRect.top + targetScroll - short, behavior: scrollBehavior() });
       flashRef.current = { row, until: Date.now() + 1500 };
       schedulePaint();
       window.setTimeout(() => {

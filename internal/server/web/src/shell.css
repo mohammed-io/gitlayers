@@ -195,6 +195,13 @@
     padding-right: 0.25rem;
   }
 }
+/* Narrow phones: the mark alone, so Stale and Submit both fit the header. */
+@media (max-width: 419px) {
+  .lr-header .lr-brand-wordmark {
+    display: none;
+  }
+}
+
 @media (hover: hover) {
   [data-commentable="true"]:hover::before {
     content: "+";

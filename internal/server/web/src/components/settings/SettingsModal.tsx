@@ -1,3 +1,4 @@
+import { appLocation, subscribeLocation } from "../../lib/location";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   SETTINGS_TABS,
@@ -174,12 +175,7 @@ function Panel({ tab }: { tab: SettingsTab }) {
   );
 }
 
-const subscribeHash = (onChange: () => void) => {
-  window.addEventListener("hashchange", onChange);
-  return () => window.removeEventListener("hashchange", onChange);
-};
-
 export default function SettingsModal() {
-  const tab = useSyncExternalStore(subscribeHash, () => splitSettings(window.location.hash).tab);
+  const tab = useSyncExternalStore(subscribeLocation, () => splitSettings(appLocation()).tab);
   return tab ? <Panel tab={tab} /> : null;
 }

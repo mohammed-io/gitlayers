@@ -4,11 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"go.laravel.com/validation"
+	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -467,9 +467,73 @@ type pullOpenRequest struct {
 	URL string `json:"url"`
 }
 
-func decodePullJSON(r *http.Request, dst any) error {
-	dec := json.NewDecoder(io.LimitReader(r.Body, pullMaxRequestBodyBytes))
-	if err := dec.Decode(dst); err != nil {
+type pullStateRule struct{}
+
+func (pullStateRule) Implicit() bool { return true }
+
+func (pullStateRule) Validate(_ context.Context, f validation.Field) error {
+	state, _ := f.Value.(string)
+	state = strings.ToLower(strings.TrimSpace(state))
+	if state == "" {
+		state = "open"
+	}
+	if state != "open" && state != "closed" && state != "all" {
+		return f.Fail("state must be open, closed, or all")
+	}
+	return nil
+}
+
+type pullScopeRule struct {
+	targetKind string
+}
+
+func (pullScopeRule) Implicit() bool { return true }
+
+func (r pullScopeRule) Validate(_ context.Context, f validation.Field) error {
+	scope, _ := f.Value.(string)
+	if _, err := pullScopeQualifier(scope); err != nil {
+		return f.Fail(err.Error())
+	}
+	if r.targetKind == "stacks" && strings.TrimSpace(scope) != "" {
+		return f.Fail("scope applies to pull request lists only")
+	}
+	return nil
+}
+
+func validatePullResolveRequest(ctx context.Context, req *pullResolveRequest, targetKind string) error {
+	failure, err := validateBoundFields(ctx, req, rule.Field(&req.State, pullStateRule{}))
+	if err != nil {
+		return err
+	}
+	if failure != nil {
+		return newPullClientError(http.StatusBadRequest, "invalid_state", failure.Messages[0])
+	}
+	failure, err = validateBoundFields(ctx, req,
+		rule.Field(&req.Page, nonNegativeIntRule{message: "page must be >= 1 and perPage must be between 1 and 100"}),
+		rule.Field(&req.PerPage, intRangeRule{
+			min:     0,
+			max:     pullMaxPerPage,
+			message: "page must be >= 1 and perPage must be between 1 and 100",
+		}),
+	)
+	if err != nil {
+		return err
+	}
+	if failure != nil {
+		return newPullClientError(http.StatusBadRequest, "invalid_pagination", failure.Messages[0])
+	}
+	failure, err = validateBoundFields(ctx, req, rule.Field(&req.Scope, pullScopeRule{targetKind: targetKind}))
+	if err != nil {
+		return err
+	}
+	if failure != nil {
+		return newPullClientError(http.StatusBadRequest, "invalid_scope", failure.Messages[0])
+	}
+	return nil
+}
+
+func decodePullJSON(r *web.Request, dst any) error {
+	if err := bindJSON(r, pullMaxRequestBodyBytes, dst); err != nil {
 		return newPullClientError(http.StatusBadRequest, "bad_request", "invalid JSON body: "+err.Error())
 	}
 	return nil
@@ -518,7 +582,7 @@ func normalizeListOptions(opts PullListOptions, defaultState string) PullListOpt
 
 func (s *Server) handlePullResolve(r *web.Request) *web.Response {
 	var req pullResolveRequest
-	if err := decodePullJSON(r.Request, &req); err != nil {
+	if err := decodePullJSON(r, &req); err != nil {
 		return writePullError(err)
 	}
 	target, err := parsePullTarget(req.URL)
@@ -531,21 +595,12 @@ func (s *Server) handlePullResolve(r *web.Request) *web.Response {
 	}
 	switch target.Kind {
 	case "pulls", "stacks":
+		if err := validatePullResolveRequest(r.Context(), &req, target.Kind); err != nil {
+			return writePullError(err)
+		}
 		state := strings.ToLower(strings.TrimSpace(req.State))
 		if state == "" {
 			state = "open"
-		}
-		if state != "open" && state != "closed" && state != "all" {
-			return writePullError(newPullClientError(http.StatusBadRequest, "invalid_state", "state must be open, closed, or all"))
-		}
-		if req.Page < 0 || req.PerPage < 0 || req.PerPage > pullMaxPerPage {
-			return writePullError(newPullClientError(http.StatusBadRequest, "invalid_pagination", "page must be >= 1 and perPage must be between 1 and 100"))
-		}
-		if _, err := pullScopeQualifier(req.Scope); err != nil {
-			return writePullError(err)
-		}
-		if target.Kind == "stacks" && strings.TrimSpace(req.Scope) != "" {
-			return writePullError(newPullClientError(http.StatusBadRequest, "invalid_scope", "scope applies to pull request lists only"))
 		}
 		opts := normalizeListOptions(PullListOptions{State: state, Page: req.Page, PerPage: req.PerPage}, "open")
 		result, err := resolvePullRepo(r.Context(), provider, target, opts, req.Scope)
@@ -941,7 +996,7 @@ func pullErrorMessage(err error) string {
 
 func (s *Server) handlePullOpen(r *web.Request) *web.Response {
 	var req pullOpenRequest
-	if err := decodePullJSON(r.Request, &req); err != nil {
+	if err := decodePullJSON(r, &req); err != nil {
 		return writePullError(err)
 	}
 	target, err := parsePullTarget(req.URL)

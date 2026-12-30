@@ -4,8 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
+	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 	"net/http"
 	"regexp"
@@ -651,11 +651,11 @@ func (s *Server) projectSetHunkDecision(r *web.Request) *web.Response {
 		Decision string `json:"decision"`
 		Comment  string `json:"comment"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := validateJSON(r, 0, &req, rule.Field(&req.Decision, allowedStringsRule{
+		message: "decision must be approve or reject",
+		allowed: []string{"approve", "reject"},
+	})); err != nil {
 		return errorResponse(http.StatusBadRequest, err)
-	}
-	if req.Decision != "approve" && req.Decision != "reject" {
-		return errorResponse(http.StatusBadRequest, errors.New("decision must be approve or reject"))
 	}
 
 	existing, _ := s.store.db.GetHunkDecision(row.ID, hunkID)
@@ -761,15 +761,12 @@ func (s *Server) projectAskHunkQuestion(r *web.Request) *web.Response {
 		Question string `json:"question"`
 		Body     string `json:"body"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := validateJSON(r, 0, &req, rule.Field(&req.Question, hunkQuestionRule{})); err != nil {
 		return errorResponse(http.StatusBadRequest, err)
 	}
 	text := strings.TrimSpace(req.Question)
 	if text == "" {
 		text = strings.TrimSpace(req.Body)
-	}
-	if text == "" {
-		return errorResponse(http.StatusBadRequest, errors.New("question is required"))
 	}
 	created, err := s.createExplanationRequest(projectID, row.ID, h.filePath, h.start, h.end, hunkID, text, time.Now().UTC())
 	if err != nil {

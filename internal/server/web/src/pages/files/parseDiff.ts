@@ -8,14 +8,14 @@ import type { DiffRow, DiffSection } from "../../types";
 
 const CONTEXT_RUN = 8;
 
-interface ParsedRow {
+export interface ParsedRow {
   kind: "ctx" | "add" | "del";
   oldNo: number;
   newNo: number;
   text: string;
 }
 
-interface ParsedHunk {
+export interface ParsedHunk {
   oldStart: number;
   oldCount: number;
   newStart: number;
@@ -25,7 +25,7 @@ interface ParsedHunk {
 
 const HUNK_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
-function parseHunks(diff: string): ParsedHunk[] {
+export function parseHunks(diff: string): ParsedHunk[] {
   const hunks: ParsedHunk[] = [];
   let cur: ParsedHunk | null = null;
   let oldNo = 0;

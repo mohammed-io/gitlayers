@@ -47,6 +47,11 @@ Use modest corner radii on inputs and threads. Circular controls denote decision
 - Show signed additions and deletions for each layer. Mark reviewed items with a check. Keep outstanding comments distinct from findings.
 - Place a single composer immediately after the selected range. Show the range explicitly. Preserve native scrolling and selectable code.
 - Swipe review: always-visible exit above, reject, optional comment and approve below. Protect vertical scrolling and horizontal code panning from accidental decisions. Support keyboard, undo, safe areas and reduced motion.
+- Swipe review shows surrounding code dimmed around the card's hunk. The AI explanation lives in a compact bar under the code and opens as a floating, scrollable panel over the code without pushing the layout. Comment counts are small lavender badges at the start of the line gutter.
+- Page header actions sit on the title row. A state action such as "Review latest" is one small outlined button, with no sentence beside it; the reason lives in its tooltip and the Stale badge.
+- Controls share one spec (`control`, `quietControl`, `segment` in `ui/kit.tsx`): 32px tall on desktop and 44px for touch, 6px radius, 12px text, 13–16px icons, `ink-600` border. Segmented groups have the same outer height. Gaps between controls are 8px.
+- The primary action is mint: outlined on desktop, filled on phones. Lavender tint marks generating into an empty state.
+- The layer page's header, toolbar and Diagrams tab share one side gutter: 12px on phones, 16px from `sm`.
 - Explain the impact and the specific decision requiring human judgment. Keep evidence separate from inference. Focus graphs on relevant relationships and avoid crossing labels.
 
 ## Do's and Don'ts

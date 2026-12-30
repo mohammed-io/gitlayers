@@ -66,9 +66,9 @@ func (DescribePass) Run(ctx context.Context, env passEnv) error {
 	results := p.runBatches(ctx, runner, PassDescribe, []batchTask{{
 		Label: "whole change",
 		Prompt: func() (string, error) {
-			return withFileRefNotice(runner, renderRunPrompt(runner, st, describePrompt, map[string]string{
+			return withFileRefNotice(runner, p.addressed(PassDescribe, renderRunPrompt(runner, st, describePrompt, map[string]string{
 				"__DESCRIBE_CONTEXT__": descInline,
-			}, promptReadFiles(runner, descRead)...), descRead), nil
+			}, promptReadFiles(runner, descRead)...)), descRead), nil
 		},
 		Decode: func(out string) (string, error) {
 			body, err := extractJSON(out)

@@ -85,8 +85,8 @@ A second backend on another port stays paired with its own vite:
 `LETSREVIEW_ADDR=http://127.0.0.1:55599 npm run dev` (vite on :55598).
 
 Opening a project in dev: either take the URL the Go process prints
-(`http://127.0.0.1:55492/#/project/<id>/overview`) and swap the port to
-the vite one (`http://127.0.0.1:55491/#/project/<id>/overview`) — the
+(`http://127.0.0.1:55492//project/<id>/overview`) and swap the port to
+the vite one (`http://127.0.0.1:55491//project/<id>/overview`) — the
 hash route (project + page) is the same on both servers — or let the
 wrapper do it:
 
@@ -104,7 +104,7 @@ vite proxy (vite port = API port minus one), and `LETSREVIEW_NO_OPEN=1`
 prints the URL instead of opening a browser.
 
 The bare vite URL (`http://127.0.0.1:55491/`) also works: the API probe
-reaches Go through the proxy and redirects to the `#/projects` list to
+reaches Go through the proxy and redirects to the `/projects` list to
 pick one.
 
 #### MCP playground
@@ -152,7 +152,7 @@ Example output:
 
   Repo    ~/code/my-repo
   Branch  main
-  Review  http://127.0.0.1:55492/#/project/89a35363ec8de7131a16c2ed7419999a/overview
+  Review  http://127.0.0.1:55492//project/89a35363ec8de7131a16c2ed7419999a/overview
 
   ✓ Layering        32s
   ✓ Security        1m1s
@@ -184,7 +184,7 @@ The v0.1.0 name, `letsreview desktop`, still works.
 
 Shows the same web UI as the browser in a native window (Wails v3, WebKit on macOS). It accepts every flag of `letsreview <repo>` (`--addr`, `--db`, `--generate-layers`, the harness flags, …) and follows the same runtime model:
 
-- If no server owns the address, the process starts one. The window loads `http://<addr>/#/project/<id>/overview`.
+- If no server owns the address, the process starts one. The window loads `http://<addr>//project/<id>/overview`.
 - If a server already owns the address, the process joins it as a project and heartbeats until the window closes. Closing a joining window does not stop the other server; the project expires on the server after its heartbeats stop.
 - Closing the window of the process that owns the server shuts that server down gracefully (pipelines are cancelled, the store closes, the pid entry is removed). Ctrl-C or SIGTERM closes the window the same way.
 - The server keeps its guarantees: loopback-only binding (non-loopback needs `--allow-remote`), the Host/Origin guard, and the SSE status stream. The window is a WebView pointed at that server, not a separate process with its own origin rules.
@@ -795,7 +795,9 @@ Checks, in order:
   `LETSREVIEW_DB` > `~/.letsreview/letsreview-v2.db`) and closes it again.
   A successful open means the schema is migrated; the check also reports
   the single-owner lock state (a database held by a running server fails
-  with the holder's pid and the join hint) and the file size.
+  with the holder's pid and the join hint) and the file size. Like any
+  `Open`, it moves a pre-Laravel database aside and errors on a file that is
+  not a letsreview database or is newer than known.
 - **harness `agy`/`codex`/…** — one line per distinct harness the
   configuration can put on a pass, including second-opinion pairs
   (labeled `second opinion`): `exec.LookPath` plus, when the binary
@@ -935,6 +937,12 @@ timeout   = "30m"
 # [harness.review]
 # enabled = false
 
+# for_engineer adds "explain for a new engineer" writing rules to a step.
+# Absent means on for layers, describe and diagrams, off for security and
+# review.
+# [harness.security]
+# for_engineer = true
+
 # Corroborating second-opinion models for the security and review passes.
 # mode: auto runs a second opinion only when a pass warrants corroboration;
 # always forces it on every run. Pairs must be complete or not set at all.
@@ -960,6 +968,7 @@ Key reference:
 | `harness.reasoning` | all five passes | Reasoning effort; empty means the harness default. Validated per harness like `--reasoning`. |
 | `harness.timeout` | all five passes | Per-pass bound as a Go duration (`"30m"`). Invalid durations are rejected. |
 | `harness.layers` / `harness.describe` / `harness.security` / `harness.review` / `harness.diagrams` | one pass each | Optional per-pass `name` / `model` / `reasoning` overrides of the shared values. A config-set harness shows up in the pass timings, the UI pipeline states, and the generated artifacts. |
+| `harness.<step>.for_engineer` | one pass each | `true` / `false`. Whether the step's text is written for a new engineer. Default: on for `layers`, `describe`, `diagrams`; off for `security`, `review`. Hunk explanations follow `describe`. Also the **Explain for a new engineer** checkbox under each step's model in Settings. It is a request to the model and is not checked. |
 | `harness.providers.<id>` | provider defaults | `<id>` is `agy`, `opencode`, `codex` or `claude`. Keys: `model` and `reasoning` (the provider's default), then one key per step (`layers`, `describe`, `security`, `review`, `diagrams`) holding that step's model, with its effort in `<step>_reasoning`. Used when a step names that provider (see Model settings). |
 | `second_opinion.mode` | corroborating passes | `auto` / `always` / `off` (default `off`), same values as `--second-opinion` / `SECOND_OPINION`. `auto` corroborates only when a pass warrants it; `always` forces every run. |
 | `second_opinion.security` / `second_opinion.review` | security / review corroboration | Nested `name` / `model` pairs (same shape as the `harness.<pass>` tables), same pairing rule as the flags: configure both or neither. |
@@ -1032,7 +1041,7 @@ branch has no run yet; see "Automatic generation".
 Then it prints a project-scoped URL:
 
 ```txt
-http://127.0.0.1:55492/#/project/<project-id>/overview
+http://127.0.0.1:55492//project/<project-id>/overview
 ```
 
 That lets multiple repos be open in same UI server.
@@ -1040,8 +1049,8 @@ That lets multiple repos be open in same UI server.
 Project IDs are MD5 hashes of absolute repo paths.
 
 There is no default project. Every review lives under its own
-`#/project/<id>/…` route; the bare URL `http://127.0.0.1:55492/` shows the
-projects list (`#/projects`) with every registered project, its live/waiting
+`/project/<id>/…` route; the bare URL `http://127.0.0.1:55492/` shows the
+projects list (`/projects`) with every registered project, its live/waiting
 state, review pipeline progress, changed-file and finding counts, and a close
 action. The list refreshes progress in the background; unavailable counts show
 as dashes rather than zero. A stale pipeline is labeled as an earlier review.
@@ -1053,7 +1062,8 @@ while the change stack loads.
 - Each CLI process (owner and joiners) heartbeats its project every 10s via
   `POST /api/projects/{projectID}/heartbeat`.
 - The server expires projects whose last heartbeat is older than 45s
-  (dead CLI processes disappear from the list on their own).
+  (dead CLI processes disappear from the list on their own); a scheduled
+  sweep checks every 15s (Laravel's scheduler runs the sweep task).
 - MCP-owned projects are pinned and never expire (no CLI process backs them).
 - `DELETE /api/projects/{projectID}` closes a project from the UI: its
   sessions and comments are deleted from the store and the owning CLI process
@@ -1074,7 +1084,7 @@ GET /api/projects/{projectID}/change-stack/overview
 GET /api/projects/{projectID}/change-stack/revision
 GET /api/projects/{projectID}/change-stack/layers/{layerID}
 GET /api/projects/{projectID}/change-stack/files
-GET /api/projects/{projectID}/change-stack/files/{path}
+GET /api/projects/{projectID}/change-stack/files/{path}[?context=N]
 ```
 
 Behavior:
@@ -1192,6 +1202,48 @@ active (2-second polling otherwise — see "Pipeline status stream" below):
   project with no run at all, or a retry with no pass or `layers`, starts a
   new run. Passes that were `running` when the process died come back
   `failed` so they can be retried.
+- retrying `layers` when the review is stale and nothing is running (**Review
+  latest changes** / **Regenerate review**) starts a new run on the current
+  code with the current Generation settings, so newly enabled steps run too
+- the Diagrams step draws two kinds of diagram from one prompt: sequence
+  diagrams and, when a layer changes what a person sees, up to 3 low-fi
+  **screens** (usually one). Both are optional: a layer gets them only when a
+  picture helps. Each screen says in a sentence what is new and highlights it;
+  an arrow appears only for an action with a result worth seeing, never for
+  navigation, and runs from the button that triggers it. Hovering a label shows its `file:line`; a label not found in the
+  layer's files is red, and example values are italic. The layout is
+  approximate.
+- each sequence diagram has a note saying what behaves differently now, and
+  starts changed steps with "Now"
+- every prompt asks for plain writing (short sentences, everyday words, the
+  project's own terms, a Flesch reading ease of 65 or higher). Each layer also
+  gets a past-tense description and a separate **check**: one thing in it that
+  could break. The check shows under the description with a warning icon, on
+  the layer page and in swipe review. Layers generated before this have none.
+  Steps with **Explain for a new engineer** on
+  also ask for the product's own names and for every change to be covered. This is a
+  request to the model; the answer is not scored or rejected on it. The
+  button's draw also sends the start of the repository's README for context
+- a layer's **Diagrams** tab has **Generate diagram for this layer** (or
+  **Redraw this layer**). It asks the Diagrams step's tool about that layer's
+  diff only, without rerunning other steps or other layers, even when the
+  Diagrams step is switched off. A layer with no handoff to draw keeps what it
+  had and says so. A later run of the Diagrams or a review step replaces these.
+  The request answers `409` while a review is running or before any review has
+  run, and `413` when the layer's diff is over 300 KiB. It forks the run's
+  Layering session when the tool advertises ACP fork and Layering ran with the
+  same tool, model and effort as Diagrams (the finished run's directory is
+  recreated empty for the call, then removed); otherwise a fresh session runs.
+  The request has no server time limit; the AI answer is limited to 10 minutes.
+  A started draw keeps running if you leave or reload the page, and the button
+  still reads **Drawing this layer…** when you return. A second `POST` for the
+  same layer meanwhile answers `409`, and
+  `GET .../change-stack/layers/{id}/diagrams` answers
+  `{"drawing": bool, "count"?: n, "error"?: "…"}` for the latest draw. This
+  state is held in memory, so a server restart stops the draw and forgets it
+- layer contents are passed by file reference to tools that can read staged
+  files (claude, agy): the prompt carries paths, never the diff. Codex and
+  opencode cannot read them, so their prompts carry the records inline
 - the CLI prints the same per-pass timings after `letsreview layers`
 
 API (default and project-scoped forms):
@@ -1247,7 +1299,7 @@ are not sent to any model step.
 ### Pass lifecycle (state machine)
 
 Every pass of a run also has an explicit lifecycle, persisted per run in
-`pipeline_pass_states` (migration 0008). Each snapshot pass and each SSE
+`pipeline_pass_states`. Each snapshot pass and each SSE
 pass event carries it next to the unchanged `status`:
 
 ```txt
@@ -1271,7 +1323,9 @@ failed | completed → starting     (a retry re-enters the attempt)
   response's follow-up snapshot. That covers a named pass (its own pass),
   an empty retry that resumes the tail (the first unfinished pass), and a
   fresh Generate (layers). The reservation is ended by the run: a pass that
-  never got to start is failed with the reason the run ended.
+  never got to start is failed with the reason the run ended. While the run
+  is live, that reserved pass and `overall` also read `running`, so the UI
+  shows loading from the first response instead of the previous outcome.
 - **Stalls**: a `starting` pass whose heartbeat is older than 15s has no
   live owner. The snapshot marks it `stalled: true` on its pass entry while
   that holds. A watchdog (every 2s, also running right after boot) fails a
@@ -1484,7 +1538,7 @@ numbers and the ranges are always exact.
 
 ## Security Blast Radius
 
-`#/project/<id>/blast-radius` maps changed components alongside upstream
+`/project/<id>/blast-radius` maps changed components alongside upstream
 dependencies, downstream consumers, and potentially impacted files. It keeps
 security findings next to the graph so a finding can be traced to its path.
 
@@ -1547,7 +1601,7 @@ Example request:
 
 Session diffs are snapshots. The browser uses `POST /api/projects/{projectID}/sessions`
 with `{"mode":"stack"}` to match the active working-tree or `--base`
-comparison. **Review latest changes** starts a fresh snapshot when the diff
+comparison. **Review latest** (a small button on the title row) starts a fresh snapshot when the diff
 changes. Decisions carry forward only for identical hunk IDs in the latest
 matching project, branch and comparison. Comments stay on their original review.
 
@@ -1557,6 +1611,12 @@ Layers show product additions/deletions separately from test lines. Product
 counts exclude test lines. Expand the layer description for the intended
 outcome and follow a human-review link to inspect sensitive changes. The
 Hunks rail follows the active code and supports questions for the agent.
+A hunk you choose stays selected until you scroll the code yourself, and jumps
+scroll smoothly unless reduced motion is on.
+A hunk without a summary has an **Explain** button. It asks for a one-sentence
+explanation on the Summaries session and shows it on that hunk's card.
+The question box sits under the rail for the selected hunk; each question and
+its answer show on that hunk's card.
 In Diagrams, select a numbered step to highlight sender and recipient, zoom
 or fit the drawing, or use **Read as steps** for a phone-friendly transcript.
 
@@ -1570,6 +1630,28 @@ Back also works from the summary. Undo restores the prior
 decision. Exit at the top; Continue review returns to undecided hunks.
 At the end you can start the next layer. Decisions alone do not submit feedback.
 
+Each hunk shows about eight surrounding context lines on each side, dimmed so
+the card's own lines and hunk stand out; neighbouring hunks' changes stay
+dimmed. The wider context comes from the single-file endpoint with
+`?context=24` and falls back to the card's original hunk if the fetch fails or
+the line numbers moved. Hunk decisions still match the original card header.
+
+The AI explanation sits in a compact fixed-height bar directly under the code:
+one clamped line with a **Needs human review** marker and risk count when
+present. Tap the bar to open a scrollable floating panel over the code with
+the full explanation, checks, risks and the question thread. It does not
+reflow the layout and closes on Escape, an outside tap or a card change; focus
+moves into the panel and back to the bar.
+
+Line comments work on the swipe canvas too: tap a changed line or drag across a
+range to open the composer under that line. Saved comments render inline under
+their lines (never duplicated) with Resolve / Send to agent actions, and every
+diff view paints a small count badge at the start of the gutter for lines that
+already carry comments. Escape closes an open composer before closing the
+explanation panel or exiting the dialog, and keyboard shortcuts never fire
+while typing in a field. The footer Comment button and reject-with-comment
+flow remain available.
+
 ## Diff Rendering
 
 Diffs render on a virtualized `<canvas>` — one per file card — inside the
@@ -1578,9 +1660,13 @@ files view and layer files view. There is no DOM row renderer anymore.
 - only the visible rows are painted; the scroll height accounts for row
   positions and inline discussions. Extremely tall diffs use scaled offsets.
 - each row shows old + new line numbers and a `+` / `−` / space marker;
-  additions and deletions are tinted. Pan long lines horizontally within
-  the file. Subtle semibold text calls attention to possible state writes,
+  additions and deletions are tinted. Long lines wrap onto the next line, so
+  a diff never scrolls sideways. Subtle semibold text calls attention to possible state writes,
   credentials, security checks and outgoing data. These are heuristic cues.
+- a small lavender count badge at the left edge of the gutter on every
+  commented line shows how many comments sit there (unified and split); the
+  left gutter padding reserves space so line numbers stay uncovered. Swipe
+  review dims rows outside the card's own hunk via an optional row-key set.
 - **side-by-side (split) layout** (QALAMIO-51): the Unified/Split toggle in
   the layer files toolbar (and above the Files page list) switches the
   canvas to two code columns that split the card exactly 50/50 (divider at
@@ -1614,7 +1700,7 @@ files view and layer files view. There is no DOM row renderer anymore.
   between anchor and cursor
 - a dev-only fixture renders a synthetic 50k-line diff without a server:
   add `?bigdiff` (or `?bigdiff=<rows>`) to the hash of the files view, e.g.
-  `#/project/<projectID>/files?bigdiff`
+  `/project/<projectID>/files?bigdiff`
 - **"Should be git ignored" alert layer**: files that match the repo's own
   ignore rules despite being tracked (exact, via `git check-ignore
   --no-index`), well-known generated-artifact patterns heuristically
@@ -1635,24 +1721,24 @@ files view and layer files view. There is no DOM row renderer anymore.
 Hash routes carry the project ID so a review URL is shareable:
 
 ```txt
-#/projects                                       (projects list — the bare URL)
-#/project/<projectID>/overview
-#/project/<projectID>/blast-radius
-#/project/<projectID>/layers/<n>                 (files view, all files)
-#/project/<projectID>/layers/<n>?view=diagrams   (sequence diagrams)
-#/project/<projectID>/layers/<n>?view=files&file=<path>   (file tree + one diff)
-#/project/<projectID>/files[?file=<path>]        (flat all-files view — every changed file across layers, layer-independent)
-#/project/<projectID>/comments                   (all reviewer comments + submit review)
-#/project/<projectID>/history                    (submitted review history, in the review database)
+/projects                                       (projects list — the bare URL)
+/project/<projectID>/overview
+/project/<projectID>/blast-radius
+/project/<projectID>/layers/<n>                 (files view, all files)
+/project/<projectID>/layers/<n>?view=diagrams   (sequence diagrams)
+/project/<projectID>/layers/<n>?view=files&file=<path>   (file tree + one diff)
+/project/<projectID>/files[?file=<path>]        (flat all-files view — every changed file across layers, layer-independent)
+/project/<projectID>/comments                   (all reviewer comments + submit review)
+/project/<projectID>/history                    (submitted review history, in the review database)
 ```
 
 There is no default project. Project-less review URLs (`#/overview`,
 `#/layers/1`) exist only in static demo preview without a server; with a
-server they redirect to `#/projects`. The projects list is also where a
+server they redirect to `/projects`. The projects list is also where a
 project can be closed (deregistered) — its sessions and comments are deleted
 from the store and the owning CLI process exits on its next heartbeat. If the
 project behind an open tab is closed or expires, the UI bounces to
-`#/projects`.
+`/projects`.
 
 ## Keyboard Navigation
 
@@ -2097,7 +2183,7 @@ what will run:
 {
   "status": "started",
   "sessionId": "...",
-  "url": "http://127.0.0.1:55492/#/project/<id>/overview",
+  "url": "http://127.0.0.1:55492//project/<id>/overview",
   "projectID": "...",
   "files": 3,
   "summary": "...",
@@ -2371,7 +2457,8 @@ Recommended agent flow:
   Each `steps.<step>` carries `disabled` (boolean, default `false`) for
   describe, security, review and diagrams; `disabled: true` on `layers` is
   `400`. It maps to `[harness.<step>] enabled = false` (the key is removed
-  when enabled) and applies to the next run.
+  when enabled) and applies to the next run. An optional `forEngineer`
+  (boolean) maps to `for_engineer`; leave it out for the step's default.
   Protected by the same Host/Origin guard as every mutating route.
 - `GET /api/settings/models/{provider}` — model suggestions for `agy`,
   `opencode`, `codex` or `claude` as `{"models": [...]}`. Unknown providers
@@ -2380,8 +2467,8 @@ Recommended agent flow:
 ### GitHub reviews
 
 From Projects, enter a repository or pull request URL. Bookmark a list with
-`#/gh/owner/repo/pulls?q=is%3Aopen&page=2`, a stack with
-`#/gh/owner/repo/stacks` or a preview with `#/gh/owner/repo/pull/42`.
+`/gh/owner/repo/pulls?q=is%3Aopen&page=2`, a stack with
+`/gh/owner/repo/stacks` or a preview with `/gh/owner/repo/pull/42`.
 The browser distinguishes confirmed stacks from inferred branch chains.
 Open a pull request to review its snapshot, description, commits and layers
 in a separate project. Local suggestion writes are disabled for snapshots.
@@ -2483,9 +2570,10 @@ Change-stack endpoints (what the web UI uses):
 GET /api/projects/{projectID}/change-stack/overview
 GET /api/projects/{projectID}/change-stack/revision
 GET /api/projects/{projectID}/change-stack/layers/{layerID}
+POST /api/projects/{projectID}/change-stack/layers/{layerID}/diagrams  (draw that layer's diagrams only; answers {"count": n})
 GET /api/projects/{projectID}/change-stack/blast
 GET /api/projects/{projectID}/change-stack/files          (every file WITH its full diff, bulk-loaded once by the files view)
-GET /api/projects/{projectID}/change-stack/files/{path}  (one file with its full diff; fallback only)
+GET /api/projects/{projectID}/change-stack/files/{path}  (one file with its full diff; fallback only; optional ?context=N widens git context, N clamped 1..200)
 GET /api/projects/{projectID}/change-stack/pipeline
 GET /api/projects/{projectID}/change-stack/pipeline/log?pass=<name>  (captured agent stdout per pass)
 GET /api/projects/{projectID}/change-stack/pipeline/inputs?pass=<name>  (per-invocation inputs: prompt, command line, staged payloads)
@@ -2498,7 +2586,11 @@ GET /api/projects/{projectID}/reviews              (submitted review history, ne
 
 `overview` returns the whole stack view model: PR card, stats, summary,
 findings, pre-merge checks, security review, and summarized layers (sections
-dropped). `layers/{layerID}` returns one layer with full diff sections.
+dropped). `layers/{layerID}` returns one layer with full diff sections. The
+single-file endpoint accepts `?context=N` (clamped 1..200) to return that
+file's diff with wider git context; absent keeps the default 3 lines, an
+invalid value is `400`, and GitHub pull snapshots keep their stored diff
+because they cannot widen it.
 `blast` returns `{ stats, nodes, edges, securityConcerns }` for the
 Security blast-radius page. `pipeline` returns the generation state machine
 (`overall` plus per-pass status, harness, model, duration, error); `retry`
@@ -2615,9 +2707,10 @@ The server resolves the database file in this order:
 4. default: `~/.letsreview/letsreview-v2.db`
 
 The directory is created with `0700` and the file kept `0600`. The schema is
-created by one migration, `0001_init`, which runs the complete schema script
-`internal/store/schema.sql` through Laravel's migrator; re-opening an
-already-migrated database applies nothing.
+declared with Laravel's schema builder in the `0001_init` migration and
+applied by Laravel's migrator at `Open`; re-opening an already-migrated
+database applies nothing. A database from the pre-Laravel runner is moved
+aside and replaced by a fresh one (see [Upgrade path](#upgrade-path)).
 
 ### Restart behavior
 
@@ -2820,20 +2913,24 @@ left behind in the sidecar may name a dead process — that is harmless.
 
 ### Upgrade path
 
-The schema is one migration, `0001_init`, applied by the same `Open` that
-starts the server (or runs `sweep`/`prune`/`doctor`). It runs in a single
-transaction together with its `migrations` row, so a failure leaves no
-partial schema behind. Re-opening an
-already-migrated database applies nothing.
+The schema is defined by Laravel migrations using Laravel's schema builder
+(`0001_init`), applied by the same `Open` that starts the server (or runs
+`sweep`/`prune`/`doctor`). Each migration runs in a single transaction together
+with its `migrations` row, so a failure leaves no partial schema behind.
+Re-opening an already-migrated database applies nothing. The database is
+assumed fresh: there is no in-place schema upgrade from older layouts.
 
-A database written by letsreview up to `v0.0.7` is upgraded automatically the
-first time it is opened. The rows are copied into a new database with the
-current schema, which then takes its place; the original is kept next to it as
-`<name>.pre-upgrade-<time>`. If any row cannot be copied, the upgrade fails and
-the database stays as it was. The default database is
-`~/.letsreview/letsreview-v2.db`; when it does not exist yet, the history in the
-earlier default, `~/.letsreview/letsreview.db`, is copied into it and that file
-is left untouched. Stop an older letsreview server before upgrading.
+A database written by the pre-Laravel migration runner (it has app tables but
+no Laravel `migrations` table) is never modified or deleted. The first `Open`
+that acquires the single-owner lock renames the file and its `-wal`/`-shm`
+sidecars to `<name>.pre-laravel-<unix time>` (a collision gets a `-2`, `-3`, …
+suffix so nothing is overwritten), logs one line, and creates a fresh
+migrated database at the original path. If another process holds the lock the
+old database is left untouched; if the file is not a letsreview database, or
+records a migration newer than this binary knows, `Open` returns an error and
+leaves the file unchanged. The earlier default `~/.letsreview/letsreview.db`
+is no longer copied: this version uses `~/.letsreview/letsreview-v2.db` and
+leaves the old file alone. Stop an older letsreview server before upgrading.
 
 Connections run with `synchronous=NORMAL` in WAL mode: commits survive a
 crash of the application, and only a power loss can drop the most recent
@@ -2870,7 +2967,8 @@ Both deletion CLIs are dry-run by default (`--live` writes), and
 - **`letsreview doctor`** — one PASS/FAIL line per check with a fix hint:
   config, database, harnesses, server, environment
   ([details](#letsreview-doctor)). Exits `0` only when every check passes,
-  `1` otherwise. The database check doubles as the upgrade check above.
+  `1` otherwise. The database check opens the same migrated store described
+  under [Upgrade path](#upgrade-path).
 - **`letsreview status`** — read-only summary of the running server: the
   server version, then per project the registered path, state
   (`active`/`stale`/`pinned`), branch rows with last-seen times, the
@@ -3053,7 +3151,8 @@ working-tree changes, or review a `--base` range
 
 ### `Stale` badge on a review
 
-The header and comments page show an orange `Stale` badge when the
+The top of the sidebar (the header on phones) and the comments page show an
+orange `Stale` badge when the
 session's output no longer matches the project's live state — hover for
 the reason:
 
@@ -3095,3 +3194,12 @@ Before release/build:
 ```sh
 GOCACHE=/private/tmp/letsreview-gocache go build .
 ```
+
+## Addresses
+
+Pages live at real paths. The `#` part of an address names a line to jump to,
+for example `/project/<id>/files?file=main.go#L12`. Links in the older
+`#/project/…` form are redirected.
+
+The layer toolbar collapses or expands a layer's test files and its other files
+separately. A file header shows a flask icon when every changed line in that file is a test.

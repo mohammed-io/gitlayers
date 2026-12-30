@@ -100,7 +100,7 @@ func TestDesktopWindowShowsServedProjectAndStopsServerOnClose(t *testing.T) {
 		t.Fatalf("app run: %v\n%s", err, out.String())
 	}
 
-	if !strings.HasPrefix(windowURL, "http://"+addr+"/#/project/") || !strings.HasSuffix(windowURL, "/overview") {
+	if !strings.HasPrefix(windowURL, "http://"+addr+"/project/") || !strings.HasSuffix(windowURL, "/overview") {
 		t.Fatalf("window must open the server's project UI, got %q", windowURL)
 	}
 	if pageStatus != http.StatusOK {

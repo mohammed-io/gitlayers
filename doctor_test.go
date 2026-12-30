@@ -444,3 +444,23 @@ func TestLogLevelEnvAndFlagTiers(t *testing.T) {
 		t.Fatalf("default level must emit info lines as JSON, got:\n%s", stderr)
 	}
 }
+
+// harnessVersion keeps only the trimmed first output line and caps it at 120
+// characters; a failed probe reports no version.
+func TestHarnessVersionShapesOutput(t *testing.T) {
+	long := strings.Repeat("v", 150)
+	t.Setenv("PATH", fakeBinDir(t, map[string]string{
+		"multiline": "#!/bin/sh\nprintf '  agy 1.2.3  \\nsecond line\\n'\n",
+		"longline":  "#!/bin/sh\necho '" + long + "'\n",
+		"failing":   "#!/bin/sh\necho 'failing 9.9'\nexit 3\n",
+	}))
+	if got := harnessVersion("multiline"); got != "agy 1.2.3" {
+		t.Fatalf("multiline version = %q", got)
+	}
+	if got := harnessVersion("longline"); got != long[:120] {
+		t.Fatalf("long version length = %d, want 120", len(got))
+	}
+	if got := harnessVersion("failing"); got != "" {
+		t.Fatalf("failing version = %q, want empty", got)
+	}
+}

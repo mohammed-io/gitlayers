@@ -1,4 +1,5 @@
 import { RetryButton } from "../components/PipelineStatus";
+import { isGenerating } from "../lib/pending-pass";
 import { useEffect, useRef, useState } from "react";
 import {
   formatDuration,
@@ -94,7 +95,7 @@ export default function PipelinePage({
                   active ? "bg-ink-700 text-txt-hi" : "text-txt-mid hover:bg-ink-800"
                 }`}
               >
-                {p.status === "running" ? (
+                {p.status === "running" || (p.status === "pending" && isGenerating(snapshot.overall)) ? (
                   <IconSpinner size={13} className="shrink-0 text-acc-blue" />
                 ) : p.status === "done" ? (
                   <IconCheckCircle size={13} className="shrink-0 text-acc-green" />

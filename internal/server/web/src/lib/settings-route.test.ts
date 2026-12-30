@@ -1,14 +1,22 @@
 // @ts-nocheck -- run with `node --test src/lib/settings-route.test.ts`
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { appLocation } from "./location.ts";
 import { OPEN_SETTINGS_EVENT, listenForOpenSettings, withSettings } from "./settings-route.ts";
 
-function withFakeWindow(hash: string, run: (win: { location: { hash: string } }) => void) {
-  const win = { location: { hash } };
+// The window holds a real path; `hash` reads it back as the route string.
+function withFakeWindow(route: string, run: (win: { location: { hash: string } }) => void) {
+  const at = { pathname: "/", search: "", hash: "" };
+  const go = (_state: unknown, _title: string, url: string) => {
+    const u = new URL(url, "http://x");
+    Object.assign(at, { pathname: u.pathname, search: u.search, hash: u.hash });
+  };
+  go(null, "", route.slice(1));
+  const fake = { location: at, history: { pushState: go, replaceState: go }, dispatchEvent: () => true };
   const previous = (globalThis as { window?: unknown }).window;
-  (globalThis as { window?: unknown }).window = win;
+  (globalThis as { window?: unknown }).window = fake;
   try {
-    run(win);
+    run({ location: { get hash() { return appLocation(); } } });
   } finally {
     (globalThis as { window?: unknown }).window = previous;
   }

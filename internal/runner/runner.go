@@ -425,6 +425,14 @@ func (m *Manager) Live(projectID string) *layergen.Pipeline {
 	return m.pipes[projectID]
 }
 
+// Busy reports whether a run or retry is being set up or running for the
+// project. A pipeline can be busy before its first pass has started.
+func (m *Manager) Busy(projectID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.cancels[projectID]) > 0
+}
+
 // launch claims the project for one whole run; false when one is claimed.
 func (m *Manager) launch(projectID string) bool {
 	m.mu.Lock()

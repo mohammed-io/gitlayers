@@ -11,6 +11,17 @@ import (
 //go:embed prompts/layering.txt
 var layeringPrompt string
 
+// mostLayersEmpty reports an answer that names layers but not their files.
+func mostLayersEmpty(grouping GroupingOutput) bool {
+	empty := 0
+	for _, l := range grouping.Layers {
+		if len(l.Files) == 0 {
+			empty++
+		}
+	}
+	return empty*2 > len(grouping.Layers)
+}
+
 // LayeringPass runs the lean grouping pass: one small model call groups
 // the whole diff into capability layers, Go validates the grouping and
 // hydrates every deterministic field, and model omissions are backfilled
@@ -56,7 +67,7 @@ func (LayeringPass) Run(ctx context.Context, env passEnv) error {
 			prompt := renderRunPrompt(runner, st, layeringPrompt, map[string]string{
 				"__FILE_INDEX__": indexVal,
 			}, promptReadFiles(runner, indexRead)...)
-			return withFileRefNotice(runner, prompt, indexRead), nil
+			return withFileRefNotice(runner, p.addressed(PassLayers, prompt), indexRead), nil
 		},
 		Decode: func(out string) (string, error) {
 			body, err := extractJSON(out)
@@ -73,6 +84,11 @@ func (LayeringPass) Run(ctx context.Context, env passEnv) error {
 	grouping, err := DecodeGrouping(raw)
 	if err != nil {
 		return p.failPass(PassLayers, fmt.Errorf("layering pass produced invalid grouping output: %w", err))
+	}
+	// Titles without files would file everything under Additional changes
+	// and call it done: fail instead, so it can be retried.
+	if mostLayersEmpty(grouping) {
+		return p.failPass(PassLayers, fmt.Errorf("the model named %d layers but put no files in most of them; retry, or use a stronger model for Layers", len(grouping.Layers)))
 	}
 	// The model drops a file now and then (one omission in 359). Backfill
 	// omissions into Additional changes instead of failing the pass —

@@ -6,6 +6,7 @@ import {
   layoutSequenceDiagram,
   type SequenceLayout,
 } from "./diagram-layout";
+import { quietControl } from "../../ui/kit";
 
 const MIN_ZOOM = 40;
 const MAX_ZOOM = 200;
@@ -156,7 +157,9 @@ function DiagramCard({ d }: { d: Diagram }) {
     const el = scrollRef.current;
     const row = layout.rows[index];
     if (!el || !row) return;
-    el.scrollTo({left:Math.max(0,row.textX*scale-el.clientWidth/2),top:Math.max(0,row.y*scale-el.clientHeight/2)});
+    // The page scrolls, not the diagram: bring the step into view only if needed.
+    el.scrollTo({left:Math.max(0,row.textX*scale-el.clientWidth/2)});
+    el.querySelectorAll('[role="button"]')[index]?.scrollIntoView({block:"nearest"});
   };
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const scale = zoom / 100;
@@ -173,12 +176,13 @@ function DiagramCard({ d }: { d: Diagram }) {
   };
 
   return (
-    <section className="mx-4 mb-6 overflow-hidden rounded-lg border border-ink-700 bg-ink-900 sm:mx-6 sm:mb-10">
+    <section className="mx-3 mb-4 overflow-clip rounded-lg border border-ink-700 bg-ink-900 sm:mx-4">
       <div className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 border-b border-ink-700 px-3 py-2">
         <h2 className="min-w-0 flex-[1_1_16rem] break-words text-base font-semibold leading-snug text-txt-hi" title={d.title}>
           {d.title}
+          {d.note && <span className="mt-1 block max-w-[70ch] text-sm font-normal leading-relaxed text-txt-mid">{d.note}</span>}
         </h2>
-        <button className="focus-ring min-h-11 rounded-md border border-ink-500 px-3 text-sm text-txt-hi sm:min-h-8" onClick={()=>setSteps(!steps)}>{steps ? "Show diagram" : "Read as steps"}</button>
+        <button className={quietControl} onClick={()=>setSteps(!steps)}>{steps ? "Show diagram" : "Read as steps"}</button>
         {!steps && <div className="flex shrink-0 items-center gap-0.5">
           <span className="mr-1 w-10 text-right font-mono text-xs tabular-nums text-txt-lo">
             {zoom}%
@@ -213,15 +217,15 @@ function DiagramCard({ d }: { d: Diagram }) {
           <p className="mt-1 text-sm leading-relaxed text-txt-hi">{m.label}</p></div>
         </li>)}
       </ol> : <>
-      {current && <div className="flex items-center gap-3 border-b border-ink-700 px-3 py-2">
-        <button aria-label="Previous step" className="focus-ring h-11 w-11 shrink-0 rounded-md border border-ink-500 text-lg disabled:opacity-40" onClick={()=>move(active-1)} disabled={!active}>‹</button>
+      {current && <div className="sticky top-14 z-10 flex items-center gap-3 border-b border-ink-700 bg-ink-900 px-3 py-2">
+        <button aria-label="Previous step" className="focus-ring h-11 w-11 shrink-0 rounded-md border border-ink-600 text-lg disabled:opacity-40 sm:h-8 sm:w-8" onClick={()=>move(active-1)} disabled={!active}>‹</button>
         <div className="min-w-0 flex-1 break-words text-center text-sm" aria-live="polite">
           <span className="text-xs text-txt-mid">Step {active+1} of {d.messages.length}</span>
           <div className="font-semibold"><span className="text-[#84e2be]">{d.participants[current.from]?.name}</span> {current.self ? "↻" : <>→ <span className="text-[#add4ff]">{d.participants[current.to]?.name}</span></>}</div>
         </div>
-        <button aria-label="Next step" className="focus-ring h-11 w-11 shrink-0 rounded-md border border-ink-500 text-lg disabled:opacity-40" onClick={()=>move(active+1)} disabled={active===d.messages.length-1}>›</button>
+        <button aria-label="Next step" className="focus-ring h-11 w-11 shrink-0 rounded-md border border-ink-600 text-lg disabled:opacity-40 sm:h-8 sm:w-8" onClick={()=>move(active+1)} disabled={active===d.messages.length-1}>›</button>
       </div>}
-      <div ref={scrollRef} className="max-h-[65dvh] overflow-auto overscroll-contain p-3">
+      <div ref={scrollRef} className="overflow-x-auto p-3 [&_[role=button]]:scroll-mt-32">
         <div
           className="mx-auto overflow-hidden"
           style={{ width: layout.width * scale, height: layout.height * scale }}
@@ -244,7 +248,7 @@ function DiagramCard({ d }: { d: Diagram }) {
 export function DiagramsView({ diagrams }: { diagrams: Diagram[] }) {
   if (diagrams.length === 0) {
     return (
-      <div className="mx-4 mb-6 rounded-lg border border-ink-700 bg-ink-900 px-3 py-12 text-center text-sm text-txt-lo sm:mx-6 sm:mb-10">
+      <div className="mx-3 mb-4 rounded-lg border border-ink-700 bg-ink-900 px-3 py-12 text-center text-sm text-txt-lo sm:mx-4">
         No diagrams in this layer.
       </div>
     );

@@ -1,12 +1,12 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/mohammed-io/letsreview/internal/proc"
+	"go.laravel.com/httpclient"
 	"io"
 	"net/http"
 	"net/url"
@@ -400,43 +400,48 @@ func (p *gitHubAPIProvider) apiCall(ctx context.Context, method, apiPath string,
 	if len(query) > 0 {
 		full += "?" + query.Encode()
 	}
-	var reader io.Reader
-	if body != nil {
-		reader = bytes.NewReader(body)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, full, reader)
-	if err != nil {
+	if _, err := url.Parse(full); err != nil {
 		return nil, newPullClientError(http.StatusBadRequest, "invalid_request", "build GitHub request: "+err.Error())
 	}
 	version := p.apiVersion
 	if version == "" {
 		version = pullAPIVersion
 	}
-	req.Header.Set("Accept", accept)
+	base := p.client
+	if base == nil {
+		base = &http.Client{Timeout: pullDefaultHTTPTimeout}
+	}
+	client := httpclient.New(httpclient.Options{}).
+		Transport(base.Transport).
+		CheckRedirect(base.CheckRedirect).
+		Timeout(base.Timeout).
+		Header("Accept", accept).
+		Header("Authorization", "Bearer "+p.token).
+		Header("X-GitHub-Api-Version", version).
+		Header("User-Agent", "letsreview")
 	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		client = client.Body(body, "application/json")
 	}
-	req.Header.Set("Authorization", "Bearer "+p.token)
-	req.Header.Set("X-GitHub-Api-Version", version)
-	req.Header.Set("User-Agent", "letsreview")
-	client := p.client
-	if client == nil {
-		client = &http.Client{Timeout: pullDefaultHTTPTimeout}
+	reqCtx := ctx
+	if base.Timeout > 0 {
+		var cancel context.CancelFunc
+		reqCtx, cancel = context.WithTimeout(ctx, base.Timeout)
+		defer cancel()
 	}
-	resp, err := client.Do(req)
+	resp, err := client.Stream(reqCtx, method, full)
 	if err != nil {
-		return nil, &PullProviderError{Status: http.StatusBadGateway, Code: "unavailable", Message: "GitHub API request failed: " + err.Error()}
+		return nil, &PullProviderError{Status: http.StatusBadGateway, Code: "unavailable", Message: "GitHub API request failed: " + redactPullSecret(err.Error(), p.token)}
 	}
 	defer resp.Body.Close()
 	data, readErr := io.ReadAll(io.LimitReader(resp.Body, int64(max)+1))
 	if readErr != nil {
-		return nil, &PullProviderError{Status: http.StatusBadGateway, Code: "unavailable", Message: "read GitHub API response: " + readErr.Error()}
+		return nil, &PullProviderError{Status: http.StatusBadGateway, Code: "unavailable", Message: "read GitHub API response: " + redactPullSecret(readErr.Error(), p.token)}
 	}
 	if len(data) > max {
 		return nil, newPullClientError(http.StatusRequestEntityTooLarge, "too_large", fmt.Sprintf("GitHub response exceeded %d bytes", max))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		message := githubErrorMessage(data)
+		message := redactPullSecret(githubErrorMessage(data), p.token)
 		rateLimited := resp.StatusCode == http.StatusTooManyRequests || resp.Header.Get("X-RateLimit-Remaining") == "0"
 		if message == "" {
 			message = fmt.Sprintf("GitHub API request failed (HTTP %d)", resp.StatusCode)
@@ -444,6 +449,13 @@ func (p *gitHubAPIProvider) apiCall(ctx context.Context, method, apiPath string,
 		return nil, newPullProviderError(resp.StatusCode, message, rateLimited)
 	}
 	return data, nil
+}
+
+func redactPullSecret(message, token string) string {
+	if token = strings.TrimSpace(token); token != "" {
+		message = strings.ReplaceAll(message, token, "[redacted]")
+	}
+	return message
 }
 
 func githubErrorMessage(data []byte) string {

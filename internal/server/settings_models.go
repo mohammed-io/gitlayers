@@ -1,11 +1,10 @@
 package server
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
+	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
-	"io"
 	"net/http"
 
 	"github.com/mohammed-io/letsreview/internal/config"
@@ -32,9 +31,9 @@ func (s *Server) getModelSettings(_ *web.Request) *web.Response {
 // route.
 func (s *Server) putModelSettings(r *web.Request) *web.Response {
 	var next config.ModelSettings
-	dec := json.NewDecoder(io.LimitReader(r.Body, maxModelSettingsBody))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&next); err != nil {
+	err := validateJSON(r, maxModelSettingsBody, &next,
+		rule.Field(&next.DefaultProvider, unknownModelSettingsFieldsRule{}))
+	if err != nil {
 		return errorResponse(http.StatusBadRequest, fmt.Errorf("decode model settings: %w", err))
 	}
 	if err := config.SaveModelSettings(next); err != nil {

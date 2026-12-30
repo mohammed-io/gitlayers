@@ -26,11 +26,11 @@ export function FilePager({
       }}
       className="relative shrink-0"
     >
-      <div className="flex h-8 items-center rounded-lg border border-ink-600">
+      <div className="flex h-11 items-center rounded-md border border-ink-600 sm:h-8">
         <button
           type="button"
           aria-label="Previous file"
-          className={`${navBtn} rounded-l-lg`}
+          className={`${navBtn} rounded-l-md`}
           disabled={index <= 0}
           onClick={() => onPick(index - 1)}
         >
@@ -39,7 +39,7 @@ export function FilePager({
         <button
           type="button"
           title="Jump to file"
-          className="flex h-full items-center gap-1 whitespace-nowrap px-3 text-sm text-txt-mid transition-colors hover:text-txt-hi"
+          className="flex h-full items-center gap-1 whitespace-nowrap px-2 text-xs tabular-nums text-txt-mid transition-colors hover:text-txt-hi"
           onClick={() => setOpen((o) => !o)}
         >
           File {index + 1} of {count}
@@ -48,7 +48,7 @@ export function FilePager({
         <button
           type="button"
           aria-label="Next file"
-          className={`${navBtn} rounded-r-lg`}
+          className={`${navBtn} rounded-r-md`}
           disabled={index >= count - 1}
           onClick={() => onPick(index + 1)}
         >
@@ -57,7 +57,7 @@ export function FilePager({
       </div>
 
       {open && (
-        <div className="absolute left-0 top-full z-50 mt-2 max-h-[420px] w-[380px] overflow-auto rounded-xl border border-ink-500 bg-ink-800 py-1 shadow-pop">
+        <div className="absolute left-0 top-full z-50 mt-2 max-h-[420px] w-[380px] max-w-[calc(100vw-2rem)] overflow-auto rounded-lg border border-ink-500 bg-ink-800 py-1 shadow-pop">
           {files.map((f, i) => (
             <button
               key={`${f.path}-${i}`}

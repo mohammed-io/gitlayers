@@ -39,13 +39,13 @@ func (p *Pipeline) layerPassPrompt(runner AgentRunner, st stagedRun, pass PassNa
 		}
 		p.notePromptPayload(pass, name, batch.JSONL)
 		value := string(batch.JSONL)
-		if isAgyRunner(runner) {
+		if canReadStagedFiles(runner) {
 			value = ref
 		}
 		values = append(values, value)
 	}
 	prompt := renderRunPrompt(runner, st, tmpl, map[string]string{"__LAYER_JSONL__": strings.Join(values, "\n")}, promptReadFiles(runner, values...)...)
-	return withFileRefNotice(runner, prompt, values...), nil
+	return withFileRefNotice(runner, p.addressed(pass, prompt), values...), nil
 }
 
 // layerInputName keeps the pass, stable layer ID, and readable layer title in
@@ -85,13 +85,19 @@ func layerInputName(pass PassName, batch layerJSONLBatch) string {
 // into one prompt exceeds provider request limits.
 func (p *Pipeline) layerBatchPrompt(runner AgentRunner, st stagedRun, pass PassName, tmpl string, batch layerJSONLBatch) (string, error) {
 	name := layerInputName(pass, batch)
-	if _, err := stagePromptPayload(st, name, batch.JSONL); err != nil {
+	ref, err := stagePromptPayload(st, name, batch.JSONL)
+	if err != nil {
 		return "", err
 	}
 	p.notePromptPayload(pass, name, batch.JSONL)
-	// The records ride inline (the staged copy is the audit record), so
-	// this prompt grants no payload read and carries no file-read notice.
-	return renderRunPrompt(runner, st, tmpl, map[string]string{"__LAYER_JSONL__": string(batch.JSONL)}), nil
+	// A tool that reads staged files gets the reference only. The others
+	// get the records inline; the staged copy is then the audit record.
+	value := string(batch.JSONL)
+	if canReadStagedFiles(runner) {
+		value = ref
+	}
+	prompt := renderRunPrompt(runner, st, tmpl, map[string]string{"__LAYER_JSONL__": value}, promptReadFiles(runner, value)...)
+	return withFileRefNotice(runner, p.addressed(pass, prompt), value), nil
 }
 
 func (p *Pipeline) collectLayerCandidates(ctx context.Context, runner AgentRunner, st stagedRun, pass PassName, tmpl string) ([]Candidate, int, error) {

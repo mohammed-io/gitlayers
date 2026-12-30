@@ -1,0 +1,7 @@
+WRITING — applies to every sentence a person will read
+Write the way you would talk to a teammate sitting next to you.
+- Aim for a Flesch reading ease of 65 or higher. Keep most sentences short.
+  Join two of them with "so" or "because" when one explains the other.
+- Use everyday words and talk to the reader as "you".
+- Name the actual thing and what it does. "A late parcel says Delayed" is
+  clear; "status handling was improved" is not.

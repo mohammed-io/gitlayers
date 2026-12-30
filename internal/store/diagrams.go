@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"go.laravel.com/model"
 )
 
 // Diagram persistence bounds mirror internal/layergen's DecodeDiagrams
@@ -36,6 +38,44 @@ type DiagramMessage struct {
 	Label string `json:"label"`
 	Self  bool   `json:"self,omitempty"`
 }
+
+// diagramModel is the Laravel model of a diagrams row.
+type diagramModel struct {
+	model.Model
+	ID            int64  `db:"id"`
+	PipelineRunID int64  `db:"pipeline_run_id"`
+	LayerID       int    `db:"layer_id"`
+	Title         string `db:"title"`
+	SortOrder     int    `db:"sort_order"`
+	CreatedAt     int64  `db:"created_at,default"`
+}
+
+func (diagramModel) TableName() string { return "diagrams" }
+
+// diagramParticipantModel is the Laravel model of a diagram_participants row.
+type diagramParticipantModel struct {
+	model.Model
+	ID        int64  `db:"id"`
+	DiagramID int64  `db:"diagram_id"`
+	Name      string `db:"name"`
+	SortOrder int    `db:"sort_order"`
+}
+
+func (diagramParticipantModel) TableName() string { return "diagram_participants" }
+
+// diagramMessageModel is the Laravel model of a diagram_messages row.
+type diagramMessageModel struct {
+	model.Model
+	ID        int64  `db:"id"`
+	DiagramID int64  `db:"diagram_id"`
+	FromIdx   int    `db:"from_idx"`
+	ToIdx     int    `db:"to_idx"`
+	Label     string `db:"label"`
+	Self      int    `db:"self"`
+	SortOrder int    `db:"sort_order"`
+}
+
+func (diagramMessageModel) TableName() string { return "diagram_messages" }
 
 // validateDiagramSet enforces the generator caps before anything is written:
 // 1-3 diagrams per call, 2-8 participants, 1-16 messages, in-range message
@@ -81,31 +121,32 @@ func (d *DB) SaveDiagrams(runRowID int64, layerID int, diagrams []DiagramDetail)
 	}
 
 	return d.inTx(func(ctx context.Context) error {
-		if _, err := selectRow[int64](ctx, `SELECT 1 FROM pipeline_runs WHERE id = ?`, runRowID); err != nil {
-			if errors.Is(err, ErrNotFound) {
-				return fmt.Errorf("store: run row %d: %w", runRowID, ErrNotFound)
-			}
+		found, err := model.Query[runModel]().Where("id", "=", runRowID).Exists(ctx)
+		if err != nil {
 			return fmt.Errorf("store: read run row %d: %w", runRowID, err)
 		}
+		if !found {
+			return fmt.Errorf("store: run row %d: %w", runRowID, ErrNotFound)
+		}
 
-		if _, err := execRows(ctx, `DELETE FROM diagrams WHERE pipeline_run_id = ? AND layer_id = ?`,
-			runRowID, layerID); err != nil {
+		if _, err := model.Query[diagramModel]().
+			Where("pipeline_run_id", "=", runRowID).
+			Where("layer_id", "=", layerID).
+			Delete(ctx); err != nil {
 			return fmt.Errorf("store: clear diagrams of run %d layer %d: %w", runRowID, layerID, err)
 		}
 
 		for i, dia := range diagrams {
-			diagramID, err := execInsertID(ctx, `
-				INSERT INTO diagrams (pipeline_run_id, layer_id, title, sort_order)
-				VALUES (?, ?, ?, ?)
-			`, runRowID, layerID, dia.Title, i)
-			if err != nil {
+			dm := diagramModel{
+				PipelineRunID: runRowID, LayerID: layerID,
+				Title: dia.Title, SortOrder: i,
+			}
+			if err := model.Create(ctx, &dm); err != nil {
 				return fmt.Errorf("store: insert diagram %q: %w", dia.Title, err)
 			}
 			for j, name := range dia.Participants {
-				if _, err := execRows(ctx, `
-					INSERT INTO diagram_participants (diagram_id, name, sort_order)
-					VALUES (?, ?, ?)
-				`, diagramID, name, j); err != nil {
+				pm := diagramParticipantModel{DiagramID: dm.ID, Name: name, SortOrder: j}
+				if err := model.Create(ctx, &pm); err != nil {
 					return fmt.Errorf("store: insert participant %q: %w", name, err)
 				}
 			}
@@ -114,10 +155,11 @@ func (d *DB) SaveDiagrams(runRowID int64, layerID int, diagrams []DiagramDetail)
 				if msg.Self {
 					self = 1
 				}
-				if _, err := execRows(ctx, `
-					INSERT INTO diagram_messages (diagram_id, from_idx, to_idx, label, self, sort_order)
-					VALUES (?, ?, ?, ?, ?, ?)
-				`, diagramID, msg.From, msg.To, msg.Label, self, j); err != nil {
+				mm := diagramMessageModel{
+					DiagramID: dm.ID, FromIdx: msg.From, ToIdx: msg.To,
+					Label: msg.Label, Self: self, SortOrder: j,
+				}
+				if err := model.Create(ctx, &mm); err != nil {
 					return fmt.Errorf("store: insert message %q: %w", msg.Label, err)
 				}
 			}
@@ -133,12 +175,11 @@ func (d *DB) SaveDiagrams(runRowID int64, layerID int, diagrams []DiagramDetail)
 // so JSON consumers get [] rather than a miss.
 func (d *DB) LoadLayerDiagrams(runRowID int64, layerID int) ([]DiagramDetail, error) {
 	ctx := d.bind(context.Background())
-	found, err := selectRows[diagramRow](ctx, `
-		SELECT id, title
-		FROM diagrams
-		WHERE pipeline_run_id = ? AND layer_id = ?
-		ORDER BY sort_order
-	`, runRowID, layerID)
+	found, err := model.Query[diagramModel]().
+		Where("pipeline_run_id", "=", runRowID).
+		Where("layer_id", "=", layerID).
+		OrderBy("sort_order").
+		Get(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("store: load diagrams of run %d layer %d: %w", runRowID, layerID, err)
 	}
@@ -158,49 +199,32 @@ func (d *DB) LoadLayerDiagrams(runRowID int64, layerID int) ([]DiagramDetail, er
 	return out, nil
 }
 
-// diagramRow scans a diagrams row.
-type diagramRow struct {
-	ID    int64  `db:"id"`
-	Title string `db:"title"`
-}
-
-// diagramMessageRow scans a diagram_messages row.
-type diagramMessageRow struct {
-	From  int    `db:"from_idx"`
-	To    int    `db:"to_idx"`
-	Label string `db:"label"`
-	Self  int64  `db:"self"`
-}
-
 func loadDiagramParticipants(ctx context.Context, diagramID int64) ([]string, error) {
-	names, err := selectRows[string](ctx, `
-		SELECT name
-		FROM diagram_participants
-		WHERE diagram_id = ?
-		ORDER BY sort_order
-	`, diagramID)
+	rows, err := model.Query[diagramParticipantModel]().
+		Where("diagram_id", "=", diagramID).
+		OrderBy("sort_order").
+		Get(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("store: load participants of diagram %d: %w", diagramID, err)
 	}
-	if names == nil {
-		names = []string{}
+	names := make([]string, 0, len(rows))
+	for _, r := range rows {
+		names = append(names, r.Name)
 	}
 	return names, nil
 }
 
 func loadDiagramMessages(ctx context.Context, diagramID int64) ([]DiagramMessage, error) {
-	rows, err := selectRows[diagramMessageRow](ctx, `
-		SELECT from_idx, to_idx, label, self
-		FROM diagram_messages
-		WHERE diagram_id = ?
-		ORDER BY sort_order
-	`, diagramID)
+	rows, err := model.Query[diagramMessageModel]().
+		Where("diagram_id", "=", diagramID).
+		OrderBy("sort_order").
+		Get(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("store: load messages of diagram %d: %w", diagramID, err)
 	}
 	messages := make([]DiagramMessage, 0, len(rows))
 	for _, r := range rows {
-		messages = append(messages, DiagramMessage{From: r.From, To: r.To, Label: r.Label, Self: r.Self != 0})
+		messages = append(messages, DiagramMessage{From: r.FromIdx, To: r.ToIdx, Label: r.Label, Self: r.Self != 0})
 	}
 	return messages, nil
 }
@@ -210,6 +234,8 @@ func loadDiagramMessages(ctx context.Context, diagramID int64) ([]DiagramMessage
 // cascades already; this is for clearing a run's diagrams while the run
 // survives. No rows deleted is ErrNotFound, like the other delete helpers.
 func (d *DB) DeleteDiagramsForRun(runRowID int64) error {
-	return deleteOne(d, "delete diagrams",
-		`DELETE FROM diagrams WHERE pipeline_run_id = ?`, runRowID)
+	n, err := model.Query[diagramModel]().
+		Where("pipeline_run_id", "=", runRowID).
+		Delete(d.bind(context.Background()))
+	return checkedDelete("delete diagrams", n, err)
 }

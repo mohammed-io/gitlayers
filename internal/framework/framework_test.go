@@ -2,6 +2,8 @@ package framework
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -11,6 +13,7 @@ import (
 	"testing"
 
 	"go.laravel.com/routing"
+	"go.laravel.com/schedule"
 	"go.laravel.com/web"
 )
 
@@ -150,6 +153,32 @@ func TestFrameworkLogsThroughTheGivenLogger(t *testing.T) {
 	serve(handler, http.MethodGet, "/api/boom")
 	if !strings.Contains(logs.String(), "boom") {
 		t.Fatalf("recovered panic missing from the given logger: %q", logs.String())
+	}
+}
+
+// Scheduled tasks are registered through Laravel's scheduler, run through
+// schedule:run, and their failures reach the given logger.
+func TestRunScheduleExecutesTaskAndLogsFailure(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	ran := false
+	app, err := NewApp(logger, func(*routing.Router) {}, func(_ context.Context, s *schedule.Schedule) {
+		s.Call("boom-task", func(context.Context) error {
+			ran = true
+			return errors.New("scheduled boom")
+		}).EveryMinute()
+	})
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	if err := app.RunSchedule(context.Background()); err == nil {
+		t.Fatal("RunSchedule should report the failed task")
+	}
+	if !ran {
+		t.Fatal("the scheduled task did not run")
+	}
+	if !strings.Contains(logs.String(), "scheduled boom") {
+		t.Fatalf("scheduled failure missing from logger: %q", logs.String())
 	}
 }
 

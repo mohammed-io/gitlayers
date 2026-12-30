@@ -104,6 +104,7 @@ type strictLayersLayer struct {
 	ID          int                `json:"id"`
 	Title       string             `json:"title"`
 	Description string             `json:"description"`
+	Check       string             `json:"check,omitempty"`
 	Files       []strictLayersFile `json:"files"`
 }
 
@@ -168,6 +169,9 @@ func validateLayersResponse(raw []byte, rc *ReviewContext) (*strictLayers, error
 			return nil, err
 		}
 		if err := checkText("layer description", l.Description, maxSummaryLen); err != nil {
+			return nil, err
+		}
+		if err := checkText("layer check", l.Check, maxSummaryLen); err != nil {
 			return nil, err
 		}
 		for _, f := range l.Files {

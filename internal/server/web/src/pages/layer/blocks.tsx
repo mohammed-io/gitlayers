@@ -1,3 +1,4 @@
+import { openSettings } from "../../lib/settings-route";
 import { useAnswerStream } from "../../lib/answer-stream";
 import { IconSpinner } from "../../ui/icons";
 import { lazy, Suspense, useId, useState } from "react";
@@ -340,7 +341,12 @@ export function QuestionBlock({
         </div>
       ) : null}
       {failed ? (
-        <p role="alert" className="text-xs leading-5 text-crit">{failed}</p>
+        <div role="alert" className="text-xs leading-5">
+          <p className="text-crit">Not answered: {failed}</p>
+          <button type="button" onClick={() => openSettings()} className="focus-ring min-h-11 rounded text-acc-blue underline underline-offset-2 sm:min-h-0">
+            Check the Describe model in Settings
+          </button>
+        </div>
       ) : answered ? (
         question.forked === false ? <p className="text-2xs text-txt-lo">Answered without the review's earlier context.</p> : null
       ) : (
@@ -357,7 +363,7 @@ export function QuestionBlock({
 export function QuestionComposer({
   onAsk,
   label = "Ask about this hunk",
-  placeholder = "Why, what breaks, what to check…",
+  placeholder = "Why? What could break?",
   variant = "inline",
 }: {
   onAsk: (question: string) => Promise<boolean>;
@@ -394,7 +400,7 @@ export function QuestionComposer({
         void submit();
       }}
     >
-      <div className={`${questionCardClass(variant)} flex items-end gap-1 py-1 pl-3 pr-1 focus-within:border-[#cbb6ff]`}>
+      <div className={`${questionCardClass(variant)} flex gap-1 py-1 pl-3 pr-1 focus-within:border-[#cbb6ff] ${variant === "panel" ? "flex-col" : "items-end"}`}>
         <label htmlFor={inputId} className="sr-only">{label}</label>
         <textarea
           id={inputId}
@@ -409,13 +415,13 @@ export function QuestionComposer({
           }}
           rows={1}
           placeholder={placeholder}
-          className="max-h-32 min-h-9 min-w-0 flex-1 resize-none self-center bg-transparent py-2 text-base leading-5 text-txt-hi outline-none [field-sizing:content] placeholder:text-txt-lo sm:text-sm"
+          className={`max-h-32 min-w-0 resize-none bg-transparent py-2 text-base leading-5 text-txt-hi outline-none [field-sizing:content] placeholder:text-txt-lo sm:text-sm ${variant === "panel" ? "min-h-9 w-full" : "min-h-9 flex-1 self-center"}`}
         />
         <button
           type="submit"
           title="Ask (Enter)"
           disabled={!draft.trim() || busy}
-          className="focus-ring inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md bg-[#62dfaa] px-2.5 text-xs font-semibold text-ink-950 disabled:bg-ink-700 disabled:text-txt-lo sm:h-8"
+          className="focus-ring inline-flex h-9 shrink-0 items-center gap-1.5 self-end rounded-md bg-[#62dfaa] px-2.5 text-xs font-semibold text-ink-950 disabled:bg-ink-700 disabled:text-txt-lo sm:h-8"
         >
           {busy ? <IconSpinner size={12} /> : null}
           Ask AI

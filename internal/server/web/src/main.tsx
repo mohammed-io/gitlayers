@@ -6,13 +6,15 @@ import "./index.css";
 import "@fontsource-variable/merriweather";
 import { queryClient } from "./lib/query";
 import { prefetchSettings } from "./lib/settings-data";
+import { appPath, startRouting } from "./lib/location";
 import { githubRoute } from "./lib/github-route";
 import { listenForOpenSettings } from "./lib/settings-route";
 
 const github = githubRoute(location.pathname, location.search);
 if (github && !location.hash.startsWith("#/")) {
-  history.replaceState(null, "", `/${github}`);
+  history.replaceState(null, "", appPath(github));
 }
+startRouting();
 
 prefetchSettings();
 listenForOpenSettings();

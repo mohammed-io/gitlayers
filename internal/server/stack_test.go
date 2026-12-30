@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -288,6 +290,137 @@ func TestChangeStackFilesEndpointServesFullDiffsBulk(t *testing.T) {
 	diff, _ := file["diff"].(string)
 	if diff == "" || !strings.Contains(diff, "+func added() bool { return true }") {
 		t.Fatalf("bulk files must carry the full raw diff, got %q", diff)
+	}
+}
+
+func hunkContextSpan(t *testing.T, diff string) (before, after int) {
+	t.Helper()
+	lines := strings.Split(diff, "\n")
+	start := -1
+	for i, line := range lines {
+		if strings.HasPrefix(line, "@@ ") {
+			start = i + 1
+			break
+		}
+	}
+	if start < 0 {
+		t.Fatalf("no hunk header in diff: %q", diff)
+	}
+	var rows []string
+	for _, line := range lines[start:] {
+		if line == "" || strings.HasPrefix(line, "diff --git ") || strings.HasPrefix(line, "@@ ") {
+			break
+		}
+		rows = append(rows, line)
+	}
+	first, last := -1, -1
+	for i, row := range rows {
+		if strings.HasPrefix(row, "+") || strings.HasPrefix(row, "-") {
+			if first < 0 {
+				first = i
+			}
+			last = i
+		}
+	}
+	if first < 0 {
+		t.Fatalf("no changed rows in diff: %q", diff)
+	}
+	return first, len(rows) - 1 - last
+}
+
+func TestStackFileContextParameter(t *testing.T) {
+	repo := makeRepo(t)
+	base := make([]string, 30)
+	for i := range base {
+		base[i] = fmt.Sprintf("line %d", i+1)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "main.go"), []byte(strings.Join(base, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run(t, repo, "git", "add", "main.go")
+	run(t, repo, "git", "commit", "-m", "base file")
+	changed := append([]string(nil), base...)
+	changed[14] = "line 15 changed"
+	if err := os.WriteFile(filepath.Join(repo, "main.go"), []byte(strings.Join(changed, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	app := newTestServer(t, repo)
+	url := scope(t, app) + "/change-stack/files/main.go"
+
+	cases := []struct {
+		name       string
+		query      string
+		status     int
+		wantBefore int
+		wantAfter  int
+	}{
+		{name: "default keeps three context lines", query: "", status: http.StatusOK, wantBefore: 3, wantAfter: 3},
+		{name: "wider context", query: "?context=8", status: http.StatusOK, wantBefore: 8, wantAfter: 8},
+		{name: "zero clamps to one", query: "?context=0", status: http.StatusOK, wantBefore: 1, wantAfter: 1},
+		{name: "over max clamps to 200", query: "?context=500", status: http.StatusOK, wantBefore: 14, wantAfter: 15},
+		{name: "invalid is rejected", query: "?context=nope", status: http.StatusBadRequest},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, url+tc.query, nil)
+			rec := httptest.NewRecorder()
+			app.Handler().ServeHTTP(rec, req)
+			if rec.Code != tc.status {
+				t.Fatalf("status = %d, want %d (%s)", rec.Code, tc.status, rec.Body.String())
+			}
+			if tc.status != http.StatusOK {
+				return
+			}
+			var payload struct {
+				File struct {
+					Diff string `json:"diff"`
+				} `json:"file"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+				t.Fatalf("decode: %v (%s)", err, rec.Body.String())
+			}
+			before, after := hunkContextSpan(t, payload.File.Diff)
+			if before != tc.wantBefore || after != tc.wantAfter {
+				t.Fatalf("context span = (%d, %d), want (%d, %d)\n%s", before, after, tc.wantBefore, tc.wantAfter, payload.File.Diff)
+			}
+		})
+	}
+}
+
+func TestPullSnapshotStackFileContextStaysAsStored(t *testing.T) {
+	fake := &fakePullProvider{
+		name: "gh",
+		detail: PullDetail{
+			Number: 1,
+			Title:  "Snapshot",
+			State:  "open",
+			URL:    "https://github.com/acme/widget/pull/1",
+			Author: PullUser{Login: "octo"},
+			Base:   PullRef{Ref: "main", SHA: "base-sha", Repo: "acme/widget"},
+			Head:   PullRef{Ref: "feature", SHA: "head-sha", Repo: "acme/widget"},
+		},
+		diff: pullTestDiff,
+	}
+	app, _ := newPullProviderTestServer(t, fake)
+	rec := pullRequest(t, app, http.MethodPost, "/api/pulls/open", map[string]any{
+		"url": "https://github.com/acme/widget/pull/1",
+	})
+	opened := decodePullResponse[PullOpenResult](t, rec, http.StatusOK)
+	prefix := "/api/projects/" + opened.Project.ID + "/change-stack/files/greeting.go"
+
+	type filePayload struct {
+		File struct {
+			Diff string `json:"diff"`
+		} `json:"file"`
+	}
+	plain := getStack[filePayload](t, app.Handler(), prefix)
+	wide := getStack[filePayload](t, app.Handler(), prefix+"?context=50")
+	if wide.File.Diff != plain.File.Diff {
+		t.Fatalf("pull snapshot widened its stored diff:\nplain=%q\nwide=%q", plain.File.Diff, wide.File.Diff)
+	}
+	if !strings.Contains(wide.File.Diff, "+const added = true") {
+		t.Fatalf("stored diff missing change: %q", wide.File.Diff)
 	}
 }
 

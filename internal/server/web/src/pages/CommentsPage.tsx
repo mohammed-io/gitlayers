@@ -19,6 +19,7 @@ import { useStack } from "../lib/api";
 import { useRoute, navigate } from "../router";
 import { routeToHash } from "../types";
 import { Chip } from "../ui/kit";
+import { stalenessReasonText } from "../lib/feedback";
 import { StaleBadge } from "../components/StaleBadge";
 import { IconComment, IconSpinner } from "../ui/icons";
 import { FeedbackEvidencePanel, RichText } from "./layer/blocks";
@@ -93,46 +94,55 @@ export default function CommentsPage() {
 
   return (
     <div className="h-full min-w-0 flex-1 overflow-y-auto bg-[#0d0d0f]">
-      <div className="mx-auto max-w-[900px] p-4 sm:p-6">
-        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-          <h1 className="text-[22px] font-bold text-txt-hi">Your comments</h1>
-          <Chip tone="neutral">{feedback.length}</Chip>
-          {unresolved > 0 ? <Chip tone="orange">{unresolved} unresolved</Chip> : null}
-          {staleness.stale && staleness.staleness ? (
-            <StaleBadge staleness={staleness.staleness} />
-          ) : null}
-          {selected.size > 0 ? (
+      {/* The same compact sticky bar as the layer page's toolbar. */}
+      <div className="sticky top-0 z-30 border-b border-ink-700 bg-[#131316]/95 backdrop-blur">
+        <div className="mx-auto flex max-w-[1180px] flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 sm:px-6">
+          <h1 className="text-lg font-semibold text-txt-hi">Your comments</h1>
+          <span className="text-xs tabular-nums text-txt-lo">
+            {feedback.length} total · {unresolved} unresolved
+          </span>
+          <div className="ml-auto flex items-center gap-2">
+            {selected.size > 0 ? (
+              <button
+                type="button"
+                disabled={review.sending}
+                onClick={() => void sendIds([...selected])}
+                className="focus-ring flex min-h-11 items-center gap-1.5 rounded-md border border-acc-blue/40 bg-acc-blue/10 px-3 text-xs font-medium text-txt-hi hover:bg-acc-blue/20 disabled:opacity-50 sm:min-h-8"
+              >
+                {review.sending ? <IconSpinner size={14} className="animate-spin" /> : null}
+                Send selected ({selected.size})
+              </button>
+            ) : null}
             <button
               type="button"
-              disabled={review.sending}
-              onClick={() => void sendIds([...selected])}
-              className="focus-ring flex min-h-11 items-center gap-1.5 rounded-md border border-acc-blue/40 bg-acc-blue/10 px-2.5 py-1 text-xs font-medium text-txt-hi transition-colors hover:bg-acc-blue/20 disabled:opacity-50 sm:min-h-9"
+              disabled={review.submitting}
+              onClick={() => void submitReview()}
+              className="focus-ring flex min-h-11 items-center gap-1.5 rounded-md bg-[#62dfaa] px-3 text-sm font-semibold text-[#10281f] hover:bg-[#7ce8bc] disabled:opacity-50 sm:min-h-8"
             >
-              {review.sending ? <IconSpinner size={14} className="animate-spin" /> : null}
-              Send selected ({selected.size})
+              {review.submitting ? <IconSpinner size={14} className="animate-spin" /> : null}
+              Submit review
             </button>
-          ) : null}
-          <button
-            type="button"
-            disabled={review.submitting}
-            onClick={() => void submitReview()}
-            className="focus-ring ml-auto flex min-h-11 items-center gap-1.5 rounded-md border border-acc-green/40 bg-acc-green/10 px-2.5 py-1 text-xs font-medium text-txt-hi transition-colors hover:bg-acc-green/20 disabled:opacity-50 sm:min-h-9"
-          >
-            {review.submitting ? <IconSpinner size={14} className="animate-spin" /> : null}
-            Submit review
-          </button>
+          </div>
         </div>
+      </div>
+      <div className="mx-auto max-w-[1180px] px-4 py-3 sm:px-6">
+        {staleness.stale && staleness.staleness ? (
+          <p className="mb-3 flex flex-wrap items-center gap-2 text-xs text-txt-mid">
+            <StaleBadge staleness={staleness.staleness} />
+            {stalenessReasonText(staleness.staleness)}
+          </p>
+        ) : null}
         {review.lastSent ? (
-          <div className="mt-1 text-2xs text-acc-blue">
+          <p className="mb-2 text-xs text-acc-blue">
             Sent {review.lastSent.commentCount} comment
             {review.lastSent.commentCount === 1 ? "" : "s"} to the agent at {review.lastSent.at}
-          </div>
+          </p>
         ) : null}
         {review.lastSubmit ? (
-          <div className="mt-1 text-2xs text-txt-faint">
+          <p className="mb-2 text-xs text-txt-lo">
             Last submitted at {review.lastSubmit.at} · {review.lastSubmit.commentCount} comments
             sent to the agent
-          </div>
+          </p>
         ) : null}
 
         {projectID && review.session && feedback.length > 0 ? (
@@ -147,23 +157,24 @@ export default function CommentsPage() {
         ) : null}
 
         {feedback.length === 0 ? (
-          <div className="mt-16 flex flex-col items-center justify-center px-4 text-center text-txt-faint">
-            <IconComment size={28} />
-            <div className="mt-3 text-sm">No comments yet</div>
-            <div className="mt-1 text-xs">
-              Click a diff line in the{" "}
-              <button
-                type="button"
-                className="focus-ring rounded text-acc-blue underline underline-offset-2"
-                onClick={() => navigate(routeToHash({ name: "files", projectID }))}
-              >
-                files view
-              </button>{" "}
-              to add one.
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-lg border border-ink-700 bg-[#131316] p-4">
+            <span className="text-[#cbb6ff]"><IconComment size={20} /></span>
+            <div className="min-w-0 flex-1 basis-64">
+              <h2 className="text-sm font-semibold text-txt-hi">No comments yet</h2>
+              <p className="max-w-prose text-xs leading-5 text-txt-lo">
+                Comment on a line in any diff. Unresolved comments go to your coding agent when you submit.
+              </p>
             </div>
+            <button
+              type="button"
+              className="focus-ring min-h-11 rounded-md border border-ink-500 px-3 text-xs font-medium text-txt-mid hover:bg-ink-700 hover:text-txt-hi sm:min-h-8"
+              onClick={() => navigate(routeToHash({ name: "files", projectID }))}
+            >
+              Open files
+            </button>
           </div>
         ) : (
-          <div className="mt-3 flex flex-col gap-2">
+          <div className="flex flex-col gap-2">
             {feedback.map((f) => {
               const target = rangeLabel(f.startLine, f.endLine);
               return (

@@ -201,6 +201,7 @@ func TestBuildWithLayersJSON(t *testing.T) {
 			"id": 1,
 			"title": "Polish context lines",
 			"description": "Changed one line.",
+			"check": "Check the first context line.",
 			"files": [{"path": "src/a.ts", "status": "modified", "added": 4, "deleted": 2, "summary": "Edits context."}]
 		}],
 		"overview": {"totals": {"files": 1, "added": 4, "removed": 2}, "summary": {"whatChanged": "One file changed.", "whyItMatters": "Low risk.", "risk": "Low risk"}}
@@ -224,6 +225,9 @@ func TestBuildWithLayersJSON(t *testing.T) {
 		t.Fatalf("expected 1 layer, got %d", len(stack.Layers))
 	}
 	layer := stack.Layers[0]
+	if layer.Check != "Check the first context line." {
+		t.Fatalf("expected the layer's check from JSON, got %q", layer.Check)
+	}
 	if layer.ShortTitle != "Polish context lines" {
 		t.Fatalf("unexpected short title %q", layer.ShortTitle)
 	}

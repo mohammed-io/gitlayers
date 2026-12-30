@@ -1,3 +1,4 @@
+import { appLocation, appPath, subscribeLocation } from "../../lib/location";
 import { splitSettings } from "../../lib/settings-route";
 import { projectsHash } from "../../types";
 import {
@@ -49,13 +50,8 @@ import {
 import { IconLayers, IconRefresh, IconSearch, IconChevronLeft,
   IconGitPr, IconX } from "../../ui/icons";
 
-function subscribeHash(callback: () => void) {
-  window.addEventListener("hashchange", callback);
-  return () => window.removeEventListener("hashchange", callback);
-}
-
 function hashSnapshot(): string {
-  return splitSettings(window.location.hash).base;
+  return splitSettings(appLocation()).base;
 }
 
 function historyStateObject(): Record<string, unknown> {
@@ -193,7 +189,7 @@ function EmptyResult({
 }
 
 export default function GithubBrowser() {
-  const hash = useSyncExternalStore(subscribeHash, hashSnapshot, () => "");
+  const hash = useSyncExternalStore(subscribeLocation, hashSnapshot, () => "");
   const rawParam = githubParamFromHash(hash);
   const view = useMemo(() => githubViewFromHash(hash), [hash]);
   const viewIdentity = view
@@ -268,7 +264,7 @@ export default function GithubBrowser() {
   const go = (next: GithubView) => {
     setInputError(null);
     const nextHash = githubHashForView(next);
-    if (nextHash === window.location.hash) return;
+    if (nextHash === appLocation()) return;
     navigate(nextHash);
   };
 
@@ -288,7 +284,7 @@ export default function GithubBrowser() {
     }
     setInputError(null);
     const nextHash = githubHashForView(next);
-    if (nextHash === window.location.hash) {
+    if (nextHash === appLocation()) {
       void resolveQuery.refetch();
     } else {
       navigate(nextHash);
@@ -315,7 +311,7 @@ export default function GithubBrowser() {
       stackId: undefined,
     };
     const targetHash = githubHashForView(target);
-    const from = window.location.hash;
+    const from = appLocation();
     if (targetHash === from) return;
     navigate(targetHash);
     // Remember where the preview was opened from so "Back" restores the
@@ -445,7 +441,7 @@ export default function GithubBrowser() {
 
       {view ? (
         <div className="flex items-center justify-between gap-2 border-b border-ink-700 bg-ink-950/40 px-1 sm:px-2">
-          <a href={projectsHash()} aria-label="All projects" title="All projects" className="focus-ring inline-flex size-11 shrink-0 items-center justify-center rounded-md text-txt-lo hover:bg-ink-800 hover:text-txt-hi sm:size-9">
+          <a href={appPath(projectsHash())} aria-label="All projects" title="All projects" className="focus-ring inline-flex size-11 shrink-0 items-center justify-center rounded-md text-txt-lo hover:bg-ink-800 hover:text-txt-hi sm:size-9">
             <IconChevronLeft size={14} />
           </a>
           {view.kind === "pull" ? (

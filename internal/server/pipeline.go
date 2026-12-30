@@ -2,9 +2,9 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 	"io"
 	"net/http"
@@ -100,6 +100,13 @@ func (s *Server) pipelineFor(r *web.Request, projectID string) *web.Response {
 	return jsonResponse(http.StatusOK, snapshot)
 }
 
+// reviewIsStale reports whether the generated review is behind the code.
+func (s *Server) reviewIsStale(ctx context.Context, projectID string) bool {
+	snapshot := s.Pipeline.Snapshot(projectID)
+	s.Pipeline.MarkStale(ctx, projectID, &snapshot)
+	return snapshot.Stale != nil && *snapshot.Stale
+}
+
 // hasStoredRun reports whether the project has any pipeline run row. A
 // read failure counts as "has one": the retry then refuses to start over.
 func (s *Server) hasStoredRun(projectID string) bool {
@@ -118,20 +125,26 @@ func (s *Server) pipelineRetryFor(r *web.Request, projectID string) *web.Respons
 		// Absent means retry, the pass button's long-standing meaning.
 		Mode string `json:"mode"`
 	}
-	if r.Body != nil {
-		_ = json.NewDecoder(r.Body).Decode(&req)
+	_ = bindJSON(r, 0, &req)
+	if err := validateBoundForm(r.Context(), &req, rule.Field(&req.Mode, allowedStringsRule{
+		message:    "retry mode must be continue or retry",
+		allowed:    []string{"continue", "retry"},
+		allowEmpty: true,
+	})); err != nil {
+		return errorResponse(http.StatusBadRequest, err)
+	}
+	if err := validateBoundForm(r.Context(), &req, rule.Field(&req.Pass, allowedStringsRule{
+		message:    "pass must be layers, describe, security, review, diagrams, or empty",
+		allowed:    []string{"layers", "describe", "security", "review", "diagrams", "deps"},
+		allowEmpty: true,
+	})); err != nil {
+		return errorResponse(http.StatusBadRequest, err)
 	}
 	mode, err := runner.ParseRetryMode(req.Mode)
 	if err != nil {
 		return errorResponse(http.StatusBadRequest, err)
 	}
-	var from layergen.PassName
-	switch req.Pass {
-	case "", "layers", "describe", "security", "review", "diagrams", "deps":
-		from = layergen.PassName(req.Pass)
-	default:
-		return errorResponse(http.StatusBadRequest, errors.New("pass must be layers, describe, security, review, diagrams, or empty"))
-	}
+	from := layergen.PassName(req.Pass)
 
 	if opts, err := s.pipelineOptions(); err == nil && from != "" && opts.DisabledPasses[from] {
 		return errorResponse(http.StatusConflict, fmt.Errorf("pass %s is disabled in the configuration", from))
@@ -140,7 +153,12 @@ func (s *Server) pipelineRetryFor(r *web.Request, projectID string) *web.Respons
 	// with no live pipeline it rebuilds the stored run (Runner.RetryPass).
 	// Only a project with no run at all, or the Generate-shaped retry
 	// (no pass, or layers), may start one.
-	if s.Runner.Live(projectID) == nil && (from == "" || from == layergen.PassLayers || !s.hasStoredRun(projectID)) {
+	//
+	// Regenerating a stale review also starts over: the idle pipeline still
+	// held in memory has the old diff and the old step settings.
+	live := s.Runner.Live(projectID)
+	regenerate := from == layergen.PassLayers && live != nil && !live.Running() && s.reviewIsStale(r.Context(), projectID)
+	if regenerate || live == nil && (from == "" || from == layergen.PassLayers || !s.hasStoredRun(projectID)) {
 		// First run: act as the Generate button — unless there is nothing
 		// to review, which is a no-op rather than a failure. The runner
 		// fills RepoPath/BaseRef/OutDir from the project and defaults.
@@ -196,6 +214,19 @@ func (s *Server) projectPipeline(r *web.Request) *web.Response {
 	return s.pipelineFor(r, r.PathValue("projectID"))
 }
 
+type pipelinePassQuery struct {
+	Pass string `json:"pass"`
+}
+
+func pipelinePassFromQuery(r *web.Request) (string, error) {
+	var q pipelinePassQuery
+	err := r.QueryInto(&q, rule.Field(&q.Pass, allowedStringsRule{
+		message: "pass must be layers, describe, security, review, or diagrams",
+		allowed: []string{"layers", "describe", "security", "review", "diagrams"},
+	}))
+	return q.Pass, err
+}
+
 // projectPipelineLog serves GET /api/projects/{projectID}/change-stack/
 // pipeline/log?pass=<name> — the captured agent stdout of one pass of the
 // project's newest run (CI-style logs, QALAMIO-52). The log carries every
@@ -208,11 +239,9 @@ func (s *Server) projectPipelineLog(r *web.Request) *web.Response {
 	if _, ok := s.project(projectID); !ok {
 		return errorResponse(http.StatusNotFound, errors.New("project not found"))
 	}
-	pass := r.URL.Query().Get("pass")
-	switch pass {
-	case "layers", "describe", "security", "review", "diagrams":
-	default:
-		return errorResponse(http.StatusBadRequest, errors.New("pass must be layers, describe, security, review, or diagrams"))
+	pass, err := pipelinePassFromQuery(r)
+	if err != nil {
+		return errorResponse(http.StatusBadRequest, err)
 	}
 	runs, err := s.store.db.ListRuns(projectID, 1)
 	if err != nil {
@@ -251,11 +280,9 @@ func (s *Server) projectPipelineInputs(r *web.Request) *web.Response {
 	if _, ok := s.project(projectID); !ok {
 		return errorResponse(http.StatusNotFound, errors.New("project not found"))
 	}
-	pass := r.URL.Query().Get("pass")
-	switch pass {
-	case "layers", "describe", "security", "review", "diagrams":
-	default:
-		return errorResponse(http.StatusBadRequest, errors.New("pass must be layers, describe, security, review, or diagrams"))
+	pass, err := pipelinePassFromQuery(r)
+	if err != nil {
+		return errorResponse(http.StatusBadRequest, err)
 	}
 	runs, err := s.store.db.ListRuns(projectID, 1)
 	if err != nil {
@@ -295,18 +322,22 @@ func (s *Server) projectPipelineStop(r *web.Request) *web.Response {
 	var req struct {
 		Pass string `json:"pass"`
 	}
-	if r.Body != nil {
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
-			return errorResponse(http.StatusBadRequest, fmt.Errorf("decode stop request: %w", err))
+	err := validateJSON(r, 0, &req, rule.Field(&req.Pass, allowedStringsRule{
+		message:    "pass must be layers, describe, security, review, or diagrams",
+		allowed:    []string{"layers", "describe", "security", "review", "diagrams", "deps"},
+		allowEmpty: true,
+	}))
+	if errors.Is(err, io.EOF) {
+		// An empty body stops the whole run.
+	} else if err != nil {
+		var invalid *web.InputError
+		if errors.As(err, &invalid) {
+			return errorResponse(http.StatusBadRequest, err)
 		}
+		return errorResponse(http.StatusBadRequest, fmt.Errorf("decode stop request: %w", err))
 	}
 	if req.Pass != "" {
 		pass := layergen.PassName(req.Pass)
-		switch pass {
-		case layergen.PassLayers, layergen.PassDescribe, layergen.PassSecurity, layergen.PassReview, layergen.PassDiagrams, layergen.PassDeps:
-		default:
-			return errorResponse(http.StatusBadRequest, errors.New("pass must be layers, describe, security, review, or diagrams"))
-		}
 		if err := s.Runner.CancelPass(projectID, pass); err != nil {
 			return errorResponse(http.StatusConflict, fmt.Errorf("pass %s is not running", pass))
 		}

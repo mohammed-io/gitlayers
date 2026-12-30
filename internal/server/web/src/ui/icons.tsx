@@ -83,6 +83,20 @@ export const IconChevronUp = (p: P) => (
   </svg>
 );
 
+/** Arrows meeting: what is open can be folded. */
+export const IconFoldVertical = (p: P) => (
+  <svg {...base(p)}>
+    <path d="m7 4 5 5 5-5M7 20l5-5 5 5" />
+  </svg>
+);
+
+/** Arrows parting: what is folded can be opened. */
+export const IconUnfoldVertical = (p: P) => (
+  <svg {...base(p)}>
+    <path d="m7 9 5-5 5 5M7 15l5 5 5-5" />
+  </svg>
+);
+
 export const IconCheck = (p: P) => (
   <svg {...base(p)}>
     <path d="m4 12.5 5 5L20 6.5" />
@@ -278,6 +292,13 @@ export const IconPlus = (p: P) => (
 export const IconSpinner = (p: P) => (
   <svg {...base(p)} className={`animate-spin ${p.className ?? ""}`}>
     <path d="M21 12a9 9 0 1 1-9-9" />
+  </svg>
+);
+
+/** A four-point spark: something the model will write. */
+export const IconSpark = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M11 3c.9 5 3 7.1 8 8-5 .9-7.1 3-8 8-.9-5-3-7.1-8-8 5-.9 7.1-3 8-8ZM19 17v4M17 19h4" />
   </svg>
 );
 

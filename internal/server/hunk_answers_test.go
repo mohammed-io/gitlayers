@@ -196,9 +196,9 @@ func TestHunkQuestionFailureStreamsFailed(t *testing.T) {
 	}
 }
 
-// Only the describe pass's session is kept for forking; other passes are
+// Only the describe and layers sessions are kept for forking; other passes are
 // ignored, and the next hook call for the same pass replaces the earlier one.
-func TestRecordPassSessionsKeepsDescribeOnly(t *testing.T) {
+func TestRecordPassSessionsKeepsForkedPassesOnly(t *testing.T) {
 	app := newTestServer(t, makeRepo(t))
 	projectID := onlyProjectID(t, app)
 	hook := app.recordPassSessions(projectID, "diff-x", nil)
@@ -206,6 +206,11 @@ func TestRecordPassSessionsKeepsDescribeOnly(t *testing.T) {
 	hook(layergen.PassReview, layergen.ACPSession{SessionID: "review-sess", Bin: "codex-acp", Cwd: "/r"})
 	if _, ok, _ := app.store.db.GetPassACPSession(projectID, "diff-x", "review"); ok {
 		t.Fatal("review pass session must not be recorded")
+	}
+
+	hook(layergen.PassLayers, layergen.ACPSession{SessionID: "layers-sess", Bin: "codex-acp", Cwd: "/l"})
+	if got, ok, _ := app.store.db.GetPassACPSession(projectID, "diff-x", "layers"); !ok || got.ACPSessionID != "layers-sess" {
+		t.Fatalf("layers session = %+v ok=%v, want layers-sess", got, ok)
 	}
 
 	hook(layergen.PassDescribe, layergen.ACPSession{SessionID: "first", Bin: "codex-acp", Cwd: "/a"})

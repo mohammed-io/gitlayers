@@ -13,7 +13,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
@@ -24,6 +23,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/mohammed-io/letsreview/internal/browser"
 	"github.com/mohammed-io/letsreview/internal/config"
 	"github.com/mohammed-io/letsreview/internal/gitdiff"
 	"github.com/mohammed-io/letsreview/internal/layergen"
@@ -230,7 +230,22 @@ func pipelineOptions(cmd *cobra.Command, cfg *config.Config) (layergen.Options, 
 	}
 	gen.SecondOpinion, gen.SecuritySecond, gen.ReviewSecond = mode, secSecond, revSecond
 	gen.DisabledPasses = disabledPasses(cfg.Harness)
+	gen.Engineer = engineerPasses(cfg.Harness)
 	return gen, nil
+}
+
+// engineerPasses lists the passes whose for_engineer the config sets.
+func engineerPasses(h config.Harness) map[layergen.PassName]bool {
+	out := map[layergen.PassName]bool{}
+	for pass, step := range map[layergen.PassName]config.Pass{
+		layergen.PassLayers: h.Layers, layergen.PassDescribe: h.Describe, layergen.PassSecurity: h.Security,
+		layergen.PassReview: h.Review, layergen.PassDiagrams: h.Diagrams,
+	} {
+		if step.ForEngineer != nil {
+			out[pass] = *step.ForEngineer
+		}
+	}
+	return out
 }
 
 // disabledPasses lists the passes [harness.<step>] enabled = false switches
@@ -1366,7 +1381,7 @@ func printProject(stdout io.Writer, addr string, project projectResponse, open b
 
 // projectURL is the review UI entry for one project on the server at addr.
 func projectURL(addr string, projectID string) string {
-	return fmt.Sprintf("http://%s/#/project/%s/overview", addr, projectID)
+	return fmt.Sprintf("http://%s/project/%s/overview", addr, projectID)
 }
 
 func notifyReady(onReady func(url string), addr string, projectID string) {
@@ -1375,18 +1390,7 @@ func notifyReady(onReady func(url string), addr string, projectID string) {
 	}
 }
 
-var openBrowser = func(url string) {
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		cmd = exec.Command("open", url)
-	case "windows":
-		cmd = exec.Command("cmd", "/c", "start", url)
-	default:
-		cmd = exec.Command("xdg-open", url)
-	}
-	cmd.Start()
-}
+var openBrowser = browser.Open
 
 // projectID mirrors the server's identity derivation (QALAMIO-50): a
 // project is a repo path plus its current git branch, md5(path + NUL +

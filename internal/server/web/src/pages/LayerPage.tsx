@@ -1,3 +1,5 @@
+import { FoldButtons } from "./layer/FoldButtons";
+import { onUserScroll, scrollBehavior } from "../lib/scroll";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { LayerFile } from "../types";
 import { useLayer } from "../lib/layer-api";
@@ -11,9 +13,10 @@ import {
   IconSpinner,
 } from "../ui/icons";
 import { DiffViewToggle } from "../components/DiffViewToggle";
+import { quietControl, segment, segmentGroup } from "../ui/kit";
 import { scrollToCanvasLine } from "../components/canvas/DiffCanvas";
 import { EmptyPassHint, PipelineBanner, PreviousRunNotice } from "../components/PipelineStatus";
-import { DiagramsView } from "./layer/DiagramsView";
+import { LayerDiagrams } from "./layer/LayerDiagrams";
 import { FilesView } from "./layer/DiffViewer";
 import { FilePager } from "./layer/FilePager";
 import { SwipeReview } from "./layer/SwipeReview";
@@ -50,19 +53,15 @@ function Segmented({
   onChange: (v: "files" | "diagrams") => void;
   diagramCount: number;
 }) {
-  const btn = (active: boolean) =>
-    `flex min-h-11 items-center gap-1.5 rounded-md px-3 text-sm transition-colors sm:min-h-7 ${
-      active ? "bg-ink-600 text-txt-hi" : "text-txt-lo hover:text-txt-mid"
-    }`;
   return (
-    <div className="flex shrink-0 rounded-lg border border-ink-600 p-0.5">
-      <button type="button" className={btn(view === "files")} onClick={() => onChange("files")}>
+    <div className={segmentGroup}>
+      <button type="button" className={segment(view === "files")} onClick={() => onChange("files")}>
         <IconFile size={13} />
         Files
       </button>
       <button
         type="button"
-        className={btn(view === "diagrams")}
+        className={segment(view === "diagrams")}
         onClick={() => onChange("diagrams")}
       >
         <IconDiagram size={13} />
@@ -92,6 +91,8 @@ export default function LayerPage({ layerId }: { layerId: number }) {
   const layer = entry.status === "ready" ? entry.layer : undefined;
   const files = layer?.files ?? EMPTY_FILES;
   const hunkEntries = useLayerHunkEntries(layer?.id, files);
+  // A chosen hunk stays chosen, whatever scrolls past, until the reader scrolls.
+  const pinned = useRef(false);
   const activeHunk = useMemo(
     () => hunkEntries.find((e) => e.key === activeHunkKey) ?? hunkEntries[0] ?? null,
     [hunkEntries, activeHunkKey],
@@ -99,6 +100,7 @@ export default function LayerPage({ layerId }: { layerId: number }) {
 
   useEffect(() => {
     setExplanationOpen(true);
+    pinned.current = false;
     setActiveHunkKey(null);
     setMobileRailOpen(false);
   }, [layerId]);
@@ -123,6 +125,7 @@ export default function LayerPage({ layerId }: { layerId: number }) {
     let raf = 0;
     const measure = () => {
       raf = 0;
+      if (pinned.current) return;
       const toolbarH =
         el.querySelector<HTMLElement>("[data-lr-toolbar]")?.offsetHeight ?? 48;
       const elRect = el.getBoundingClientRect();
@@ -174,12 +177,25 @@ export default function LayerPage({ layerId }: { layerId: number }) {
       if (!raf) raf = requestAnimationFrame(measure);
     };
     el.addEventListener("scroll", onScroll, { passive: true });
+    const unpin = onUserScroll(el, () => (pinned.current = false));
     measure();
     return () => {
+      unpin();
       el.removeEventListener("scroll", onScroll);
       if (raf) cancelAnimationFrame(raf);
     };
   }, [ui.layerView, entry.status, files, hunkEntries]);
+
+  // A link to a line lands on it once its file is drawn.
+  const linked = route.name === "layer" && route.line ? { file: files[route.fileIndex ?? 0]?.path, line: route.line } : null;
+  useEffect(() => {
+    if (!linked?.file) return;
+    let tries = 0;
+    const timer = window.setInterval(() => {
+      if (scrollToCanvasLine(linked.file!, linked.line, "center") || ++tries > 20) window.clearInterval(timer);
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [linked?.file, linked?.line]);
 
   if (entry.status !== "ready" || !layer) {
     return (
@@ -231,9 +247,14 @@ export default function LayerPage({ layerId }: { layerId: number }) {
     navigate(routeToHash({ name: "layer", layerId, fileIndex: i, projectID: route.projectID }));
 
   const jumpToHunk = (hunk: HunkEntry) => {
+    pinned.current = true;
     setActiveHunkKey(hunk.key);
     if (view === "diagrams") return;
-    const jumped = scrollToCanvasLine(hunk.filePath, hunk.start, "center");
+    // A link to one line (a finding) keeps it; a whole hunk lands on its change.
+    const target = hunk.start === hunk.end ? hunk.start : (hunk.changed ?? hunk).start;
+    const at =layer.files.findIndex((f) => f.path === hunk.filePath);
+    if (at >= 0) navigate(routeToHash({ name: "layer", layerId, fileIndex: at, line: target, projectID: route.projectID }));
+    const jumped = scrollToCanvasLine(hunk.filePath, target, "center");
     if (!jumped) {
       const index = layer.files.findIndex((f) => f.path === hunk.filePath);
       const target =
@@ -242,7 +263,7 @@ export default function LayerPage({ layerId }: { layerId: number }) {
               `[data-lr-file-index="${index}"]`,
             )
           : null;
-      target?.scrollIntoView({ block: "start" });
+      target?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
     }
   };
 
@@ -262,18 +283,19 @@ export default function LayerPage({ layerId }: { layerId: number }) {
         {/* sticky toolbar */}
         <div
           data-lr-toolbar
-          className="sticky top-0 z-30 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-ink-700 bg-[#131316]/95 px-3 py-1.5 backdrop-blur sm:px-4"
+          className="sticky top-0 z-30 flex flex-wrap items-center gap-2 border-b border-ink-700 bg-[#131316]/95 px-3 py-2 backdrop-blur sm:px-4"
         >
-          <Segmented view={view} onChange={setView} diagramCount={layer.diagrams.length} />
+          <Segmented view={view} onChange={setView} diagramCount={layer.diagrams.length + (layer.screens ? 1 : 0)} />
           {view === "files" && <DiffViewToggle />}
           {view === "files" && count > 0 && (
             <FilePager files={layer.files} index={cur} onPick={gotoFile} />
           )}
+          {view === "files" && <FoldButtons files={layer.files} />}
           {view === "files" && isNarrow ? (
             <button
               type="button"
               onClick={openHunkRail}
-              className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-md border border-ink-600 px-2.5 text-xs text-txt-mid transition-colors hover:bg-ink-700 hover:text-txt-hi"
+              className={quietControl}
             >
               <IconPanel size={14} />
               Hunks {hunkEntries.length}
@@ -282,13 +304,12 @@ export default function LayerPage({ layerId }: { layerId: number }) {
         </div>
 
         {view === "diagrams" ? (
-          <>
-            <PipelineBanner passName="diagrams" what="Diagrams" />
-            {layer.diagrams.length === 0 ? (
-              <EmptyPassHint passName="diagrams" what="diagrams" label="Generate diagrams" />
-            ) : null}
-            <DiagramsView diagrams={layer.diagrams} />
-          </>
+          <div className="pt-3 sm:pt-4">
+            <div className="mx-3 mb-3 empty:hidden sm:mx-4">
+              <PipelineBanner passName="diagrams" what="Diagrams" hasOwnAction />
+            </div>
+            <LayerDiagrams key={layer.id} layerID={layer.id} diagrams={layer.diagrams} screens={layer.screens} />
+          </div>
         ) : (
           <>
             <div className="flex flex-col gap-2 px-3 pt-2 empty:hidden sm:px-4 [&>*]:mb-0">

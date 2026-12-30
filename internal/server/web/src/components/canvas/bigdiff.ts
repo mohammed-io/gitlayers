@@ -1,3 +1,4 @@
+import { appLocation } from "../../lib/location.ts";
 // Dev-only synthetic big-diff fixture for the canvas renderer, enabled with
 // a `?bigdiff[=<lines>]` param in the hash (e.g. #/project/<id>/files?bigdiff
 // or #/files?bigdiff=50000). Generates a deterministic ~N-row unified diff
@@ -11,7 +12,7 @@ import type { LayerFile } from "../../types";
  * this mode, so normal usage never pays for instrumentation.
  */
 export const BIGDIFF_MODE = new URLSearchParams(
-  window.location.hash.split("?")[1] ?? "",
+  appLocation().split("?")[1] ?? "",
 ).has("bigdiff");
 
 /** Small deterministic LCG so the fixture is byte-stable across runs. */
@@ -43,9 +44,9 @@ function sampleLine(rnd: () => number, i: number): string {
  * One 50k-row file by default; `?bigdiff=20000` scales the row count.
  */
 export function bigDiffFiles(): LayerFile[] | null {
-  const qi = window.location.hash.indexOf("?");
+  const qi = appLocation().indexOf("?");
   if (qi === -1) return null;
-  const raw = new URLSearchParams(window.location.hash.slice(qi + 1)).get("bigdiff");
+  const raw = new URLSearchParams(appLocation().slice(qi + 1)).get("bigdiff");
   if (raw === null) return null;
   const requested = Number.parseInt(raw, 10);
   const targetRows = Number.isFinite(requested) && requested > 0 ? Math.min(requested, 200000) : 50000;

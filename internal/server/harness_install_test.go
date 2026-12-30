@@ -43,3 +43,50 @@ func TestInstallHarnessAdapter(t *testing.T) {
 		t.Errorf("npm args = %q", got)
 	}
 }
+
+func TestInstallHarnessAdapterFailureReturnsTail(t *testing.T) {
+	dir := t.TempDir()
+	npm := "#!/bin/sh\n" +
+		"echo one >&2\n" +
+		"echo two >&2\n" +
+		"echo three >&2\n" +
+		"echo four >&2\n" +
+		"echo five >&2\n" +
+		"echo six >&2\n" +
+		"exit 7\n"
+	if err := os.WriteFile(filepath.Join(dir, "npm"), []byte(npm), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/harnesses/x/install", nil)
+	req.SetPathValue("id", "claude")
+	req.RemoteAddr = "127.0.0.1:5000"
+	res := (&Server{}).installHarnessAdapter(web.NewRequest(req))
+	if res.Status != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502", res.Status)
+	}
+	body := string(res.Body)
+	if !strings.Contains(body, "npm install failed:") {
+		t.Fatalf("body missing failure prefix: %q", body)
+	}
+	for _, want := range []string{"three", "four", "five", "six"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("body missing tail line %q: %q", want, body)
+		}
+	}
+	if strings.Contains(body, "one") || strings.Contains(body, "two") {
+		t.Fatalf("body kept lines outside the four-line tail: %q", body)
+	}
+}
+
+func TestInstallHarnessAdapterMissingNpmFails(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	req := httptest.NewRequest(http.MethodPost, "/api/harnesses/x/install", nil)
+	req.SetPathValue("id", "claude")
+	req.RemoteAddr = "127.0.0.1:5000"
+	res := (&Server{}).installHarnessAdapter(web.NewRequest(req))
+	if res.Status != http.StatusBadGateway || !strings.Contains(string(res.Body), "npm install failed:") {
+		t.Fatalf("missing npm response = %d %q", res.Status, res.Body)
+	}
+}

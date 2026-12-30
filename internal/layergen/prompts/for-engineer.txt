@@ -1,0 +1,6 @@
+FOR THE ENGINEER
+You are explaining to a new engineer who just joined the team.
+- Start with what a person will notice. Mention inner code after that.
+- Use the product's own names. Add a code name when it helps find the change.
+- Cover every change you were asked about, and claim only what the diff shows.
+- A title names the main change in a few words.

@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { IconFlask } from "../../ui/icons";
 import type { Layer } from "../../types";
 import { layerLineCounts } from "../../components/shell-model";
-import { IconArrowUpRight, IconChevronDown, IconChevronUp } from "../../ui/icons";
+import { IconArrowUpRight, IconChevronRight } from "../../ui/icons";
 import {
   hunkLocation,
   type HunkEntry,
@@ -31,12 +31,15 @@ export function WarningIcon({ size = 14 }: { size?: number }) {
   );
 }
 
-function ItemList({ items }: { items: { key: string; where: string; title: string; question?: string; open: () => void }[] }) {
+function ItemList({ items }: { items: { key: string; where: string; title: string; question?: string; level?: string; open: () => void }[] }) {
   return (
     <ul className="mt-1.5 flex flex-col gap-2">
       {items.map((item) => (
         <li key={item.key} className="flex min-w-0 flex-col items-start">
-          <span className="text-sm leading-snug text-txt-hi">{item.question ?? item.title}</span>
+          <span className="text-sm leading-snug text-txt-hi">
+            {item.level && !item.question ? <span className="mr-1.5 text-xs capitalize text-txt-lo">{item.level}</span> : null}
+            {item.question ?? item.title}
+          </span>
           <button type="button" onClick={item.open} title={`Go to ${item.where}`} className="focus-ring inline-flex min-h-11 max-w-full items-center gap-1 rounded font-mono text-xs text-[#add4ff] hover:underline sm:min-h-0">
             <span className="truncate">{item.where}</span>
             <IconArrowUpRight size={12} aria-hidden="true" className="shrink-0" />
@@ -44,6 +47,16 @@ function ItemList({ items }: { items: { key: string; where: string; title: strin
         </li>
       ))}
     </ul>
+  );
+}
+
+/** A side with nothing on it is left out: "−0" says nothing. */
+function LineCounts({ added, deleted }: { added: number; deleted: number }) {
+  return (
+    <span className="inline-flex gap-1.5">
+      {added > 0 ? <span className="text-[#7ee2a8]">+{added}</span> : null}
+      {deleted > 0 ? <span className="text-[#f1998f]">−{deleted}</span> : null}
+    </span>
   );
 }
 
@@ -80,6 +93,7 @@ export function LayerExplanation({
       where: f.line > 0 ? `${f.file}:${f.line}` : f.file,
       title: f.title,
       question: f.question,
+      level: f.severity,
       severe: ["critical", "major"].includes(f.severity.toLowerCase()),
       open: () => openLine(f.file, f.line),
     })),
@@ -94,9 +108,10 @@ export function LayerExplanation({
       const file = entry?.filePath ?? c.files.find((f) => paths.has(f)) ?? "";
       return {
         key: c.id,
-        where: entry ? hunkLocation(entry.filePath, entry.start, entry.end) : file,
+        where: entry ? hunkLocation(entry.filePath, (entry.changed ?? entry).start, (entry.changed ?? entry).end) : file,
         title: c.title,
         question: c.question,
+        level: c.severity,
         severe: true,
         open: () => (entry ? onOpenHunk(entry) : openLine(file, 1)),
       };
@@ -110,65 +125,64 @@ export function LayerExplanation({
   const panelId = `layer-explanation-${layer.id}`;
   return (
     <div className="px-3 py-2 sm:px-4">
-      {actions ? <div className="mb-1.5">{actions}</div> : null}
-      <div className="flex items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h1 className="text-lg font-bold leading-tight text-txt-hi sm:text-[22px]">
+      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+        <div className="flex min-w-0 flex-1 basis-[11rem] flex-wrap items-center gap-x-3 gap-y-1">
+          <h1 className="min-w-0 text-lg font-semibold leading-tight text-txt-hi sm:text-xl">
+            <button
+              type="button"
+              onClick={onToggle}
+              aria-expanded={expanded}
+              aria-controls={panelId}
+              title={expanded ? "Hide the explanation" : "Show the explanation"}
+              className="focus-ring group -ml-1 flex min-h-11 items-center gap-1.5 rounded-md py-1 pl-1 pr-1.5 text-left sm:min-h-8"
+            >
+              <IconChevronRight
+                size={18}
+                aria-hidden="true"
+                className={`shrink-0 text-txt-lo transition-transform duration-200 ease-out group-hover:text-txt-hi motion-reduce:transition-none ${expanded ? "rotate-90" : ""}`}
+              />
               {layer.title}
-            </h1>
-            <span className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 font-mono text-xs tabular-nums">
-              <span
-                title={`Product changes (test lines excluded): +${counts.productAdded} added, −${counts.productDeleted} removed`}
-              >
+            </button>
+          </h1>
+          <span
+            className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-xs leading-5 tabular-nums"
+            title={`Product: +${counts.productAdded} −${counts.productDeleted}. Tests: +${counts.testAdded} −${counts.testDeleted}. Total: +${counts.productAdded + counts.testAdded} −${counts.productDeleted + counts.testDeleted}.`}
+          >
+            {counts.productAdded > 0 || counts.productDeleted > 0 ? (
+              <span>
                 <span className="sr-only">Product changes: </span>
-                <span className="text-[#7ee2a8]">+{counts.productAdded}</span>{" "}
-                <span className="text-[#f1998f]">−{counts.productDeleted}</span>
+                <LineCounts added={counts.productAdded} deleted={counts.productDeleted} />
               </span>
-              {hasTestLines ? (
-                <span
-                  className="inline-flex items-center gap-1.5 rounded-md border border-ink-600 px-1.5"
-                  title={`Test changes: +${counts.testAdded} added, −${counts.testDeleted} removed`}
-                >
-                  <span className="text-txt-lo"><IconFlask size={12} /></span>
-                  <span className="sr-only">Test changes: </span>
-                  <span>
-                    <span className="text-[#7ee2a8]">+{counts.testAdded}</span>{" "}
-                    <span className="text-[#f1998f]">−{counts.testDeleted}</span>
-                  </span>
-                </span>
-              ) : null}
-              {hasTestLines ? (
-                <span className="text-txt-lo" title="All changes, tests included">
-                  <span className="sr-only">Total: </span>(
-                  <span className="text-[#7ee2a8]">+{counts.productAdded + counts.testAdded}</span>{" "}
-                  <span className="text-[#f1998f]">−{counts.productDeleted + counts.testDeleted}</span>)
-                </span>
-              ) : null}
-            </span>
-          </div>
+            ) : null}
+            {hasTestLines ? (
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-ink-600 px-1.5">
+                <span className="flex text-[#cbb6ff]"><IconFlask size={12} /></span>
+                <span className="sr-only">Test changes: </span>
+                <LineCounts added={counts.testAdded} deleted={counts.testDeleted} />
+              </span>
+            ) : null}
+            {hasTestLines ? (
+              <span className="inline-flex items-center text-txt-lo" title="All changes, tests included">
+                <span className="sr-only">Total: </span>(
+                <LineCounts added={counts.productAdded + counts.testAdded} deleted={counts.productDeleted + counts.testDeleted} />)
+              </span>
+            ) : null}
+          </span>
         </div>
-        <button
-          type="button"
-          onClick={onToggle}
-          aria-expanded={expanded}
-          aria-controls={panelId}
-          className="focus-ring flex min-h-11 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-txt-mid transition-colors hover:bg-ink-700 hover:text-txt-hi sm:min-h-8"
-        >
-          {expanded ? "Collapse" : "Expand"}
-          {expanded ? (
-            <IconChevronUp size={14} aria-hidden="true" />
-          ) : (
-            <IconChevronDown size={14} aria-hidden="true" />
-          )}
-        </button>
+        {actions}
       </div>
 
       {expanded ? (
-        <div id={panelId} className="mt-1.5 sm:mt-2">
+        <div id={panelId} className="mt-1.5 sm:pl-6">
           {description ? (
             <p className="max-w-[900px] text-sm leading-relaxed text-txt-mid sm:text-[15px]">
               {description}
+            </p>
+          ) : null}
+          {layer.check ? (
+            <p className="mt-2 flex max-w-[900px] items-start gap-2 text-sm leading-relaxed text-txt-hi sm:text-[15px]">
+              <span className="mt-1 flex shrink-0 text-[#ffce80]"><WarningIcon size={14} /></span>
+              <span>{layer.check}</span>
             </p>
           ) : null}
 
@@ -183,7 +197,8 @@ export function LayerExplanation({
           ) : null}
           {showHumanReview && defects.length > 0 ? (
             <section aria-label="AI findings" className="mt-3 rounded-lg border border-ink-700 px-3 py-2.5 sm:px-4">
-              <h2 className="text-sm font-semibold text-txt-hi">AI findings</h2>
+              <h2 className="text-sm font-semibold text-txt-hi">Problems to fix</h2>
+              <p className="text-xs leading-5 text-txt-lo">For the author. None of these needs a decision from you.</p>
               <ItemList items={defects} />
             </section>
           ) : null}

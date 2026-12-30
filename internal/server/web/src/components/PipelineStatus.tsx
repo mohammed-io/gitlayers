@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { formatDuration, passElapsed, retryPipeline, usePassLog, usePipeline, usePipelineStreamLive } from "../lib/pipeline";
 import { navigate } from "../router";
+import { isGenerating, pendingPass } from "../lib/pending-pass";
 import { routeToHash, type PipelinePass } from "../types";
 import { Chip, Dot } from "../ui/kit";
 import { IconCheckCircle, IconRefresh, IconSpinner, IconX } from "../ui/icons";
@@ -84,7 +85,7 @@ function runningBlocker(passes: PipelinePass[]): string | undefined {
  * Inline generating/failed banner for one pipeline pass. Rendered by the page
  * that consumes the pass's artifact when that artifact is absent.
  */
-export function PipelineBanner({ passName, what }: { passName: PipelinePass["name"]; what: string }) {
+export function PipelineBanner({ passName, what, hasOwnAction = false }: { passName: PipelinePass["name"]; what: string; hasOwnAction?: boolean }) {
   const entry = usePipeline();
   if (entry.status !== "ready") return null;
   const pass = entry.snapshot.passes.find((p) => p.name === passName);
@@ -141,15 +142,17 @@ export function PipelineBanner({ passName, what }: { passName: PipelinePass["nam
     );
   }
 
-  // pending (queued behind earlier passes) — no timer: it has not started.
-  // "Generate now" resumes the whole tail, which still needs every pass
-  // idle; per-pass retries have no such gate.
+  // pending — no timer: it has not started. "Generate now" resumes the
+  // whole tail, which still needs every pass idle; per-pass retries have no
+  // such gate.
+  const pending = pendingPass(entry.snapshot.overall, hasOwnAction);
+  if (pending === "hidden") return null;
   return (
     <div className="flex flex-wrap items-center gap-2 rounded-lg border border-ink-600 bg-ink-850 px-3 py-2.5">
-      <Dot color={STATUS_DOT.pending} />
+      {pending === "queued" ? <IconSpinner size={14} className="shrink-0 text-acc-blue" /> : <Dot color={STATUS_DOT.pending} />}
       <p className="min-w-0 flex-1 text-xs text-txt-mid">
-        <span className="font-medium text-txt-hi">{pass.title} is queued.</span>{" "}
-        It generates after the earlier passes land; {what} appears here then.
+        <span className="font-medium text-txt-hi">{pass.title} {pending === "queued" ? "is queued." : "has not run."}</span>{" "}
+        {pending === "queued" ? `It generates after the earlier passes land; ${what} appears here then.` : `${what} appears here once it does.`}
       </p>
       <RetryButton
         projectID={projectID}
@@ -208,7 +211,7 @@ export function PreviousRunNotice({ passName, what }: { passName: PipelinePass["
   const entry = usePipeline();
   if (entry.status !== "ready") return null;
   const pass = entry.snapshot.passes.find((p) => p.name === passName);
-  const live = pass?.status === "running" || (pass?.status === "pending" && entry.snapshot.overall === "running");
+  const live = pass?.status === "running" || (pass?.status === "pending" && isGenerating(entry.snapshot.overall));
   if (!pass || !live) return null;
   return (
     <div className="mb-3 flex items-center gap-2 rounded-lg border border-ink-600 bg-ink-850 px-3 py-2 text-xs text-txt-mid">
@@ -239,7 +242,9 @@ export function PipelineCard() {
   return (
     <div className="rounded-lg border border-ink-700 bg-ink-900 px-2.5 py-2 mb-2">
       <div className="flex items-center gap-1.5">
-        <Dot color={STATUS_DOT[snapshot.overall] ?? STATUS_DOT.pending} />
+        <span className="flex size-3 shrink-0 items-center justify-center">
+          <Dot color={STATUS_DOT[snapshot.overall] ?? STATUS_DOT.pending} />
+        </span>
         <span className="text-[13px] text-txt-hi">Generation</span>
         {live ? (
           <span
@@ -249,7 +254,7 @@ export function PipelineCard() {
             live
           </span>
         ) : null}
-        <span className="ml-auto text-2xs capitalize text-txt-faint">
+        <span className="ml-auto font-mono text-2xs capitalize tabular-nums text-txt-faint">
           {idle ? "Not started" : snapshot.overall}
           {idle ? null : ` · ${formatDuration(snapshot.passes.reduce((total, p) => total + passElapsed(p), 0))}`}
         </span>
@@ -262,14 +267,16 @@ export function PipelineCard() {
       <div className="mt-1.5 flex flex-col gap-1">
         {snapshot.passes.map((p) => (
           <div key={p.name} className="flex items-center gap-1.5 text-2xs">
-            {p.status === "running" ? (
+            {p.status === "running" || (p.status === "pending" && regenerating) ? (
               <IconSpinner size={12} className="shrink-0 text-acc-blue" />
             ) : p.status === "done" ? (
               <IconCheckCircle size={12} className="shrink-0 text-acc-green" />
             ) : p.status === "failed" ? (
               <IconX size={12} className="shrink-0 text-crit" />
             ) : (
-              <Dot color={STATUS_DOT[p.status] ?? STATUS_DOT.pending} />
+              <span className="flex size-3 shrink-0 items-center justify-center">
+                <Dot color={STATUS_DOT[p.status] ?? STATUS_DOT.pending} />
+              </span>
             )}
             <button
               type="button"
@@ -359,7 +366,7 @@ export function LayerListStatus() {
   const entry = usePipeline();
   if (entry.status !== "ready") return null;
   const { snapshot, projectID } = entry;
-  if (snapshot.overall === "running") {
+  if (isGenerating(snapshot.overall)) {
     const running = snapshot.passes.filter((p) => p.status === "running");
     const done = snapshot.passes.filter((p) => p.status === "done").length;
     const layering = running.some((p) => p.name === "layers");
@@ -368,7 +375,7 @@ export function LayerListStatus() {
         <p className="flex items-center gap-2 text-txt-hi">
           <IconSpinner size={12} className="shrink-0 text-acc-blue" />
           <span className="min-w-0 flex-1 truncate">
-            {layering ? "Grouping changes into layers…" : `${running.map((p) => p.title).join(", ") || "Working"}…`}
+            {layering ? "Grouping changes into layers…" : `${running.map((p) => p.title).join(", ") || "Starting"}…`}
           </span>
           <span className="shrink-0 font-mono tabular-nums text-txt-lo">
             {formatDuration(Math.max(0, ...running.map(passElapsed)))}

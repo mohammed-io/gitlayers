@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"path/filepath"
 	"time"
+
+	"go.laravel.com/db"
+	"go.laravel.com/model"
 )
 
 // Project lifecycle states (schema §1, projects.state).
@@ -62,6 +65,31 @@ func LegacyProjectID(path string) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// projectModel is the Laravel model of a projects row; timestamps are Unix
+// seconds.
+type projectModel struct {
+	model.Model
+	ID        string `db:"id"`
+	Path      string `db:"path"`
+	Branch    string `db:"branch"`
+	State     string `db:"state"`
+	CreatedAt int64  `db:"created_at"`
+	LastPing  int64  `db:"last_ping"`
+}
+
+func (projectModel) TableName() string { return "projects" }
+
+func (r projectModel) project() Project {
+	return Project{
+		ID:        r.ID,
+		Path:      r.Path,
+		Branch:    r.Branch,
+		State:     r.State,
+		CreatedAt: time.Unix(r.CreatedAt, 0).UTC(),
+		LastPing:  time.Unix(r.LastPing, 0).UTC(),
+	}
+}
+
 // UpsertProject registers the repo at path checked out on branch with the
 // given state and returns its id plus whether the row already existed.
 // Path and branch are absolutized/derived by the store, so every spelling
@@ -78,54 +106,26 @@ func (d *DB) UpsertProject(path, branch, state string) (string, bool, error) {
 	id := projectIdentity(abs, branch)
 	ctx := d.bind(context.Background())
 
-	found, err := selectRows[int](ctx, `SELECT 1 FROM projects WHERE id = ?`, id)
+	found, err := model.Query[projectModel]().Where("id", "=", id).Exists(ctx)
 	if err != nil {
 		return "", false, fmt.Errorf("store: lookup project %s: %w", id, err)
 	}
 
-	if _, err := execRows(ctx, `
-		INSERT INTO projects (id, path, branch, state)
-		VALUES (?, ?, ?, ?)
-		ON CONFLICT (id) DO UPDATE SET
-			state = excluded.state,
-			last_ping = unixepoch()
-	`, id, abs, branch, state); err != nil {
+	if _, err := db.Table("projects").UpsertSet(ctx,
+		[]db.Values{{"id": id, "path": abs, "branch": branch, "state": state}},
+		[]string{"id"},
+		db.Values{"state": db.Excluded("state"), "last_ping": db.Raw("unixepoch()")},
+	); err != nil {
 		return "", false, fmt.Errorf("store: upsert project %s: %w", abs, err)
 	}
-	return id, len(found) > 0, nil
+	return id, found, nil
 }
-
-// projectRow is a projects row as stored: timestamps are Unix seconds.
-type projectRow struct {
-	ID        string `db:"id"`
-	Path      string `db:"path"`
-	Branch    string `db:"branch"`
-	State     string `db:"state"`
-	CreatedAt int64  `db:"created_at"`
-	LastPing  int64  `db:"last_ping"`
-}
-
-func (r projectRow) project() Project {
-	return Project{
-		ID:        r.ID,
-		Path:      r.Path,
-		Branch:    r.Branch,
-		State:     r.State,
-		CreatedAt: time.Unix(r.CreatedAt, 0).UTC(),
-		LastPing:  time.Unix(r.LastPing, 0).UTC(),
-	}
-}
-
-const projectColumns = `id, path, branch, state, created_at, last_ping`
 
 // GetProject returns the project with id, or ErrNotFound.
 func (d *DB) GetProject(id string) (Project, error) {
-	row, err := selectRow[projectRow](d.bind(context.Background()), `
-		SELECT `+projectColumns+`
-		FROM projects WHERE id = ?
-	`, id)
+	row, err := model.Query[projectModel]().Where("id", "=", id).First(d.bind(context.Background()))
 	if err != nil {
-		return Project{}, fmt.Errorf("store: %w", err)
+		return Project{}, fmt.Errorf("store: %w", notFound(err))
 	}
 	return row.project(), nil
 }
@@ -134,11 +134,10 @@ func (d *DB) GetProject(id string) (Project, error) {
 // row id as tiebreak). Display ordering (pinned first, etc.) is a concern
 // of the server adapter.
 func (d *DB) ListProjects() ([]Project, error) {
-	rows, err := selectRows[projectRow](d.bind(context.Background()), `
-		SELECT `+projectColumns+`
-		FROM projects
-		ORDER BY created_at, rowid
-	`)
+	rows, err := model.Query[projectModel]().
+		OrderBy("created_at").
+		OrderByRaw("rowid").
+		Get(d.bind(context.Background()))
 	if err != nil {
 		return nil, fmt.Errorf("store: list projects: %w", err)
 	}
@@ -152,28 +151,17 @@ func (d *DB) ListProjects() ([]Project, error) {
 // TouchProject sets last_ping to ts (explicit for deterministic callers and
 // tests). Unknown projects are ErrNotFound.
 func (d *DB) TouchProject(id string, ts time.Time) error {
-	return updateOne(d, "touch project", `UPDATE projects SET last_ping = ? WHERE id = ?`,
-		ts.UTC().Unix(), id)
+	n, err := model.Query[projectModel]().Where("id", "=", id).
+		Update(d.bind(context.Background()), db.Values{"last_ping": ts.UTC().Unix()})
+	return checkedUpdate("touch project", n, err)
 }
 
 // SetProjectState moves the project to one of the Project* states. Values
 // outside the schema's CHECK list are rejected by SQLite.
 func (d *DB) SetProjectState(id, state string) error {
-	return updateOne(d, "set project state", `UPDATE projects SET state = ? WHERE id = ?`,
-		state, id)
-}
-
-// updateOne runs a single-row UPDATE and maps an affected-rows count of zero
-// to ErrNotFound.
-func updateOne(d *DB, what, query string, args ...any) error {
-	n, err := execRows(d.bind(context.Background()), query, args...)
-	if err != nil {
-		return fmt.Errorf("store: %s: %w", what, err)
-	}
-	if n == 0 {
-		return fmt.Errorf("store: %s: %w", what, ErrNotFound)
-	}
-	return nil
+	n, err := model.Query[projectModel]().Where("id", "=", id).
+		Update(d.bind(context.Background()), db.Values{"state": state})
+	return checkedUpdate("set project state", n, err)
 }
 
 // projectIdentity hashes the identity tuple. NUL cannot appear in a

@@ -10,8 +10,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"os/exec"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +18,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
+	"github.com/mohammed-io/letsreview/internal/browser"
 	"github.com/mohammed-io/letsreview/internal/config"
 	"github.com/mohammed-io/letsreview/internal/gitdiff"
 	"github.com/mohammed-io/letsreview/internal/server"
@@ -544,7 +543,7 @@ func (m *MCPServer) doRequestCodeReview(ctx context.Context, repoPath, mode, bas
 
 	// Hash route keeps the URL shareable and project-explicit; the session
 	// ID travels in the tool result for the agent.
-	url := fmt.Sprintf("http://%s/#/project/%s/overview", m.httpAddr(), project.ID)
+	url := fmt.Sprintf("http://%s/project/%s/overview", m.httpAddr(), project.ID)
 	openBrowser(url)
 	// status=started always echoes the harness decision — the layers pass
 	// on top, every pass in passes[] — so the calling agent can state what
@@ -871,15 +870,4 @@ func toJSON(v any) string {
 	return string(b)
 }
 
-var openBrowser = func(url string) {
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		cmd = exec.Command("open", url)
-	case "windows":
-		cmd = exec.Command("cmd", "/c", "start", url)
-	default:
-		cmd = exec.Command("xdg-open", url)
-	}
-	cmd.Start()
-}
+var openBrowser = browser.Open

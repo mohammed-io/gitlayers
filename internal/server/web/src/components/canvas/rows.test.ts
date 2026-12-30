@@ -48,7 +48,7 @@ test("measureRows keeps short unified diffs container-wide", () => {
   assert.equal(m.codeBudget, Math.ceil(900) - m.gutterWidth);
 });
 
-test("measureRows widens content for long unified lines (native horizontal pan, no 120 cap)", () => {
+test("measureRows wraps long unified lines instead of scrolling sideways", () => {
   const long = "x".repeat(240);
   const rows = buildCanvasRows(
     [
@@ -61,9 +61,11 @@ test("measureRows widens content for long unified lines (native horizontal pan, 
   );
   const m = measureRows(rows, 400);
   const cw = charWidth();
-  assert.ok(m.contentWidth > 400, "content must widen past the container");
-  assert.ok(m.contentWidth >= m.gutterWidth + 240 * cw);
-  assert.ok(m.codeBudget > 120 * cw, "the legacy 120-char ceiling is gone");
+  assert.equal(m.contentWidth, 400);
+  assert.ok(m.lineCounts[0] > 1);
+  assert.equal(rowHeightOf(m, 0), m.lineCounts[0] * LINE_HEIGHT);
+  assert.equal(m.totalHeight, rowHeightOf(m, 0));
+  assert.ok(m.gutterWidth + m.leftCols * cw <= 400, "each wrapped line fits");
 });
 
 test("wrapSegments breaks at a late space and hard-breaks otherwise", () => {

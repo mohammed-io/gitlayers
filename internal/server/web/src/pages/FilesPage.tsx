@@ -1,3 +1,5 @@
+import { appLocation } from "../lib/location";
+import { scrollBehavior } from "../lib/scroll";
 import {
   useCallback,
   useEffect,
@@ -335,7 +337,7 @@ export default function FilesPage({ file: fileProp }: { file?: string } = {}) {
   useEffect(() => {
     if (!target || !targetRendered) return;
     const scroll = () => {
-      wrappers.current.get(target)?.scrollIntoView({ block: "start" });
+      wrappers.current.get(target)?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
     };
     scroll();
     const t1 = window.setTimeout(scroll, 150);
@@ -360,7 +362,9 @@ export default function FilesPage({ file: fileProp }: { file?: string } = {}) {
       if (scrollToCanvasLine(target, routeLine, "center")) return;
       if (tries++ < 24) timer = window.setTimeout(jump, 250);
     };
-    jump();
+    // After the card effect above has made its last scroll (400ms), or it
+    // would pull the view back to the top of the file.
+    timer = window.setTimeout(jump, 500);
     return () => window.clearTimeout(timer);
   }, [target, routeLine, targetRendered, dataSettled]);
 
@@ -417,8 +421,8 @@ export default function FilesPage({ file: fileProp }: { file?: string } = {}) {
         file: path,
         projectID: route.projectID,
       });
-      if (target === path || window.location.hash === hash) {
-        wrappers.current.get(path)?.scrollIntoView({ block: "start" });
+      if (target === path || appLocation() === hash) {
+        wrappers.current.get(path)?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
         return;
       }
       navigate(hash);
@@ -445,8 +449,8 @@ export default function FilesPage({ file: fileProp }: { file?: string } = {}) {
       line: entry.start,
       projectID: route.projectID,
     });
-    if (window.location.hash === hash) {
-      wrappers.current.get(entry.filePath)?.scrollIntoView({ block: "start" });
+    if (appLocation() === hash) {
+      wrappers.current.get(entry.filePath)?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
       scrollToCanvasLine(entry.filePath, entry.start, "center");
       return;
     }

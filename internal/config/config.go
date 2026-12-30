@@ -88,6 +88,9 @@ type Pass struct {
 	// Enabled switches the step off with `enabled = false`. Nil (absent)
 	// means enabled. Layers can never be disabled.
 	Enabled *bool `toml:"enabled"`
+	// ForEngineer adds the "new engineer on the team" writing rules to the
+	// step's prompts. Nil (absent) keeps the step's default.
+	ForEngineer *bool `toml:"for_engineer"`
 }
 
 // StepEnabled reports whether the named pipeline step runs. Absent
@@ -292,6 +295,9 @@ func mergePass(dst, src *Pass) {
 	}
 	if src.Enabled != nil {
 		dst.Enabled = src.Enabled
+	}
+	if src.ForEngineer != nil {
+		dst.ForEngineer = src.ForEngineer
 	}
 }
 

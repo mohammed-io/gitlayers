@@ -1,3 +1,4 @@
+import { appLocation, subscribeLocation } from "../lib/location";
 import { splitSettings } from "../lib/settings-route";
 import { useState, useSyncExternalStore } from "react";
 import { useQueries } from "@tanstack/react-query";
@@ -9,11 +10,6 @@ import { IconX } from "../ui/icons";
 import GithubBrowser from "./projects/GithubBrowser";
 import ProjectRow, { type Progress } from "./ProjectRow";
 import { githubViewFromHash } from "./projects/github-browser-url";
-
-function subscribeHash(onChange: () => void) {
-  window.addEventListener("hashchange", onChange);
-  return () => window.removeEventListener("hashchange", onChange);
-}
 
 async function getJSON<T>(path: string): Promise<T | undefined> {
   const res = await fetch(path);
@@ -104,7 +100,7 @@ function CloseButton({ project }: { project: ProjectInfo }) {
 export default function ProjectsPage() {
   const { projects, loaded } = useProjects();
   const progress = useProgress(projects);
-  const hash = useSyncExternalStore(subscribeHash, () => splitSettings(window.location.hash).base);
+  const hash = useSyncExternalStore(subscribeLocation, () => splitSettings(appLocation()).base);
   // Inside a repository or PR the address bar already says where we are.
   if (githubViewFromHash(hash)) {
     return (

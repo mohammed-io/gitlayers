@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 	"net/http"
 	"net/url"
 	"strings"
-	"unicode/utf8"
 )
 
 // GitHub caps pull request bodies at 65536 characters.
@@ -46,7 +46,7 @@ func (e *pullDescriptionConflictError) Error() string {
 // still equals expectedBody. The request is a no-op on conflict (409).
 func (s *Server) handlePullDescription(r *web.Request) *web.Response {
 	var req pullDescriptionRequest
-	if err := decodePullJSON(r.Request, &req); err != nil {
+	if err := decodePullJSON(r, &req); err != nil {
 		return writePullError(err)
 	}
 	target, err := parsePullTarget(req.URL)
@@ -56,7 +56,7 @@ func (s *Server) handlePullDescription(r *web.Request) *web.Response {
 	if target.Kind != "pull" {
 		return writePullError(newPullClientError(http.StatusBadRequest, "invalid_url", "description edits require a pull request URL: github.com/{owner}/{repo}/pull/{number}"))
 	}
-	if err := validatePullDescriptionRequest(req); err != nil {
+	if err := validatePullDescriptionRequest(r.Context(), req); err != nil {
 		return writePullError(err)
 	}
 	provider, err := s.pullProvider()
@@ -78,15 +78,28 @@ func (s *Server) handlePullDescription(r *web.Request) *web.Response {
 	return jsonResponse(http.StatusOK, pullDescriptionResponse{Body: updated, Warnings: warnings})
 }
 
-func validatePullDescriptionRequest(req pullDescriptionRequest) error {
-	if req.Body == nil {
-		return newPullClientError(http.StatusBadRequest, "invalid_request", "body is required")
+func validatePullDescriptionRequest(ctx context.Context, req pullDescriptionRequest) error {
+	failure, err := validateBoundFields(ctx, &req,
+		rule.Field(&req.Body, requiredValueRule{message: "body is required"}),
+		rule.Field(&req.ExpectedBody, requiredValueRule{message: "expectedBody is required"}),
+	)
+	if err != nil {
+		return err
 	}
-	if req.ExpectedBody == nil {
-		return newPullClientError(http.StatusBadRequest, "invalid_request", "expectedBody is required")
+	if failure != nil {
+		return newPullClientError(http.StatusBadRequest, "invalid_request", failure.Messages[0])
 	}
-	if utf8.RuneCountInString(*req.Body) > pullDescriptionMaxChars {
-		return newPullClientError(http.StatusUnprocessableEntity, "validation", fmt.Sprintf("pull request description exceeds %d characters", pullDescriptionMaxChars))
+	failure, err = validateBoundFields(ctx, &req,
+		rule.Field(&req.Body, maxRunesRule{
+			max:     pullDescriptionMaxChars,
+			message: fmt.Sprintf("pull request description exceeds %d characters", pullDescriptionMaxChars),
+		}),
+	)
+	if err != nil {
+		return err
+	}
+	if failure != nil {
+		return newPullClientError(http.StatusUnprocessableEntity, "validation", failure.Messages[0])
 	}
 	return nil
 }

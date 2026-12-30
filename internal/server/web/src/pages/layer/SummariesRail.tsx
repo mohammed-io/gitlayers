@@ -1,3 +1,7 @@
+import { splitLocation } from "../../lib/split-location";
+import { splitExplain } from "../../lib/explain-hunk";
+import { onUserScroll, scrollBehavior } from "../../lib/scroll";
+import { HunkExplain } from "./HunkExplain";
 import { IconChevronDown } from "../../ui/icons";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { LayerFile } from "../../types";
@@ -25,7 +29,7 @@ import {
 import { useLayerHunkEntries } from "./use-layer-hunks";
 import { HunkQuestions } from "./HunkQuestions";
 import { useHunkQuestions } from "../../lib/hunk-questions";
-import { RichText } from "./blocks";
+import { QuestionBlock, RichText } from "./blocks";
 
 type RailTab = "hunks" | "comments";
 
@@ -38,12 +42,12 @@ function isNarrowViewport(): boolean {
 }
 
 function jumpToEntry(entry: HunkEntry) {
-  const jumped = scrollToCanvasLine(entry.filePath, entry.start, "center");
+  const jumped = scrollToCanvasLine(entry.filePath, (entry.changed ?? entry).start, "center");
   if (!jumped) {
     const hit = Array.from(
       document.querySelectorAll<HTMLElement>("[data-kbd-file]"),
     ).find((el) => el.dataset.kbdFile === entry.filePath);
-    hit?.scrollIntoView({ block: "start" });
+    hit?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
   }
 }
 
@@ -82,36 +86,38 @@ function HunkExplanationCard({
   onJump: () => void;
   cardRef: (el: HTMLElement | null) => void;
 }) {
-  const loc = hunkLocation(entry.filePath, entry.start, entry.end);
+  const shown = entry.changed ?? entry;
+  const loc = hunkLocation(entry.filePath, shown.start, shown.end);
+  const [name, lines] = splitLocation(loc).file.split(/:(?=[^:]*$)/);
   const review = useReview();
-  const answers = useHunkQuestions(review.session?.id ?? null, entry.key).questions.filter((q) => q.answer).length;
+  const { explain, asked } = splitExplain(useHunkQuestions(review.session?.id ?? null, entry.key).questions);
+  // Active and idle cards share one box, so moving between hunks shifts nothing.
   return (
     <article
       ref={cardRef}
       data-lr-hunk-key={entry.key}
       aria-current={active ? "true" : undefined}
-      className={
-        active
-          ? "rounded-lg border border-[#46566c] bg-[#20242c] p-3"
-          : "border-b border-ink-700 px-1 py-3"
-      }
+      className={`mb-1 rounded-lg border p-3 ${
+        active ? "border-[#46566c] bg-[#20242c]" : "border-transparent hover:bg-ink-850"
+      }`}
     >
-      <button
-        type="button"
-        onClick={onJump}
-        title={`Go to ${loc}`}
-        className="focus-ring inline-flex min-h-11 max-w-full items-center gap-1 rounded text-left font-mono text-xs text-[#add4ff] hover:underline sm:min-h-0"
-      >
-        <span className="truncate">{loc}</span>
-        <IconArrowUpRight size={12} aria-hidden="true" className="shrink-0" />
-      </button>
-      {answers ? (
-        <span title={`${answers} AI answer${answers === 1 ? "" : "s"}`} className="ml-2 inline-block rounded border border-[#cbb6ff]/50 px-1 align-middle text-[11px] font-semibold text-[#cbb6ff]">
-          AI ({answers})
-        </span>
-      ) : null}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+        <button
+          type="button"
+          onClick={onJump}
+          title={`Go to ${loc}`}
+          className="focus-ring inline-flex min-h-11 min-w-0 items-baseline gap-1.5 rounded text-left font-mono hover:underline sm:min-h-0"
+        >
+          <span className="min-w-0 truncate text-[13px] font-semibold text-txt-hi">{name}</span>
+          {lines ? <span className="shrink-0 text-xs text-[#add4ff]">{lines}</span> : null}
+        </button>
+        <span className="flex-1" />
+        {!entry.title && !entry.body && entry.source === "session" ? (
+          <HunkExplain hunkID={entry.key} filePath={entry.filePath} question={explain} />
+        ) : null}
+      </div>
       {entry.title ? (
-        <h3 className="mt-0.5 text-[15px] font-semibold leading-snug text-txt-hi">
+        <h3 className="mt-1 text-sm font-medium leading-snug text-txt-hi">
           <button
             type="button"
             onClick={onJump}
@@ -124,17 +130,17 @@ function HunkExplanationCard({
       {entry.body ? (
         <p className="mt-1 text-sm leading-relaxed text-txt-mid">{entry.body}</p>
       ) : null}
-      {!entry.title && !entry.body ? (
-        <p className="mt-0.5 text-sm leading-relaxed text-txt-lo">
-          No explanation for this hunk yet.
-        </p>
+      {!entry.title && !entry.body && entry.source !== "session" ? (
+        <p className="mt-1 text-xs leading-5 text-txt-lo">No explanation yet</p>
       ) : null}
       {entry.needsHumanReview ? <HunkRiskBlock entry={entry} /> : null}
-      {active && entry.source === "session" && (
-        <div className="mt-3 border-t border-ink-700 pt-3">
-          <HunkQuestions hunkID={entry.key} filePath={entry.filePath} variant="panel" />
+      {asked.length ? (
+        <div className="mt-2 flex flex-col gap-2">
+          {asked.map((q) => (
+            <QuestionBlock key={q.id} question={q} filePath={entry.filePath} variant="panel" />
+          ))}
         </div>
-      )}
+      ) : null}
     </article>
   );
 }
@@ -162,6 +168,7 @@ export default function SummariesRail({
   const review = useReview();
   const route = useRoute();
   const listRef = useRef<HTMLDivElement | null>(null);
+  const pinned = useRef(false);
   const cardRefs = useRef(new Map<string, HTMLElement>());
 
   const entries = useLayerHunkEntries(layerId, files);
@@ -189,10 +196,10 @@ export default function SummariesRail({
       top < container.scrollTop + pad ||
       top + eRect.height > container.scrollTop + container.clientHeight - pad
     ) {
-      container.scrollTop = Math.max(
-        0,
-        top - pad - Math.max(0, (container.clientHeight - eRect.height) / 2),
-      );
+      container.scrollTo({
+        top: Math.max(0, top - pad - Math.max(0, (container.clientHeight - eRect.height) / 2)),
+        behavior: scrollBehavior(),
+      });
     }
   }, [tab, activeKey, entries.length]);
 
@@ -208,6 +215,7 @@ export default function SummariesRail({
     let raf = 0;
     const measure = () => {
       raf = 0;
+      if (pinned.current) return;
       const hostRect = host.getBoundingClientRect();
       const probe = hostRect.top + hostRect.height / 2;
       const rows = host.querySelectorAll<HTMLElement>("[data-kbd-file][data-kbd-line]");
@@ -244,8 +252,10 @@ export default function SummariesRail({
       if (!raf) raf = requestAnimationFrame(measure);
     };
     host.addEventListener("scroll", onScroll, { passive: true });
+    const unpin = onUserScroll(host, () => (pinned.current = false));
     measure();
     return () => {
+      unpin();
       host.removeEventListener("scroll", onScroll);
       if (raf) cancelAnimationFrame(raf);
     };
@@ -258,6 +268,7 @@ export default function SummariesRail({
     if (onSelectHunk) {
       onSelectHunk(entry);
     } else {
+      pinned.current = true;
       setOwnActive(entry.key);
       jumpToEntry(entry);
     }
@@ -385,7 +396,7 @@ export default function SummariesRail({
         {tab === "hunks" ? (
           <div
             ref={listRef}
-            className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-5 pt-3"
+            className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-3 pb-5 pt-3 [overflow-wrap:anywhere]"
           >
             {entries.length === 0 ? (
               <div className="px-1 py-8 text-center text-xs text-txt-faint">
@@ -407,7 +418,7 @@ export default function SummariesRail({
             )}
           </div>
         ) : (
-          <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto overscroll-contain px-3 pb-5 pt-3">
+          <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto overflow-x-hidden overscroll-contain px-3 pb-5 pt-3 [overflow-wrap:anywhere]">
             <div className="flex items-center gap-1.5 px-1 text-2xs text-txt-faint">
               <span>
                 {unresolved} unresolved · {feedback.length} total
@@ -447,6 +458,17 @@ export default function SummariesRail({
             )}
           </div>
         )}
+
+        {/* The box stays here so selecting a hunk never resizes its card; the
+            question and answer show on the card. */}
+        {tab === "hunks" && activeEntry?.source === "session" ? (
+          <div className="max-h-[55%] shrink-0 overflow-y-auto overscroll-contain border-t border-ink-700 p-3 [overflow-wrap:anywhere] lg:pb-14">
+            <p className="mb-2 truncate font-mono text-xs text-txt-lo" title={activeEntry.filePath}>
+              Ask about {splitLocation(hunkLocation(activeEntry.filePath, (activeEntry.changed ?? activeEntry).start, (activeEntry.changed ?? activeEntry).end)).file}
+            </p>
+            <HunkQuestions key={activeEntry.key} hunkID={activeEntry.key} filePath={activeEntry.filePath} variant="panel" questions={[]} />
+          </div>
+        ) : null}
       </aside>
     </>
   );

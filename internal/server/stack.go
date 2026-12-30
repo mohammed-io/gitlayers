@@ -2,10 +2,8 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"go.laravel.com/web"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -253,7 +251,7 @@ func retitlePendingCatchAll(stack *changestack.Stack) {
 		if strings.EqualFold(strings.TrimSpace(stack.Layers[i].Title), "additional changes") {
 			stack.Layers[i].Title = "All changes"
 			stack.Layers[i].ShortTitle = "All changes"
-			stack.Layers[i].Description = "The layering pass hasn't finished, so these files are ungrouped."
+			stack.Layers[i].Description = "These files have no group for the current changes yet. Regenerate the layers to group them."
 		}
 	}
 }
@@ -281,7 +279,7 @@ func (s *Server) projectApplySuggestion(r *web.Request) *web.Response {
 		return textResponse(http.StatusNotFound, "project not found")
 	}
 	var req applySuggestionRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+	if err := bindJSON(r, 1<<20, &req); err != nil {
 		return textResponse(http.StatusBadRequest, "bad request body")
 	}
 	abs, err := resolveRepoFile(project.RepoPath, req.FilePath)
@@ -457,17 +455,59 @@ func (s *Server) stackFilesFor(r *web.Request, projectID string) *web.Response {
 	return jsonResponse(http.StatusOK, map[string][]changestack.File{"files": files})
 }
 
+// stackContextFromQuery parses the optional ?context=N widening request for
+// the single-file stack endpoint. Absent means the project's default diff
+// context (0); explicit values clamp to 1..200.
+func stackContextFromQuery(r *http.Request) (int, error) {
+	raw := strings.TrimSpace(r.URL.Query().Get("context"))
+	if raw == "" {
+		return 0, nil
+	}
+	lines, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, errors.New("context must be an integer")
+	}
+	if lines < 1 {
+		lines = 1
+	}
+	if lines > 200 {
+		lines = 200
+	}
+	return lines, nil
+}
+
 // stackFileFor serves one file's full diff (sections included) no matter
 // which layer holds it — the layer-independent files view fetches this on
-// file selection.
+// file selection. An optional ?context=N re-runs the project diff with N
+// context lines and returns this file's wider diff; pull snapshots keep
+// their stored diff because they cannot widen it.
 func (s *Server) stackFileFor(r *web.Request, projectID string) *web.Response {
+	contextLines, err := stackContextFromQuery(r.Request)
+	if err != nil {
+		return errorResponse(http.StatusBadRequest, err)
+	}
 	stack, _, err := s.stackFor(r.Context(), projectID)
 	if err != nil {
 		return errorResponse(http.StatusBadRequest, err)
 	}
-	file, ok := stack.FullFile(r.PathValue("path"))
+	path := r.PathValue("path")
+	file, ok := stack.FullFile(path)
 	if !ok {
 		return errorResponse(http.StatusNotFound, errors.New("file not found in this diff"))
+	}
+	if contextLines > 0 {
+		if project, ok := s.project(projectID); ok && !isPullWorkspace(project.RepoPath) {
+			req := s.diffRequest(project.RepoPath)
+			req.ContextLines = contextLines
+			if raw, err := rawDiffForProject(r.Context(), project.RepoPath, req); err == nil {
+				for _, wide := range gitdiff.ParseUnified(raw) {
+					if wide.Path == path && wide.Raw != "" {
+						file.Diff = wide.Raw
+						break
+					}
+				}
+			}
+		}
 	}
 	return jsonResponse(http.StatusOK, map[string]changestack.File{"file": file})
 }
@@ -484,6 +524,9 @@ func (s *Server) stackLayerFor(r *web.Request, projectID string) *web.Response {
 	layer, ok := stack.FullLayer(id)
 	if !ok {
 		return errorResponse(http.StatusNotFound, errors.New("layer not found"))
+	}
+	if project, ok := s.project(projectID); ok {
+		verifyScreens(project.RepoPath, layer)
 	}
 	return jsonResponse(http.StatusOK, map[string]changestack.Layer{"layer": layer})
 }

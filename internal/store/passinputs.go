@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"go.laravel.com/db"
 )
 
 // MaxInputFileBytes mirrors the layergen capture cap: a payload file's
@@ -58,17 +60,21 @@ func (d *DB) AppendPassInputs(runRowID int64, pass string, inv PassInputs) error
 
 // appendPassInputs writes one capture inside the transaction ctx carries.
 func appendPassInputs(ctx context.Context, op string, runRowID int64, pass string, inv PassInputs, argsJSON []byte) error {
-	var err error
-	_, err = execRows(ctx, `
-		INSERT INTO pipeline_pass_inputs (run_row_id, pass, invocation, prompt, bin, args, dir, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (run_row_id, pass, invocation) DO UPDATE SET
-			prompt = excluded.prompt,
-			bin = excluded.bin,
-			args = excluded.args,
-			dir = excluded.dir,
-			created_at = excluded.created_at
-	`, runRowID, pass, inv.Invocation, inv.Prompt, inv.Bin, string(argsJSON), inv.Dir, time.Now().Unix())
+	_, err := db.Table("pipeline_pass_inputs").UpsertSet(ctx,
+		[]db.Values{{
+			"run_row_id": runRowID, "pass": pass, "invocation": inv.Invocation,
+			"prompt": inv.Prompt, "bin": inv.Bin, "args": string(argsJSON),
+			"dir": inv.Dir, "created_at": time.Now().Unix(),
+		}},
+		[]string{"run_row_id", "pass", "invocation"},
+		db.Values{
+			"prompt":     db.Excluded("prompt"),
+			"bin":        db.Excluded("bin"),
+			"args":       db.Excluded("args"),
+			"dir":        db.Excluded("dir"),
+			"created_at": db.Excluded("created_at"),
+		},
+	)
 	if err != nil {
 		return fmt.Errorf("%s: %w", op, err)
 	}
@@ -80,21 +86,25 @@ func appendPassInputs(ctx context.Context, op string, runRowID int64, pass strin
 		}
 		sum := sha256.Sum256([]byte(content))
 		sha := hex.EncodeToString(sum[:])
-		if _, err := execRows(ctx, `
-			INSERT INTO pipeline_input_blobs (run_row_id, sha256, content)
-			VALUES (?, ?, ?)
-			ON CONFLICT (run_row_id, sha256) DO NOTHING
-		`, runRowID, sha, content); err != nil {
+		if _, err := db.Table("pipeline_input_blobs").UpsertSet(ctx,
+			[]db.Values{{"run_row_id": runRowID, "sha256": sha, "content": content}},
+			[]string{"run_row_id", "sha256"},
+			db.Values{},
+		); err != nil {
 			return fmt.Errorf("%s: blob %s: %w", op, f.Name, err)
 		}
-		if _, err := execRows(ctx, `
-			INSERT INTO pipeline_pass_input_files (run_row_id, pass, invocation, name, size, truncated, sha256)
-			VALUES (?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT (run_row_id, pass, invocation, name) DO UPDATE SET
-				size = excluded.size,
-				truncated = excluded.truncated,
-				sha256 = excluded.sha256
-		`, runRowID, pass, inv.Invocation, f.Name, f.Size, truncated, sha); err != nil {
+		if _, err := db.Table("pipeline_pass_input_files").UpsertSet(ctx,
+			[]db.Values{{
+				"run_row_id": runRowID, "pass": pass, "invocation": inv.Invocation,
+				"name": f.Name, "size": f.Size, "truncated": truncated, "sha256": sha,
+			}},
+			[]string{"run_row_id", "pass", "invocation", "name"},
+			db.Values{
+				"size":      db.Excluded("size"),
+				"truncated": db.Excluded("truncated"),
+				"sha256":    db.Excluded("sha256"),
+			},
+		); err != nil {
 			return fmt.Errorf("%s: file %s: %w", op, f.Name, err)
 		}
 	}
@@ -108,12 +118,12 @@ func appendPassInputs(ctx context.Context, op string, runRowID int64, pass strin
 func (d *DB) GetPassInputs(runRowID int64, pass string) ([]PassInputs, error) {
 	const op = "store: get pass inputs"
 	ctx := d.bind(context.Background())
-	rows, err := selectRows[passInputRow](ctx, `
-		SELECT invocation, bin, args, dir, prompt
-		FROM pipeline_pass_inputs
-		WHERE run_row_id = ? AND pass = ?
-		ORDER BY invocation
-	`, runRowID, pass)
+	rows, err := db.Table("pipeline_pass_inputs").
+		Select("invocation", "bin", "args", "dir", "prompt").
+		Where("run_row_id", "=", runRowID).
+		Where("pass", "=", pass).
+		OrderBy("invocation").
+		Get[passInputRow](ctx)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}
@@ -140,14 +150,18 @@ func (d *DB) GetPassInputs(runRowID int64, pass string) ([]PassInputs, error) {
 // deduped content, in staging order.
 func (d *DB) passInputFiles(runRowID int64, pass string, invocation int) ([]PassInputFile, error) {
 	const op = "store: get pass input files"
-	rows, err := selectRows[passInputFileRow](d.bind(context.Background()), `
-		SELECT f.name, f.size, f.truncated, COALESCE(b.content, '') AS content
-		FROM pipeline_pass_input_files f
-		LEFT JOIN pipeline_input_blobs b
-		       ON b.run_row_id = f.run_row_id AND b.sha256 = f.sha256
-		WHERE f.run_row_id = ? AND f.pass = ? AND f.invocation = ?
-		ORDER BY f.rowid
-	`, runRowID, pass, invocation)
+	rows, err := db.Table("pipeline_pass_input_files as f").
+		LeftJoinOn("pipeline_input_blobs as b", func(q *db.Query) *db.Query {
+			return q.WhereColumn("b.run_row_id", "=", "f.run_row_id").
+				WhereColumn("b.sha256", "=", "f.sha256")
+		}).
+		Select("f.name", "f.size", "f.truncated").
+		SelectRaw("COALESCE(b.content, '') AS content").
+		Where("f.run_row_id", "=", runRowID).
+		Where("f.pass", "=", pass).
+		Where("f.invocation", "=", invocation).
+		OrderByRaw("f.rowid").
+		Get[passInputFileRow](d.bind(context.Background()))
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}

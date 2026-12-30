@@ -13,7 +13,8 @@ import { setUi, useUi, viewedForProject } from "../store";
 import { useStack } from "../lib/api";
 import { useProjectID } from "../lib/query";
 import { allChangedFiles } from "../lib/layer-api";
-import { unresolvedCount, useReview } from "../lib/feedback";
+import { unresolvedCount, useReview, useSessionStaleness } from "../lib/feedback";
+import { StaleBadge } from "./StaleBadge";
 import { GenerationHover, GenerationMark, LayerListStatus } from "./PipelineStatus";
 import Brand from "./Brand";
 import { HeaderActions } from "./Header";
@@ -47,7 +48,7 @@ import {
   type FileStatusLetter,
 } from "./shell-model";
 
-const MIN_W = 232;
+const MIN_W = 264; // logo, "Stale" and the panel button on one line
 const MAX_W = 420;
 
 /** Below this width the sidebar becomes a collapsible overlay drawer. */
@@ -307,6 +308,7 @@ export default function Sidebar({
 } = {}) {
   const ui = useUi();
   const { sidebarOpen, sidebarWidth, summariesRailOpen } = ui;
+  const staleness = useSessionStaleness(useReview().session?.id ?? null);
   const route = useRoute();
   const projectID = useProjectID();
   const viewedFiles = useMemo(
@@ -500,9 +502,12 @@ export default function Sidebar({
         style={{ width: isNarrow ? "min(300px, 88vw)" : sidebarWidth }}
       >
         <div className="flex h-11 shrink-0 items-center gap-2 px-3">
-          <a href="#/projects" aria-label="All projects" className="focus-ring flex min-w-0 items-center rounded-md">
+          <a href="/projects" aria-label="All projects" className="focus-ring flex min-w-0 items-center rounded-md">
             <Brand />
           </a>
+          {!isNarrow && staleness.stale && staleness.staleness ? (
+            <StaleBadge staleness={staleness.staleness} align="start" />
+          ) : null}
           {isNarrow ? (
             <button
               type="button"
@@ -783,7 +788,7 @@ export default function Sidebar({
                             </span>
                             {(row?.testAdded ?? 0) > 0 || (row?.testDeleted ?? 0) > 0 ? (
                               <span className="flex items-center gap-1 whitespace-nowrap rounded border border-ink-600 px-1 font-mono text-[10px] tabular-nums" title="Test changes">
-                                <IconFlask size={10} />
+                                <span className="text-[#cbb6ff]"><IconFlask size={10} /></span>
                                 <span className="sr-only">Test changes: </span>
                                 <span className="text-[#70d6a6]">+{row?.testAdded ?? 0}</span>
                                 <span className="text-[#ff9797]">−{row?.testDeleted ?? 0}</span>

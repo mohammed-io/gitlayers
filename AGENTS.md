@@ -47,7 +47,9 @@ GOCACHE=/private/tmp/letsreview-gocache go build .
 
 - Root package: user CLI, starts/join local web server, and `mcp` subcommand for stdio server mode.
 - `internal/gitdiff`: Git diff command + unified diff parser.
-- `internal/proc`: one-shot `git` and `gh` runs through Laravel's process package (standalone runner, no default timeout; callers' contexts govern). ACP harnesses and the Cobra CLI are not on it.
+- `internal/proc`: one-shot external commands through Laravel's process package (standalone runner, no default timeout; callers' contexts govern): git, gh, doctor probes, npm adapter installs, codesign. ACP harnesses, the detached app re-exec, and the Cobra CLI are not on it.
+- `internal/browser`: fire-and-forget URL opener through Laravel's process package.
+- GitHub REST calls (`internal/server/pulls_provider.go`, `internal/githubpr/transport.go`) go through Laravel's httpclient package.
 - `internal/framework`: Laravel for Go wiring. Serves the server's routes, logs through the process logger, and runs the Host/Origin guard as global middleware (before routing). No other framework middleware.
 - `internal/server`: HTTP API, adapters over `internal/store` (SQLite) and `internal/config`. API handlers are Laravel handlers (`func(*web.Request) *web.Response`) built with `jsonResponse`/`errorResponse` (`respond.go`); the SSE streams are the only net/http handlers.
 - `internal/server/web`: embedded browser UI.
@@ -59,6 +61,7 @@ GOCACHE=/private/tmp/letsreview-gocache go build .
 - Later CLI processes register extra repos with same server and heartbeat.
 - UI shows live working tree diff; pipeline status streams via SSE with 2s polling fallback.
 - All state persists in SQLite at `~/.letsreview/letsreview-v2.db` (`--db`/config/`LETSREVIEW_DB` override): projects, branches, pipeline runs, sessions, summaries, comments, explanations, events. Deleting a branch cascades its pipeline data; comment history survives (session/branch linkage NULLed, branch_name snapshot kept).
+- Schema is defined by Laravel migrations (schema builder) and applied by Laravel's migrator at store `Open` (fresh database; pre-Laravel databases are renamed aside to `.pre-laravel-<unix time>`, never modified or deleted). Periodic maintenance runs through Laravel's scheduler.
 - Submit review sends only unresolved comments to MCP agent.
 - Agent reads approved comments via `get_feedback` and closes them via `mark_feedback_applied`; feedback goes stale on diff change or a newer review.
 

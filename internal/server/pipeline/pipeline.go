@@ -32,6 +32,8 @@ type Service struct {
 	// Live reports the project's in-flight pipeline (nil when idle). The
 	// run manager owns admission; see internal/runner.
 	Live func(projectID string) *layergen.Pipeline
+	// Busy reports a run being set up or running; nil means never.
+	Busy func(projectID string) bool
 	// ListRuns reads the project's run rows, newest first.
 	ListRuns func(projectID string, n int) ([]store.PipelineRun, error)
 	// LatestRunArtifact returns the project's newest run row carrying the
@@ -58,7 +60,16 @@ type Service struct {
 // else the pending idle shape. Every pass then carries its lifecycle
 // state (see withLifecycle).
 func (s *Service) Snapshot(projectID string) layergen.PipelineStatus {
-	return s.withLifecycle(projectID, s.snapshot(projectID))
+	snap := s.withLifecycle(projectID, s.snapshot(projectID))
+	if s.Busy != nil && s.Busy(projectID) {
+		markAdmittedRunning(&snap)
+	}
+	// A run that is still being set up has attempted nothing yet. "Idle"
+	// would read as "no pipeline has run" for that moment.
+	if snap.Overall == layergen.PassIdle && s.Busy != nil && s.Busy(projectID) {
+		snap.Overall = layergen.PassPending
+	}
+	return snap
 }
 
 // withLifecycle overlays each pass with its persisted lifecycle from the
@@ -84,6 +95,28 @@ func (s *Service) withLifecycle(projectID string, snap layergen.PipelineStatus) 
 		p.State = StateForStatus(p.Status)
 	}
 	return snap
+}
+
+// markAdmittedRunning reports an admitted pass as running. A run or retry
+// reserves its first pass before the request is answered, while the pass
+// itself starts later, once the diff is staged; without this the first read
+// after a Generate or Retry still shows the previous outcome.
+func markAdmittedRunning(snap *layergen.PipelineStatus) {
+	for i := range snap.Passes {
+		p := &snap.Passes[i]
+		if p.State != store.PassStateStarting {
+			continue
+		}
+		snap.Overall = layergen.PassRunning
+		if p.Status == layergen.PassRunning {
+			continue
+		}
+		p.Status = layergen.PassRunning
+		p.StartedAt, p.FinishedAt, p.DurationMs, p.Error = time.Time{}, time.Time{}, 0, ""
+		if p.StartingAt != nil {
+			p.StartedAt = *p.StartingAt
+		}
+	}
 }
 
 // applyRecord copies a persisted lifecycle onto the wire pass, including

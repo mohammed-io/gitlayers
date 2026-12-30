@@ -81,6 +81,7 @@ export interface DiagramMessage {
 
 export interface Diagram {
   title: string;
+  note?: string; // what behaves differently now
   participants: DiagramParticipant[];
   messages: DiagramMessage[];
 }
@@ -90,6 +91,7 @@ export interface Layer {
   title: string;
   shortTitle: string;
   description: string;
+  check?: string; // the one thing in this layer a reviewer should try to break
   findings: number; // total finding count
   critical?: number;
   major?: number;
@@ -101,6 +103,23 @@ export interface Layer {
   testDeletions?: number; // removed lines covered by the test_file marker
   files: LayerFile[];
   diagrams: Diagram[];
+  screens?: Screens;
+}
+
+export interface ScreenItem {
+  kind: "button" | "round" | "input" | "text" | "heading" | "block" | "progress";
+  label: string;
+  placeholder?: boolean;
+  new?: boolean;
+  file?: string;
+  line?: number;
+  unverified?: boolean;
+}
+
+/** The UX flow a layer changes, drawn by the diagrams step. */
+export interface Screens {
+  screens: { title: string; note?: string; rows: ScreenItem[][] | null }[];
+  arrows: { from: number; to: number; on?: string; label: string }[] | null;
 }
 
 export interface SecurityConcern {
@@ -298,7 +317,7 @@ export type Route =
   | { name: "overview"; projectID?: string }
   | { name: "blast"; projectID?: string }
   | { name: "pipeline"; pass?: string; projectID?: string }
-  | { name: "layer"; layerId: number; view?: "files" | "diagrams"; fileIndex?: number; projectID?: string }
+  | { name: "layer"; layerId: number; view?: "files" | "diagrams"; fileIndex?: number; line?: number; projectID?: string }
   | { name: "files"; file?: string; /** Diff line to scroll to on arrival. */ line?: number; projectID?: string }
   | { name: "comments"; projectID?: string }
   | { name: "history"; projectID?: string };
@@ -327,14 +346,13 @@ export function routeToHash(r: Route): string {
       if (r.view) params.push(`view=${r.view}`);
       if (r.fileIndex != null) params.push(`fileIndex=${r.fileIndex}`);
       const q = params.length ? `?${params.join("&")}` : "";
-      return `${base}${sep}layers/${r.layerId}${q}`;
+      return `${base}${sep}layers/${r.layerId}${q}${r.line ? `#L${r.line}` : ""}`;
     }
     case "files": {
       const params: string[] = [];
       if (r.file) params.push(`file=${encodeURIComponent(r.file)}`);
-      if (r.line) params.push(`line=${r.line}`);
       const q = params.length ? `?${params.join("&")}` : "";
-      return `${base}${sep}files${q}`;
+      return `${base}${sep}files${q}${r.line ? `#L${r.line}` : ""}`;
     }
     case "comments":
       return `${base}${sep}comments`;
@@ -348,7 +366,10 @@ export function projectsHash(): string {
 }
 
 export function parseHash(hash: string): Route {
-  const h = splitSettings(hash).base.replace(/^#\/?/, "");
+  const full = splitSettings(hash).base.replace(/^#\/?/, "");
+  const fragment = full.match(/#L(\d+)$/);
+  const h = full.replace(/#L\d+$/, "");
+  const target = fragment ? Number(fragment[1]) : undefined;
   if (h === "projects" || h.startsWith("projects?") || h.startsWith("gh/")) return { name: "projects" };
   const projectMatch = h.match(/^project\/([^/]+)\/?(.*)$/);
   const projectID = projectMatch ? projectMatch[1] : undefined;
@@ -369,7 +390,7 @@ export function parseHash(hash: string): Route {
     return {
       name: "files",
       file: params.get("file") ?? undefined,
-      line: line ? Number(line) : undefined,
+      line: target ?? (line ? Number(line) : undefined),
       projectID,
     };
   }
@@ -384,7 +405,7 @@ export function parseHash(hash: string): Route {
     // NOT decode again — a second decode corrupts names containing "%".
     if (view === "files") {
       const line = params.get("line");
-      return { name: "files", file: file ?? undefined, line: line ? Number(line) : undefined, projectID };
+      return { name: "files", file: file ?? undefined, line: target ?? (line ? Number(line) : undefined), projectID };
     }
     if (view === "diagrams") return { name: "layer", layerId, view: "diagrams", projectID };
     const fileIndex = params.get("fileIndex");
@@ -392,6 +413,7 @@ export function parseHash(hash: string): Route {
       name: "layer",
       layerId,
       fileIndex: fileIndex != null ? Number(fileIndex) : undefined,
+      line: target,
       projectID,
     };
   }

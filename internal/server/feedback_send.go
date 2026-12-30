@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 	"net/http"
 	"time"
@@ -97,7 +98,7 @@ func (s *Server) sendFeedbackToFor(r *web.Request, projectID string) *web.Respon
 	var req struct {
 		CommentIDs []string `json:"commentIds"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := bindJSON(r, 0, &req); err != nil {
 		return errorResponse(http.StatusBadRequest, err)
 	}
 
@@ -341,7 +342,7 @@ func (s *Server) markFeedbackAppliedFor(r *web.Request, projectID string) *web.R
 		Note         string `json:"note"`
 		TestEvidence string `json:"testEvidence"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := bindJSON(r, 0, &req); err != nil {
 		return errorResponse(http.StatusBadRequest, err)
 	}
 
@@ -459,11 +460,11 @@ func (s *Server) verifyFeedbackFor(r *web.Request, projectID string) *web.Respon
 		Status string `json:"status"`
 		Note   string `json:"note"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := validateJSON(r, 0, &req, rule.Field(&req.Status, allowedStringsRule{
+		message: "status must be verified or reopened",
+		allowed: []string{"verified", "reopened"},
+	})); err != nil {
 		return errorResponse(http.StatusBadRequest, err)
-	}
-	if req.Status != "verified" && req.Status != "reopened" {
-		return errorResponse(http.StatusBadRequest, errors.New("status must be verified or reopened"))
 	}
 	if comment.AppliedAt == nil {
 		return errorResponse(http.StatusConflict, errors.New("feedback has not been applied yet"))

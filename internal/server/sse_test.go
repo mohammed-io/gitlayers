@@ -24,10 +24,11 @@ import (
 // sseFrame is one parsed Server-Sent Events frame; heartbeat comments
 // (": ping") surface as isPing with a zero id.
 type sseFrame struct {
-	id     uint64
-	event  string
-	data   string
-	isPing bool
+	id      uint64
+	event   string
+	data    string
+	isPing  bool
+	comment string
 }
 
 // nextSSEFrame blocks until one complete frame (terminated by a blank line)
@@ -50,6 +51,7 @@ func nextSSEFrame(t *testing.T, r *bufio.Reader) (sseFrame, error) {
 		switch {
 		case strings.HasPrefix(line, ":"):
 			f.isPing = true
+			f.comment = line
 		case strings.HasPrefix(line, "id: "):
 			f.id, _ = strconv.ParseUint(strings.TrimPrefix(line, "id: "), 10, 64)
 		case strings.HasPrefix(line, "event: "):
@@ -383,6 +385,9 @@ func TestPipelineStreamHeartbeat(t *testing.T) {
 			t.Fatalf("stream broke while waiting for heartbeat: %v", err)
 		}
 		if f.isPing {
+			if f.comment != ": ping" {
+				t.Fatalf("heartbeat comment = %q, want \": ping\"", f.comment)
+			}
 			return // heartbeat delivered, connection healthy
 		}
 		if time.Now().After(deadline) {

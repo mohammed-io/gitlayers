@@ -140,10 +140,10 @@ func TestReopenIsIdempotent(t *testing.T) {
 	}
 }
 
-// TestOpenRefusesPreLaravelDatabaseUntouched covers a database written by the
-// previous migration runner: its migrations table has another layout, so
-// Open must fail before writing anything and leave the file byte-identical.
-func TestOpenRefusesPreLaravelDatabaseUntouched(t *testing.T) {
+// A legacy migrations table without any app tables is not a letsreview
+// database, so Open refuses it before writing anything and leaves the file
+// byte-identical.
+func TestOpenRefusesLegacyMigrationsTableWithoutAppTables(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "old.db")
 	legacy, err := sql.Open("sqlite", path)
 	if err != nil {

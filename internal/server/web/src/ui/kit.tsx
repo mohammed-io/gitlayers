@@ -9,6 +9,18 @@ import {
   type ShortcutId,
 } from "../lib/shortcuts";
 
+// ---------- controls ----------
+/** The one bordered button: 32px on desktop, 44px for touch. Add colours at the call site. */
+export const control =
+  "focus-ring inline-flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border px-3 text-xs font-medium transition-colors disabled:opacity-40 sm:min-h-8";
+export const quietControl = `${control} border-ink-600 text-txt-mid enabled:hover:bg-ink-700 enabled:hover:text-txt-hi`;
+/** A group of choices with the same outer height as `control`. */
+export const segmentGroup = "flex shrink-0 gap-0.5 rounded-md border border-ink-600 p-0.5";
+export const segment = (lit: boolean) =>
+  `focus-ring flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded px-2.5 text-xs transition-colors sm:min-h-[26px] ${
+    lit ? "bg-ink-600 text-txt-hi" : "text-txt-lo hover:bg-ink-700 hover:text-txt-hi"
+  }`;
+
 // ---------- dots / chips / badges ----------
 export function Dot({ color, label }: { color: string; label?: string }) {
   return (
@@ -90,15 +102,16 @@ export function Tip({
   label,
   children,
   side = "bottom",
+  align = "center",
 }: {
   label: string;
   children: ReactNode;
   side?: "top" | "bottom";
+  /** "start" hangs a long label from the left edge and wraps it, for controls near the window's left. */
+  align?: "center" | "start";
 }) {
-  const pos =
-    side === "bottom"
-      ? "top-full mt-1.5 left-1/2 -translate-x-1/2"
-      : "bottom-full mb-1.5 left-1/2 -translate-x-1/2";
+  const across = align === "start" ? "left-0 w-56 !whitespace-normal" : "left-1/2 -translate-x-1/2";
+  const pos = `${side === "bottom" ? "top-full mt-1.5" : "bottom-full mb-1.5"} ${across}`;
   return (
     <span className="group/tip relative inline-flex">
       {children}

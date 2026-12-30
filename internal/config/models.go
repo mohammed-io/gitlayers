@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -34,6 +35,8 @@ type ModelStep struct {
 	Model    string `json:"model"`
 	Effort   string `json:"effort"`
 	Disabled bool   `json:"disabled"`
+	// ForEngineer is [harness.<step>] for_engineer; absent keeps the default.
+	ForEngineer *bool `json:"forEngineer,omitempty"`
 }
 
 // ProviderModels holds a provider's default model/effort and per-step
@@ -135,12 +138,13 @@ func ModelsFor(h Harness) ModelSettings {
 	}
 	steps := map[string]ModelStep{}
 	for name, p := range passes {
-		if p.Name != "" || p.Model != "" || p.Reasoning != "" || p.Enabled != nil {
+		if p.Name != "" || p.Model != "" || p.Reasoning != "" || p.Enabled != nil || p.ForEngineer != nil {
 			steps[name] = ModelStep{
-				Provider: p.Name,
-				Model:    p.Model,
-				Effort:   p.Reasoning,
-				Disabled: !h.StepEnabled(name),
+				Provider:    p.Name,
+				Model:       p.Model,
+				Effort:      p.Reasoning,
+				Disabled:    !h.StepEnabled(name),
+				ForEngineer: p.ForEngineer,
 			}
 		}
 	}
@@ -333,11 +337,15 @@ func modelEdits(s ModelSettings) []tableEdit {
 		if st.Disabled {
 			enabled = "false"
 		}
+		forEngineer := ""
+		if st.ForEngineer != nil {
+			forEngineer = strconv.FormatBool(*st.ForEngineer)
+		}
 		passes = append(passes, tableEdit{
 			table:    "harness." + step,
 			keys:     []string{"name", "model", "reasoning"},
 			values:   map[string]string{"name": st.Provider, "model": st.Model, "reasoning": st.Effort},
-			literals: map[string]string{"enabled": enabled},
+			literals: map[string]string{"enabled": enabled, "for_engineer": forEngineer},
 		})
 	}
 	for _, step := range toggleStepNames {

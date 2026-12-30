@@ -1,15 +1,16 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"go.laravel.com/web"
 	"net"
 	"net/http"
-	"os/exec"
 	"strings"
 	"time"
 
 	"github.com/mohammed-io/letsreview/internal/layergen"
+	"github.com/mohammed-io/letsreview/internal/proc"
 )
 
 // installHarnessAdapter installs a provider's ACP adapter with npm. The
@@ -27,9 +28,10 @@ func (s *Server) installHarnessAdapter(r *web.Request) *web.Response {
 	// Not tied to the request: closing the tab must not leave a half install.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "npm", "install", "-g", pkg).CombinedOutput()
+	var out bytes.Buffer
+	_, err = proc.Run(ctx, "npm", []string{"install", "-g", pkg}, proc.Options{Stdout: &out, Stderr: &out})
 	if err != nil {
-		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 		tail := strings.Join(lines[max(0, len(lines)-4):], "\n")
 		return textResponse(http.StatusBadGateway, strings.TrimSpace("npm install failed: "+err.Error()+"\n"+tail))
 	}

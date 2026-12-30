@@ -72,6 +72,7 @@ type HunkRange struct {
 // Diagram is a sequence diagram shown on a layer's Diagrams view.
 type Diagram struct {
 	Title        string        `json:"title"`
+	Note         string        `json:"note,omitempty"`
 	Participants []Participant `json:"participants"`
 	Messages     []Message     `json:"messages"`
 }
@@ -95,6 +96,7 @@ type Layer struct {
 	Title         string    `json:"title"`
 	ShortTitle    string    `json:"shortTitle"`
 	Description   string    `json:"description"`
+	Check         string    `json:"check,omitempty"`
 	Findings      int       `json:"findings"`
 	Critical      int       `json:"critical,omitempty"`
 	Major         int       `json:"major,omitempty"`
@@ -106,6 +108,7 @@ type Layer struct {
 	TestDeletions int       `json:"testDeletions"`
 	Files         []File    `json:"files"`
 	Diagrams      []Diagram `json:"diagrams"`
+	Screens       *Screens  `json:"screens,omitempty"`
 }
 
 // SecurityConcern is a security finding highlighted on the blast-radius page.
@@ -366,6 +369,7 @@ type LayersJSON struct {
 		ID          int    `json:"id"`
 		Title       string `json:"title"`
 		Description string `json:"description"`
+		Check       string `json:"check"`
 		Files       []struct {
 			Path          string        `json:"path"`
 			Status        string        `json:"status"`
@@ -425,6 +429,7 @@ type DiagramMessageIn struct {
 // DiagramDetailIn is one sequence diagram.
 type DiagramDetailIn struct {
 	Title        string             `json:"title"`
+	Note         string             `json:"note,omitempty"`
 	Participants []string           `json:"participants"`
 	Messages     []DiagramMessageIn `json:"messages"`
 }
@@ -433,6 +438,7 @@ type DiagramDetailIn struct {
 type LayerDiagramsIn struct {
 	LayerID  int               `json:"layerId"`
 	Diagrams []DiagramDetailIn `json:"diagrams"`
+	Screens  *Screens          `json:"screens,omitempty"`
 }
 
 // FindingsJSON is the shape of findings-output.json: the merged review
@@ -1189,6 +1195,7 @@ func Build(raw string, layers *LayersJSON, findings *FindingsJSON, meta RepoMeta
 				Title:       jl.Title,
 				ShortTitle:  shortTitle(jl.Title),
 				Description: jl.Description,
+				Check:       jl.Check,
 				Diagrams:    []Diagram{},
 			}
 			for _, jf := range jl.Files {
@@ -1311,8 +1318,9 @@ func Build(raw string, layers *LayersJSON, findings *FindingsJSON, meta RepoMeta
 			if stack.Layers[i].ID != d.LayerID {
 				continue
 			}
+			stack.Layers[i].Screens = d.Screens
 			for _, gd := range d.Diagrams {
-				diagram := Diagram{Title: gd.Title, Participants: []Participant{}, Messages: []Message{}}
+				diagram := Diagram{Title: gd.Title, Note: gd.Note, Participants: []Participant{}, Messages: []Message{}}
 				for _, name := range gd.Participants {
 					diagram.Participants = append(diagram.Participants, Participant{Name: name})
 				}

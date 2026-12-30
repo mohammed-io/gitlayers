@@ -2,9 +2,10 @@ package store
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
+
+	"go.laravel.com/db"
 )
 
 // Pass lifecycle states (pipeline_pass_states.state). The machine is:
@@ -82,22 +83,32 @@ func WithPassFailure(reason, message string) PassStateOption {
 }
 
 // passStateColumns lists pipeline_pass_states columns in scan order.
-const passStateColumns = `run_row_id, pass, state, failure_reason, error_message,` +
-	` not_started_at, starting_at, completed_at, failed_at, last_progress_heartbeat_at`
+var passStateColumns = []string{
+	"run_row_id", "pass", "state", "failure_reason", "error_message",
+	"not_started_at", "starting_at", "completed_at", "failed_at", "last_progress_heartbeat_at",
+}
 
-// passStateSQL is the per-target UPDATE. Each edge stamps its own entry
-// time; a failure carries its reason, and entering starting clears the
+// passStateUpdateValues is the per-target UPDATE. Each edge stamps its own
+// entry time; a failure carries its reason, and entering starting clears the
 // previous attempt's failure.
-var passStateSQL = map[string]string{
-	PassStateStarting: `UPDATE pipeline_pass_states SET state = ?, starting_at = ?,
-		last_progress_heartbeat_at = ?, failure_reason = '', error_message = ''
-		WHERE run_row_id = ? AND pass = ?`,
-	PassStateCompleted: `UPDATE pipeline_pass_states SET state = ?, completed_at = ?,
-		failure_reason = '', error_message = ''
-		WHERE run_row_id = ? AND pass = ?`,
-	PassStateFailed: `UPDATE pipeline_pass_states SET state = ?, failed_at = ?,
-		failure_reason = ?, error_message = ?
-		WHERE run_row_id = ? AND pass = ?`,
+func passStateUpdateValues(to string, ms int64, upd passStateUpdate) db.Values {
+	switch to {
+	case PassStateStarting:
+		return db.Values{
+			"state": to, "starting_at": ms, "last_progress_heartbeat_at": ms,
+			"failure_reason": "", "error_message": "",
+		}
+	case PassStateCompleted:
+		return db.Values{
+			"state": to, "completed_at": ms,
+			"failure_reason": "", "error_message": "",
+		}
+	default: // PassStateFailed
+		return db.Values{
+			"state": to, "failed_at": ms,
+			"failure_reason": upd.reason, "error_message": upd.message,
+		}
+	}
 }
 
 // EnsurePassStates creates a not_started row for each pass of a run that
@@ -106,10 +117,10 @@ var passStateSQL = map[string]string{
 func (d *DB) EnsurePassStates(runRowID int64, passes []string, at time.Time) error {
 	return d.inTx(func(ctx context.Context) error {
 		for _, pass := range passes {
-			if _, err := execRows(ctx, `
-				INSERT OR IGNORE INTO pipeline_pass_states (run_row_id, pass, state, not_started_at)
-				VALUES (?, ?, ?, ?)
-			`, runRowID, pass, PassStateNotStarted, at.UnixMilli()); err != nil {
+			if _, err := db.Table("pipeline_pass_states").InsertOrIgnore(ctx, db.Values{
+				"run_row_id": runRowID, "pass": pass,
+				"state": PassStateNotStarted, "not_started_at": at.UnixMilli(),
+			}); err != nil {
 				return fmt.Errorf("store: ensure pass %s of run %d: %w", pass, runRowID, err)
 			}
 		}
@@ -123,8 +134,9 @@ func (d *DB) EnsurePassStates(runRowID int64, passes []string, at time.Time) err
 // (run, pass) is ErrNotFound. The read and the write share one
 // transaction, so two writers cannot both take the same edge.
 func (d *DB) TransitionPassState(runRowID int64, pass, to string, at time.Time, opts ...PassStateOption) error {
-	stmt, ok := passStateSQL[to]
-	if !ok {
+	switch to {
+	case PassStateStarting, PassStateCompleted, PassStateFailed:
+	default:
 		return fmt.Errorf("%w: unknown target state %q", ErrInvalidTransition, to)
 	}
 	var upd passStateUpdate
@@ -136,10 +148,12 @@ func (d *DB) TransitionPassState(runRowID int64, pass, to string, at time.Time, 
 	}
 
 	return d.inTx(func(ctx context.Context) error {
-		from, err := selectRow[string](ctx, `SELECT state FROM pipeline_pass_states WHERE run_row_id = ? AND pass = ?`,
-			runRowID, pass)
+		from, err := db.Table("pipeline_pass_states").
+			Where("run_row_id", "=", runRowID).
+			Where("pass", "=", pass).
+			Value[string](ctx, "state")
 		switch {
-		case errors.Is(err, ErrNotFound):
+		case db.IsNotFound(err):
 			return fmt.Errorf("store: pass %s of run %d: %w", pass, runRowID, ErrNotFound)
 		case err != nil:
 			return fmt.Errorf("store: read pass %s of run %d: %w", pass, runRowID, err)
@@ -150,16 +164,10 @@ func (d *DB) TransitionPassState(runRowID int64, pass, to string, at time.Time, 
 		}
 
 		ms := at.UnixMilli()
-		var args []any
-		switch to {
-		case PassStateStarting:
-			args = []any{to, ms, ms, runRowID, pass}
-		case PassStateCompleted:
-			args = []any{to, ms, runRowID, pass}
-		case PassStateFailed:
-			args = []any{to, ms, upd.reason, upd.message, runRowID, pass}
-		}
-		if _, err := execRows(ctx, stmt, args...); err != nil {
+		if _, err := db.Table("pipeline_pass_states").
+			Where("run_row_id", "=", runRowID).
+			Where("pass", "=", pass).
+			Update(ctx, passStateUpdateValues(to, ms, upd)); err != nil {
 			return fmt.Errorf("store: transition pass %s of run %d to %q: %w", pass, runRowID, to, err)
 		}
 		return nil
@@ -170,10 +178,11 @@ func (d *DB) TransitionPassState(runRowID int64, pass, to string, at time.Time, 
 // in any other state (or with no row) is rejected: a heartbeat from a pass
 // that is not running would hide a stall.
 func (d *DB) TouchPassHeartbeat(runRowID int64, pass string, at time.Time) error {
-	n, err := execRows(d.bind(context.Background()), `
-		UPDATE pipeline_pass_states SET last_progress_heartbeat_at = ?
-		WHERE run_row_id = ? AND pass = ? AND state = ?
-	`, at.UnixMilli(), runRowID, pass, PassStateStarting)
+	n, err := db.Table("pipeline_pass_states").
+		Where("run_row_id", "=", runRowID).
+		Where("pass", "=", pass).
+		Where("state", "=", PassStateStarting).
+		Update(d.bind(context.Background()), db.Values{"last_progress_heartbeat_at": at.UnixMilli()})
 	if err != nil {
 		return fmt.Errorf("store: heartbeat pass %s of run %d: %w", pass, runRowID, err)
 	}
@@ -186,12 +195,11 @@ func (d *DB) TouchPassHeartbeat(runRowID int64, pass string, at time.Time) error
 // ListPassStates returns the lifecycle rows of one run in insertion order
 // (the pass order the run was created with).
 func (d *DB) ListPassStates(runRowID int64) ([]PassStateRecord, error) {
-	rows, err := selectRows[passStateRow](d.bind(context.Background()), `
-		SELECT `+passStateColumns+`
-		FROM pipeline_pass_states
-		WHERE run_row_id = ?
-		ORDER BY rowid
-	`, runRowID)
+	rows, err := db.Table("pipeline_pass_states").
+		Select(passStateColumns...).
+		Where("run_row_id", "=", runRowID).
+		OrderByRaw("rowid").
+		Get[passStateRow](d.bind(context.Background()))
 	if err != nil {
 		return nil, fmt.Errorf("store: list pass states of run %d: %w", runRowID, err)
 	}
@@ -201,12 +209,13 @@ func (d *DB) ListPassStates(runRowID int64) ([]PassStateRecord, error) {
 // StalledPassStates returns the passes still marked starting whose last
 // heartbeat (or, lacking one, their start time) is before cutoff.
 func (d *DB) StalledPassStates(cutoff time.Time) ([]PassStateRecord, error) {
-	rows, err := selectRows[passStateRow](d.bind(context.Background()), `
-		SELECT `+passStateColumns+`
-		FROM pipeline_pass_states
-		WHERE state = ? AND COALESCE(last_progress_heartbeat_at, starting_at, 0) < ?
-		ORDER BY run_row_id, rowid
-	`, PassStateStarting, cutoff.UnixMilli())
+	rows, err := db.Table("pipeline_pass_states").
+		Select(passStateColumns...).
+		Where("state", "=", PassStateStarting).
+		WhereRaw("COALESCE(last_progress_heartbeat_at, starting_at, 0) < ?", cutoff.UnixMilli()).
+		OrderBy("run_row_id").
+		OrderByRaw("rowid").
+		Get[passStateRow](d.bind(context.Background()))
 	if err != nil {
 		return nil, fmt.Errorf("store: list stalled passes: %w", err)
 	}
@@ -219,10 +228,11 @@ func (d *DB) StalledPassStates(cutoff time.Time) ([]PassStateRecord, error) {
 // never retries again. A missing pass reports false. The check and the
 // write are one statement, so concurrent watchdog ticks cannot both win it.
 func (d *DB) ClaimAutoRetry(runRowID int64, pass string) (bool, error) {
-	n, err := execRows(d.bind(context.Background()), `
-		UPDATE pipeline_pass_states SET auto_retried = 1
-		WHERE run_row_id = ? AND pass = ? AND auto_retried = 0
-	`, runRowID, pass)
+	n, err := db.Table("pipeline_pass_states").
+		Where("run_row_id", "=", runRowID).
+		Where("pass", "=", pass).
+		Where("auto_retried", "=", 0).
+		Update(d.bind(context.Background()), db.Values{"auto_retried": 1})
 	if err != nil {
 		return false, fmt.Errorf("store: claim auto retry of run %d: %w", runRowID, err)
 	}

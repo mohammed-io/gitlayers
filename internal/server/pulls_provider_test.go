@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os/exec"
 	"strings"
 	"testing"
@@ -361,4 +362,117 @@ func TestPullAPIProviderFromEnvConfiguration(t *testing.T) {
 	if provider.client == nil || provider.client.Timeout != pullDefaultHTTPTimeout {
 		t.Fatalf("api provider client = %+v", provider.client)
 	}
+}
+
+type pullErrReader struct{}
+
+func (pullErrReader) Read([]byte) (int, error) { return 0, errors.New("read failed") }
+func (pullErrReader) Close() error             { return nil }
+
+func TestGitHubAPIProviderFollowsRedirectsAndKeepsAuth(t *testing.T) {
+	var finalAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/acme/widget/pulls":
+			http.Redirect(w, r, "/moved/pulls", http.StatusFound)
+		case "/moved/pulls":
+			finalAuth = r.Header.Get("Authorization")
+			_, _ = w.Write([]byte(`[{"number":1,"title":"T","state":"open","base":{"ref":"main"},"head":{"ref":"feat"},"stack":null}]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	provider := &gitHubAPIProvider{
+		baseURL:    srv.URL,
+		token:      "secret-token",
+		client:     srv.Client(),
+		apiVersion: pullAPIVersion,
+	}
+	pulls, err := provider.ListPullRequests(context.Background(), "acme", "widget", PullListOptions{})
+	if err != nil || len(pulls) != 1 || pulls[0].Number != 1 {
+		t.Fatalf("redirected list = %+v err=%v", pulls, err)
+	}
+	if finalAuth != "Bearer secret-token" {
+		t.Fatalf("redirected authorization = %q", finalAuth)
+	}
+}
+
+func TestGitHubAPIProviderListsAllCommitPages(t *testing.T) {
+	var pages []string
+	commit := `{"sha":"c","commit":{"message":"m","author":{"name":"A"}}}`
+	pageOne := "[" + strings.Repeat(commit+",", 99) + commit + "]"
+	provider := newPullAPIProviderForTest(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/repos/acme/widget/pulls/1/commits" {
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+		pages = append(pages, r.URL.Query().Get("page"))
+		if r.URL.Query().Get("per_page") != "100" {
+			t.Fatalf("per_page = %q", r.URL.Query().Get("per_page"))
+		}
+		if r.URL.Query().Get("page") == "1" {
+			return pullHTTPResponse(200, pageOne, nil), nil
+		}
+		return pullHTTPResponse(200, `[{"sha":"last","commit":{"message":"m","author":{"name":"A"}}}]`, nil), nil
+	})
+	commits, err := provider.ListPullCommits(context.Background(), "acme", "widget", 1)
+	if err != nil {
+		t.Fatalf("commits: %v", err)
+	}
+	if len(commits) != 101 || commits[len(commits)-1].SHA != "last" {
+		t.Fatalf("commits len=%d last=%+v", len(commits), commits[len(commits)-1])
+	}
+	if strings.Join(pages, ",") != "1,2" {
+		t.Fatalf("pages = %v, want 1,2", pages)
+	}
+}
+
+func TestGitHubAPIProviderTransportAndReadErrors(t *testing.T) {
+	t.Run("transport", func(t *testing.T) {
+		provider := newPullAPIProviderForTest(func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("dial failed")
+		})
+		_, err := provider.ListPullRequests(context.Background(), "acme", "widget", PullListOptions{})
+		var pe *PullProviderError
+		if !errors.As(err, &pe) || pe.Status != http.StatusBadGateway || pe.Code != "unavailable" ||
+			!strings.HasPrefix(pe.Message, "GitHub API request failed: ") || !strings.Contains(pe.Message, "dial failed") {
+			t.Fatalf("transport error = %#v", err)
+		}
+	})
+	t.Run("read", func(t *testing.T) {
+		provider := newPullAPIProviderForTest(func(*http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: 200,
+				Header:     make(http.Header),
+				Body:       pullErrReader{},
+			}, nil
+		})
+		_, err := provider.ListPullRequests(context.Background(), "acme", "widget", PullListOptions{})
+		var pe *PullProviderError
+		if !errors.As(err, &pe) || pe.Status != http.StatusBadGateway || pe.Code != "unavailable" ||
+			!strings.HasPrefix(pe.Message, "read GitHub API response: ") || !strings.Contains(pe.Message, "read failed") {
+			t.Fatalf("read error = %#v", err)
+		}
+	})
+}
+
+func TestGitHubAPIProviderRedactsTokensInErrors(t *testing.T) {
+	t.Run("transport", func(t *testing.T) {
+		provider := newPullAPIProviderForTest(func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("dial failed with secret-token")
+		})
+		_, err := provider.ListPullRequests(context.Background(), "acme", "widget", PullListOptions{})
+		if err == nil || strings.Contains(err.Error(), "secret-token") || !strings.Contains(err.Error(), "[redacted]") {
+			t.Fatalf("transport error leaked token: %v", err)
+		}
+	})
+	t.Run("upstream-message", func(t *testing.T) {
+		provider := newPullAPIProviderForTest(func(*http.Request) (*http.Response, error) {
+			return pullHTTPResponse(401, `{"message":"bad secret-token"}`, nil), nil
+		})
+		_, err := provider.ListPullRequests(context.Background(), "acme", "widget", PullListOptions{})
+		if err == nil || strings.Contains(err.Error(), "secret-token") || !strings.Contains(err.Error(), "[redacted]") {
+			t.Fatalf("upstream error leaked token: %v", err)
+		}
+	})
 }

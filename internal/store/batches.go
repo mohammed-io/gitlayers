@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"fmt"
+
+	"go.laravel.com/db"
 )
 
 // Batch statuses (pipeline_batches.status).
@@ -27,14 +29,21 @@ func (d *DB) SaveBatch(runRowID int64, pass string, row BatchRow) error {
 	if row.Status != BatchDone && row.Status != BatchFailed {
 		return fmt.Errorf("store: batch status %q", row.Status)
 	}
-	_, err := execRows(d.bind(context.Background()), `
-		INSERT INTO pipeline_batches (run_row_id, pass, batch_key, label, status, result, error, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, unixepoch())
-		ON CONFLICT (run_row_id, pass, batch_key) DO UPDATE SET
-			label = excluded.label, status = excluded.status,
-			result = excluded.result, error = excluded.error, updated_at = excluded.updated_at
-	`, runRowID, pass, row.Key, row.Label, row.Status, row.Result, row.Error)
-	if err != nil {
+	ctx := d.bind(context.Background())
+	if _, err := db.Table("pipeline_batches").UpsertSet(ctx,
+		[]db.Values{{
+			"run_row_id": runRowID, "pass": pass, "batch_key": row.Key,
+			"label": row.Label, "status": row.Status, "result": row.Result, "error": row.Error,
+		}},
+		[]string{"run_row_id", "pass", "batch_key"},
+		db.Values{
+			"label":      db.Excluded("label"),
+			"status":     db.Excluded("status"),
+			"result":     db.Excluded("result"),
+			"error":      db.Excluded("error"),
+			"updated_at": db.Raw("unixepoch()"),
+		},
+	); err != nil {
 		return fmt.Errorf("store: save batch %s of run %d: %w", pass, runRowID, err)
 	}
 	return nil
@@ -52,12 +61,12 @@ type batchRow struct {
 // ListBatches returns one run's saved batches of a pass, in the order they
 // were first saved.
 func (d *DB) ListBatches(runRowID int64, pass string) ([]BatchRow, error) {
-	rows, err := selectRows[batchRow](d.bind(context.Background()), `
-		SELECT batch_key AS key, label, status, result, error
-		FROM pipeline_batches
-		WHERE run_row_id = ? AND pass = ?
-		ORDER BY rowid
-	`, runRowID, pass)
+	rows, err := db.Table("pipeline_batches").
+		Select("batch_key as key", "label", "status", "result", "error").
+		Where("run_row_id", "=", runRowID).
+		Where("pass", "=", pass).
+		OrderByRaw("rowid").
+		Get[batchRow](d.bind(context.Background()))
 	if err != nil {
 		return nil, fmt.Errorf("store: list batches %s of run %d: %w", pass, runRowID, err)
 	}
@@ -71,7 +80,10 @@ func (d *DB) ListBatches(runRowID int64, pass string) ([]BatchRow, error) {
 // ClearBatches discards one run's saved batches of a pass: the Retry action,
 // which re-runs every batch of the step.
 func (d *DB) ClearBatches(runRowID int64, pass string) error {
-	if _, err := execRows(d.bind(context.Background()), `DELETE FROM pipeline_batches WHERE run_row_id = ? AND pass = ?`, runRowID, pass); err != nil {
+	if _, err := db.Table("pipeline_batches").
+		Where("run_row_id", "=", runRowID).
+		Where("pass", "=", pass).
+		Delete(d.bind(context.Background())); err != nil {
 		return fmt.Errorf("store: clear batches %s of run %d: %w", pass, runRowID, err)
 	}
 	return nil

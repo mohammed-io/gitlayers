@@ -104,6 +104,7 @@ func TestHydrateLayersJSONOverwritesDeterministicFields(t *testing.T) {
 		Layers: []GroupingLayer{{
 			Title:       "Everything",
 			Description: "One layer.",
+			Check:       "Check the entry point.",
 			Files: []GroupingFile{
 				{ID: "file-1", Summary: "s1"},
 				{ID: "file-2", Summary: "s2"},
@@ -118,6 +119,9 @@ func TestHydrateLayersJSONOverwritesDeterministicFields(t *testing.T) {
 	}
 	if len(hydrated.Layers) != 1 || hydrated.Layers[0].ID != 1 {
 		t.Fatalf("layer ids are Go-assigned in order: %+v", hydrated.Layers)
+	}
+	if hydrated.Layers[0].Check != "Check the entry point." {
+		t.Fatalf("the model's check must reach the layers file: %+v", hydrated.Layers[0])
 	}
 	files := hydrated.Layers[0].Files
 	if files[0].Path != "cmd/app.go" || files[0].Status != "modified" || files[0].Added != 3 || files[0].Deleted != 0 {

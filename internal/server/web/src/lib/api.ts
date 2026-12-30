@@ -1,3 +1,4 @@
+import { appLocation } from "./location";
 import { useQuery } from "@tanstack/react-query";
 import type { Stack } from "../types";
 import { projectsHash } from "../types";
@@ -21,7 +22,7 @@ export type StackEntry =
 
 /** Project ID embedded in the current hash route, if any. */
 export function projectIDFromHash(): string | null {
-  const m = window.location.hash.match(/^#\/project\/([^/?]+)/);
+  const m = appLocation().match(/^#\/project\/([^/?]+)/);
   return m ? m[1] : null;
 }
 

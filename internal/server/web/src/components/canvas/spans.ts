@@ -1,6 +1,6 @@
 import type { FileHighlightState, GpuSpan, SpanType } from "../../lib/gpu-highlight";
-import { tokenize, type TokKind } from "../../pages/files/highlight";
-import { expandTabs, type CanvasRow } from "./rows";
+import { tokenize, type TokKind } from "../../pages/files/highlight.ts";
+import { expandTabs, type CanvasRow } from "./rows.ts";
 
 // ---------- canvas syntax highlighting plan ----------
 //
@@ -76,6 +76,11 @@ function gpuRuns(spans: GpuSpan[], start: number, end: number, raw: string): Cod
     col += raw[i] === "\t" ? 8 - (col % 8) : 1;
   }
   map[raw.length] = col;
+  // Run text is cut from the expanded line: the painter indexes it by column,
+  // and a canvas draws a literal tab as a single space.
+  const expanded = expandTabs(raw);
+  const cut = (from: number, to?: number) =>
+    expanded.slice(map[from], to === undefined ? undefined : map[to]);
 
   const runs: CodeRun[] = [];
   let cursor = 0; // expanded column of the first unpainted character
@@ -87,12 +92,12 @@ function gpuRuns(spans: GpuSpan[], start: number, end: number, raw: string): Cod
     if (s1 <= s0) continue;
     const style = GPU_STYLE[span.type];
     if (!style) continue;
-    if (s0 > cursor) runs.push({ col: map[cursor], text: raw.slice(cursor, s0), style: null });
-    runs.push({ col: map[s0], text: raw.slice(s0, s1), style });
+    if (s0 > cursor) runs.push({ col: map[cursor], text: cut(cursor, s0), style: null });
+    runs.push({ col: map[s0], text: cut(s0, s1), style });
     cursor = s1;
   }
   if (cursor < raw.length) {
-    runs.push({ col: map[cursor], text: raw.slice(cursor), style: null });
+    runs.push({ col: map[cursor], text: cut(cursor), style: null });
   }
   return runs;
 }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.laravel.com/db"
+	"go.laravel.com/model"
 )
 
 // Maintenance and repair operations. The state machines own the normal
@@ -24,24 +25,27 @@ type ProjectPath struct {
 // Used at boot: no live process owns a running row once the server restarts.
 // It returns how many rows it repaired.
 func (d *DB) RecoverOrphanRuns(message string, at time.Time) (int64, error) {
-	return execRows(d.bind(context.Background()), `
-		UPDATE pipeline_runs SET
-			state = 'errored',
-			error_message = ?,
-			pid = 0,
-			errored_at = ?
-		WHERE state = 'running'
-	`, message, at.UTC().Unix())
+	return model.Query[runModel]().
+		Where("state", "=", RunRunning).
+		Update(d.bind(context.Background()), db.Values{
+			"state":         RunErrored,
+			"error_message": message,
+			"pid":           0,
+			"errored_at":    at.UTC().Unix(),
+		})
 }
 
 // ProjectPaths lists every project's id and path, ordered by path.
 func (d *DB) ProjectPaths() ([]ProjectPath, error) {
-	rows, err := selectRows[ProjectPath](d.bind(context.Background()),
-		`SELECT id, path FROM projects ORDER BY path`)
+	rows, err := model.Query[projectModel]().OrderBy("path").Get(d.bind(context.Background()))
 	if err != nil {
 		return nil, fmt.Errorf("store: list project paths: %w", err)
 	}
-	return rows, nil
+	out := make([]ProjectPath, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, ProjectPath{ID: r.ID, Path: r.Path})
+	}
+	return out, nil
 }
 
 // BranchRef is one branch row with the path of its project.
@@ -54,12 +58,12 @@ type BranchRef struct {
 // BranchRefs lists every branch with its project path, ordered by path and
 // branch name.
 func (d *DB) BranchRefs() ([]BranchRef, error) {
-	rows, err := selectRows[BranchRef](d.bind(context.Background()), `
-		SELECT b.id, b.name, p.path
-		FROM branches b
-		JOIN projects p ON p.id = b.project_id
-		ORDER BY p.path, b.name
-	`)
+	rows, err := db.Table("branches as b").
+		Join("projects as p", "p.id", "=", "b.project_id").
+		Select("b.id", "b.name", "p.path").
+		OrderBy("p.path").
+		OrderBy("b.name").
+		Get[BranchRef](d.bind(context.Background()))
 	if err != nil {
 		return nil, fmt.Errorf("store: list branches: %w", err)
 	}
@@ -75,17 +79,32 @@ type BranchDependents struct {
 	CommentsKept int64 `db:"comments_kept"`
 }
 
-// CountBranchDependents returns what deleting branchID would cascade.
+// CountBranchDependents returns what deleting branchID would cascade. It is
+// one query with scalar count subqueries, so all three counts see the same
+// snapshot.
 func (d *DB) CountBranchDependents(branchID int64) (BranchDependents, error) {
-	row, err := selectRow[BranchDependents](d.bind(context.Background()), `
-		SELECT
-			(SELECT COUNT(*) FROM pipeline_runs WHERE branch_id = ?) AS runs,
-			(SELECT COUNT(*) FROM sessions WHERE branch_id = ?) AS sessions,
-			(SELECT COUNT(*) FROM comments
-			 WHERE branch_id = ?
-			    OR session_id IN (SELECT id FROM sessions WHERE branch_id = ?)
-			    OR pipeline_run_id IN (SELECT id FROM pipeline_runs WHERE branch_id = ?)) AS comments_kept
-	`, branchID, branchID, branchID, branchID, branchID)
+	ctx := d.bind(context.Background())
+	sessions := db.Table("sessions").
+		SelectRaw("count(*)").
+		Where("branch_id", "=", branchID)
+	comments := db.Table("comments").
+		SelectRaw("count(*)").
+		WhereGroup(func(q *db.Query) *db.Query {
+			return q.
+				Where("branch_id", "=", branchID).
+				OrWhereGroup(func(q *db.Query) *db.Query {
+					return q.WhereIn("session_id", db.Table("sessions").Select("id").Where("branch_id", "=", branchID))
+				}).
+				OrWhereGroup(func(q *db.Query) *db.Query {
+					return q.WhereIn("pipeline_run_id", db.Table("pipeline_runs").Select("id").Where("branch_id", "=", branchID))
+				})
+		})
+	row, err := db.Table("pipeline_runs").
+		SelectRaw("count(*) as runs").
+		Where("branch_id", "=", branchID).
+		SelectSub(sessions, "sessions").
+		SelectSub(comments, "comments_kept").
+		First[BranchDependents](ctx)
 	if err != nil {
 		return BranchDependents{}, fmt.Errorf("count rows: %w", err)
 	}
@@ -96,7 +115,7 @@ func (d *DB) CountBranchDependents(branchID int64) (BranchDependents, error) {
 // sessions and detaches its comments. It runs in its own transaction.
 func (d *DB) DeleteBranch(branchID int64) error {
 	return d.inTx(func(ctx context.Context) error {
-		_, err := execRows(ctx, `DELETE FROM branches WHERE id = ?`, branchID)
+		_, err := model.Query[branchModel]().Where("id", "=", branchID).Delete(ctx)
 		if err != nil {
 			return fmt.Errorf("delete branch row: %w", err)
 		}
@@ -117,21 +136,33 @@ type PruneRunCounts struct {
 func (d *DB) PruneRuns(projectID string, cutoff int64, keep int, live bool) (PruneRunCounts, error) {
 	var counts PruneRunCounts
 	err := d.inTx(func(ctx context.Context) error {
-		runs, err := selectRow[int64](ctx, `SELECT COUNT(*) FROM pipeline_runs WHERE project_id = ?`, projectID)
+		runs, err := model.Query[runModel]().Where("project_id", "=", projectID).Count(ctx)
 		if err != nil {
 			return fmt.Errorf("count runs: %w", err)
 		}
-		pruned, err := selectRow[int64](ctx, `SELECT COUNT(*) FROM pipeline_runs `+pruneCandidateWhere,
-			projectID, cutoff, projectID, keep)
+		keepNewest := db.Table("pipeline_runs").
+			Select("id").
+			Where("project_id", "=", projectID).
+			OrderByDesc("created_at").
+			OrderByDesc("id")
+		if keep >= 0 {
+			keepNewest = keepNewest.Limit(keep)
+		}
+		candidates := func() *model.Builder[runModel] {
+			return model.Query[runModel]().
+				Where("project_id", "=", projectID).
+				Where("created_at", "<", cutoff).
+				WhereNotIn("id", keepNewest)
+		}
+		pruned, err := candidates().Count(ctx)
 		if err != nil {
 			return fmt.Errorf("count prune candidates: %w", err)
 		}
-		counts = PruneRunCounts{Runs: runs, Pruned: pruned}
+		counts = PruneRunCounts{Runs: int64(runs), Pruned: int64(pruned)}
 		if !live {
 			return nil
 		}
-		if _, err := execRows(ctx, `DELETE FROM pipeline_runs `+pruneCandidateWhere,
-			projectID, cutoff, projectID, keep); err != nil {
+		if _, err := candidates().Delete(ctx); err != nil {
 			return fmt.Errorf("delete pruned runs: %w", err)
 		}
 		return nil
@@ -139,23 +170,10 @@ func (d *DB) PruneRuns(projectID string, cutoff int64, keep int, live bool) (Pru
 	return counts, err
 }
 
-// pruneCandidateWhere selects the runs a retention pass may delete: outside
-// the project's newest Keep (created_at DESC, id DESC — the same ordering
-// ListRuns reports) and created before the age window.
-const pruneCandidateWhere = `
-WHERE project_id = ?
-  AND created_at < ?
-  AND id NOT IN (
-	SELECT id FROM pipeline_runs
-	WHERE project_id = ?
-	ORDER BY created_at DESC, id DESC
-	LIMIT ?
-  )`
-
 // DeleteProject removes the project row; the schema cascades its branches,
 // sessions, runs and reviews. It reports whether the project existed.
 func (d *DB) DeleteProject(projectID string) (bool, error) {
-	n, err := execRows(d.bind(context.Background()), `DELETE FROM projects WHERE id = ?`, projectID)
+	n, err := model.Query[projectModel]().Where("id", "=", projectID).Delete(d.bind(context.Background()))
 	if err != nil {
 		return false, err
 	}
@@ -164,74 +182,91 @@ func (d *DB) DeleteProject(projectID string) (bool, error) {
 
 // SessionProjectID returns the project a session belongs to, or ErrNotFound.
 func (d *DB) SessionProjectID(sessionID string) (string, error) {
-	id, err := selectRow[string](d.bind(context.Background()),
-		`SELECT project_id FROM sessions WHERE id = ?`, sessionID)
+	id, err := model.Query[sessionModel]().Where("id", "=", sessionID).
+		Value[string](d.bind(context.Background()), "project_id")
 	if err != nil {
-		return "", err
+		return "", notFound(err)
 	}
 	return id, nil
 }
 
 // MaxEventSeq returns the highest event sequence number, or 0 for an empty log.
 func (d *DB) MaxEventSeq() (int64, error) {
-	seq, err := selectRow[int64](d.bind(context.Background()), `SELECT COALESCE(MAX(seq), 0) FROM events`)
+	seq, err := model.Query[eventModel]().Max[*int64](d.bind(context.Background()), "seq")
 	if err != nil {
 		return 0, fmt.Errorf("store: max event seq: %w", err)
 	}
-	return seq, nil
+	if seq == nil {
+		return 0, nil
+	}
+	return *seq, nil
 }
 
 // Counts reports the number of pipeline runs and projects in the store.
 func (d *DB) Counts() (runs, projects int64, err error) {
 	ctx := d.bind(context.Background())
-	if runs, err = selectRow[int64](ctx, `SELECT COUNT(*) FROM pipeline_runs`); err != nil {
+	runsN, err := model.Query[runModel]().Count(ctx)
+	if err != nil {
 		return 0, 0, err
 	}
-	if projects, err = selectRow[int64](ctx, `SELECT COUNT(*) FROM projects`); err != nil {
+	projectsN, err := model.Query[projectModel]().Count(ctx)
+	if err != nil {
 		return 0, 0, err
 	}
-	return runs, projects, nil
+	return int64(runsN), int64(projectsN), nil
 }
 
 // Checkpoint folds the write-ahead log back into the database file, so a
 // size measurement reflects real content instead of pending WAL pages.
 func (d *DB) Checkpoint() error {
+	// PRAGMA statements are SQLite-specific connection settings with no
+	// query-builder equivalent.
 	_, err := db.Exec(d.bind(context.Background()), `PRAGMA wal_checkpoint(TRUNCATE)`)
 	return err
 }
 
 // Vacuum rebuilds the database file, reclaiming free pages.
 func (d *DB) Vacuum() error {
+	// VACUUM is a SQLite maintenance statement with no query-builder form.
 	_, err := db.Exec(d.bind(context.Background()), `VACUUM`)
 	return err
 }
 
+// metaModel is the Laravel model of a meta row.
+type metaModel struct {
+	model.Model
+	ID    string `db:"key"`
+	Value string `db:"value"`
+}
+
+func (metaModel) TableName() string { return "meta" }
+
 // Meta returns the value stored under key in the meta table, or "" when the
 // key is unset.
 func (d *DB) Meta(key string) string {
-	value, err := selectRow[string](d.bind(context.Background()), `SELECT value FROM meta WHERE key = ?`, key)
+	row, err := model.Query[metaModel]().Where("key", "=", key).First(d.bind(context.Background()))
 	if err != nil {
 		return ""
 	}
-	return value
+	return row.Value
 }
 
 // SetMeta stores value under key in the meta table, replacing any earlier value.
 func (d *DB) SetMeta(key, value string) error {
-	_, err := execRows(d.bind(context.Background()), `
-		INSERT INTO meta (key, value) VALUES (?, ?)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value
-	`, key, value)
+	_, err := db.Table("meta").UpsertSet(d.bind(context.Background()),
+		[]db.Values{{"key": key, "value": value}},
+		[]string{"key"},
+		db.Values{"value": db.Excluded("value")},
+	)
 	return err
 }
 
 // AllBranches lists every branch row, ordered by project id and name.
 func (d *DB) AllBranches() ([]Branch, error) {
-	rows, err := selectRows[branchRow](d.bind(context.Background()), `
-		SELECT id, project_id, name, created_at, last_seen_at
-		FROM branches
-		ORDER BY project_id, name
-	`)
+	rows, err := model.Query[branchModel]().
+		OrderBy("project_id").
+		OrderBy("name").
+		Get(d.bind(context.Background()))
 	if err != nil {
 		return nil, fmt.Errorf("store: list all branches: %w", err)
 	}

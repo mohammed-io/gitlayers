@@ -7,9 +7,9 @@ import { Chip, Tip } from "../ui/kit";
  * or a newer review superseded it). The verdict comes from the same
  * server-side staleness computation the MCP agent sees.
  */
-export function StaleBadge({ staleness }: { staleness: Staleness }) {
+export function StaleBadge({ staleness, align }: { staleness: Staleness; align?: "start" }) {
   return (
-    <Tip label={stalenessReasonText(staleness)}>
+    <Tip label={stalenessReasonText(staleness)} align={align}>
       <Chip tone="orange">Stale</Chip>
     </Tip>
   );

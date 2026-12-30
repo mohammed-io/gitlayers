@@ -1,26 +1,200 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { routeToHash, type Layer } from "../../types";
+import { appLocation } from "../../lib/location";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { useQuery } from "@tanstack/react-query";
+import { routeToHash, type Layer, type ReviewFinding } from "../../types";
 import { navigate } from "../../router";
 import { useStack } from "../../lib/api";
 import { CanvasDiffView } from "../../components/canvas/DiffCanvas";
 import { buildCanvasRows } from "../../components/canvas/rows";
-import { ShortcutKbd } from "../../ui/kit";
-import { addComment, closeComposer, openComposer, useReview, useSessionStaleness } from "../../lib/feedback";
+import { ShortcutKbd, control, quietControl } from "../../ui/kit";
+import { addComment, closeComposer, openComposer, resolveComment, sendToAgent, useReview, useSessionStaleness } from "../../lib/feedback";
 import { keys, queryClient, useProjectID } from "../../lib/query";
 import { hunkQueryKey, useHunks } from "../../lib/hunk-questions";
 import { parseUnifiedDiff } from "../files/parseDiff";
+import { CommentComposer, toDisplay } from "./DiffViewer";
+import { WarningIcon } from "./LayerExplanation";
 import { HunkQuestions } from "./HunkQuestions";
-import { RichText } from "./blocks";
-import { cardsFor, explainCard, gesture, matchCards, resumeQueue, reviewPosition, type ReviewCard } from "./deck";
+import type { CommentDisplay } from "./blocks";
+import { cardsFor, explainCard, gesture, hunkWindow, matchCards, resumeQueue, reviewPosition, type ReviewCard } from "./deck";
 
 const action = "focus-ring flex min-h-11 items-center justify-center rounded-lg px-3 text-sm font-medium hover:bg-ink-600 disabled:opacity-40";
 type Decision = "approved" | "rejected" | "skipped";
+type CardContext = ReturnType<typeof explainCard>;
+type MatchedCard = ReturnType<typeof matchCards>[number];
+const NO_FINDINGS = new Map<number, ReviewFinding[]>();
 
-function HunkCanvas({ card }: { card: ReviewCard }) {
-  const sections = useMemo(() => parseUnifiedDiff(card.diff), [card]);
+function HunkCanvas({
+  card,
+  canComment,
+  commentsByLine,
+  composer,
+  onCommentLine,
+  onResolve,
+  onSend,
+}: {
+  card: ReviewCard;
+  canComment: boolean;
+  commentsByLine: Map<number, CommentDisplay[]>;
+  composer: {
+    kind: "add" | "del";
+    line: number;
+    endLine?: number;
+    node: ReactNode;
+  } | null;
+  onCommentLine: (kind: "add" | "del", line: number, endLine?: number) => void;
+  onResolve: (id: string) => void;
+  onSend: (id: string) => void;
+}) {
+  const projectID = useProjectID();
+  const wideQuery = useQuery({
+    queryKey: projectID
+      ? (["swipe-context", projectID, card.path] as const)
+      : (["swipe-context", "none"] as const),
+    enabled: !!projectID,
+    staleTime: Infinity,
+    queryFn: async (): Promise<string | null> => {
+      const encoded = card.path.split("/").map(encodeURIComponent).join("/");
+      const res = await fetch(
+        `/api/projects/${projectID}/change-stack/files/${encoded}?context=24`,
+      );
+      if (!res.ok) return null;
+      const json = (await res.json()) as { file?: { diff?: string } };
+      return json.file?.diff ?? null;
+    },
+  });
+  const windowed = useMemo(
+    () => hunkWindow(card, wideQuery.data ?? null),
+    [card, wideQuery.data],
+  );
+  const sections = useMemo(
+    () => parseUnifiedDiff(windowed.diff).filter((section) => section.type !== "collapsed"),
+    [windowed.diff],
+  );
   const rows = useMemo(() => buildCanvasRows(sections), [sections]);
+  const addNewNos = useMemo(() => {
+    const set = new Set<number>();
+    for (const section of sections) {
+      if (section.type !== "rows") continue;
+      for (const row of section.rows) {
+        if (row.type === "add" || row.type === "ctx") set.add(row.newNo);
+      }
+    }
+    return set;
+  }, [sections]);
   return <CanvasDiffView filePath={card.path} sections={sections} rows={rows}
-    canComment={false} commentsByLine={new Map()} findingsByLine={new Map()} addNewNos={new Set()} />;
+    commentsByLine={commentsByLine} findingsByLine={NO_FINDINGS} addNewNos={addNewNos}
+    canComment={canComment} onCommentLine={onCommentLine} onResolve={onResolve} onSend={onSend}
+    composer={composer} cardRows={windowed.cardRows} />;
+}
+
+function ExplanationBar({
+  card, open, onToggle, buttonRef, panelId,
+}: {
+  card: MatchedCard;
+  open: boolean;
+  onToggle: () => void;
+  buttonRef: RefObject<HTMLButtonElement | null>;
+  panelId: string;
+}) {
+  const text = card.stored?.explanation || card.summary?.text || "No explanation yet.";
+  const risks = card.stored?.risks ?? [];
+  return (
+    <button
+      ref={buttonRef}
+      type="button"
+      aria-expanded={open}
+      aria-haspopup="dialog"
+      aria-controls={panelId}
+      onClick={onToggle}
+      className="focus-ring flex h-11 shrink-0 items-center gap-2 border-t border-ink-600 bg-ink-900 px-3 text-left"
+    >
+      <span className="min-w-0 flex-1 truncate text-sm text-txt-mid">{text}</span>
+      {card.stored?.requiresAttention && (
+        <span className="shrink-0 text-xs font-semibold text-[#efbd6b]">Needs human review</span>
+      )}
+      {risks.length > 0 && (
+        <span className="shrink-0 rounded border border-[#efbd6b]/40 bg-[#efbd6b]/10 px-1.5 text-2xs tabular-nums text-[#efbd6b]">
+          {risks.length} {risks.length === 1 ? "risk" : "risks"}
+        </span>
+      )}
+      <span aria-hidden="true" className="shrink-0 text-txt-mid">{open ? "⌄" : "⌃"}</span>
+    </button>
+  );
+}
+
+function ExplanationPanel({
+  card, context, questions, panelId, titleId, panelRef, onClose, onKeyDown,
+}: {
+  card: MatchedCard;
+  context: CardContext;
+  questions?: ReactNode;
+  panelId: string;
+  titleId: string;
+  panelRef: RefObject<HTMLDivElement | null>;
+  onClose: () => void;
+  onKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => void;
+}) {
+  const text = card.stored?.explanation || card.summary?.text || "No explanation yet.";
+  const risks = card.stored?.risks ?? [];
+  return (
+    <div className="absolute inset-0 z-30">
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 bg-ink-950/70"
+        onPointerDown={(event) => {
+          event.preventDefault();
+          onClose();
+        }}
+      />
+      <div
+        ref={panelRef}
+        id={panelId}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onKeyDown={onKeyDown}
+        className="focus-ring absolute inset-x-2 bottom-2 top-2 flex flex-col overflow-hidden rounded-lg border border-ink-500 bg-ink-900 shadow-2xl sm:inset-x-4"
+      >
+        <div className="flex shrink-0 items-center gap-2 border-b border-ink-600 px-4 py-3">
+          <h2 id={titleId} className="min-w-0 flex-1 text-sm font-semibold text-txt-hi">AI explanation</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="focus-ring min-h-11 rounded-md px-3 text-sm text-txt-mid hover:bg-ink-700 hover:text-txt-hi sm:min-h-8"
+          >
+            Close
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-4">
+          {card.stored?.requiresAttention && (
+            <strong className="block text-sm text-[#efbd6b]">Needs human review</strong>
+          )}
+          <p className="max-w-prose text-base font-medium leading-6 text-txt-hi">{text}</p>
+          {!risks.length && context.checks.length > 0 && (
+            <p className="max-w-prose text-sm leading-5 text-[#efbd6b]">{context.checks[0]}</p>
+          )}
+          {risks.map((risk, i) => (
+            <p key={i} className="max-w-prose text-sm leading-5 text-[#efbd6b]">
+              {risk.title} {risk.detail}
+            </p>
+          ))}
+          {questions && (
+            <div className="border-t border-ink-600 pt-3">{questions}</div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function SwipeReview({ layer }: {layer: Layer}) {
@@ -55,21 +229,22 @@ export function SwipeReview({ layer }: {layer: Layer}) {
   const pending = cards.filter(c => !c.stored?.decision);
   const [queue,setQueue] = useState<ReturnType<typeof resumeQueue> | null>(null);
   const loading = status === "loading" || (!!endpoint && query.status === "loading");
-  const [startNext,setStartNext] = useState(() => new URLSearchParams(location.hash.split("?")[1]).has("swipe"));
+  const [startNext,setStartNext] = useState(() => new URLSearchParams(appLocation().split("?")[1]).has("swipe"));
   useEffect(() => {
     if (!startNext || loading || stale || !cards.length) return;
     setStartNext(false);
     setQueue(pending.length ? resumeQueue(cards) : {cards,history:[]});
     window.history.replaceState(null,"",location.href.replace(/([?&])swipe=1$/, ""));
   },[startNext,loading,stale,cards,pending]);
-  return <div className="flex flex-wrap items-center justify-between gap-2">
-    <span className="text-xs text-txt-mid">{loading ? "Loading review…" : stale ? refreshError || (composer ? "Finish your draft before refreshing." : "Code changed since this review began.") : query.status === "error" ? "Progress unavailable" : `${cards.length-pending.length} of ${cards.length} hunks reviewed`}</span>
-    {stale ? <button className={`${action} border border-ink-500`} disabled={refreshing || !!composer} onClick={refresh}>{refreshing ? "Refreshing…" : "Review latest changes"}</button> :
+  return <div className={`ml-auto flex flex-wrap items-center justify-end gap-2 ${stale ? "shrink-0" : "w-full justify-between sm:w-auto sm:justify-end"}`}>
+    {stale ? refreshError && <span role="alert" className="text-xs text-crit">{refreshError}</span> :
+      <span className="text-xs tabular-nums text-txt-mid" title={`Hunks reviewed: ${cards.length-pending.length} of ${cards.length}`}>{loading ? "Loading review…" : query.status === "error" ? "Progress unavailable" : `${cards.length-pending.length}/${cards.length} reviewed`}</span>}
+    {stale ? <button type="button" title={composer ? "Finish your draft first" : "The code changed since this review began"} className={quietControl} disabled={refreshing || !!composer} onClick={refresh}>{refreshing ? "Refreshing…" : "Review latest"}</button> :
     <div className="flex flex-wrap items-center gap-2">
-      {pending.length < cards.length && pending.length > 0 && <button className={action} onClick={() => setQueue(resumeQueue(cards))}>Continue review</button>}
-      <button disabled={loading || cards.length === 0} className="focus-ring flex min-h-11 items-center gap-2 rounded-lg bg-[#62dfaa] px-4 text-sm font-semibold text-[#10281f] hover:bg-[#7ce8bc] disabled:opacity-50 sm:min-h-10" onClick={() => setQueue({cards,history:[]})}>
+      {pending.length < cards.length && pending.length > 0 && <button className={quietControl} onClick={() => setQueue(resumeQueue(cards))}>Continue review</button>}
+      <button disabled={loading || cards.length === 0} className={`${control} border-[#62dfaa] bg-[#62dfaa] text-[#10281f] hover:bg-[#7ce8bc] sm:border-[#62dfaa]/50 sm:bg-transparent sm:text-[#62dfaa] sm:hover:bg-[#62dfaa]/10`} onClick={() => setQueue({cards,history:[]})}>
         {/* A card being flicked sideways. */}
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <rect x="8" y="4" width="8" height="14" rx="2" transform="rotate(8 12 11)" />
           <path d="M5 9l-3 3 3 3M19 9l3 3-3 3" />
         </svg>
@@ -101,6 +276,12 @@ function Deck({layer, cards, initial, endpoint, stale, exit}: {layer: Layer; car
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [offset, setOffset] = useState(0);
+  const [explainOpen, setExplainOpen] = useState(false);
+  const explainPanelRef = useRef<HTMLDivElement>(null);
+  const explainButtonRef = useRef<HTMLButtonElement>(null);
+  const explainWasOpen = useRef(false);
+  const explainPanelId = useId();
+  const explainTitleId = useId();
   const drag = useRef<{x:number; y:number; id:number} | null>(null);
   const {index, browsing, canGoBack} = reviewPosition(history.length, previous);
   function visit(position: number | null) {
@@ -110,16 +291,65 @@ function Deck({layer, cards, initial, endpoint, stale, exit}: {layer: Layer; car
     setPrevious(position === history.length ? null : position);
   }
   const card = cards[index];
+  const cardPath = card?.path ?? "";
   const context = useMemo(() => card && explainCard(card),[card]);
+  const composer = review.composer;
+  const composerHere = !!card && composer?.filePath === card.path;
+  const canComment = review.status === "ready";
+  const fileComments = useMemo(
+    () => review.feedback.filter(f => f.filePath === cardPath).map(toDisplay),
+    [review.feedback, cardPath],
+  );
+  const byNew = useMemo(() => {
+    const map = new Map<number, CommentDisplay[]>();
+    for (const c of fileComments) {
+      if (c.startLine === 0) continue;
+      const line = Math.max(c.startLine, c.endLine);
+      map.set(line, [...(map.get(line) ?? []), c]);
+    }
+    return map;
+  }, [fileComments]);
+  const onCommentLine = (kind: "add" | "del", line: number, endLine = line) => {
+    if (!canComment || !card) return;
+    openComposer(card.path, line, false, kind, endLine);
+  };
+  const resolve = (id: string) => void resolveComment(id);
+  const send = (id: string) => void sendToAgent([id]);
   useEffect(() => {
     const el = dialog.current!;
     el.showModal();
     return () => el.close();
   }, []);
+  // A composer or explanation panel belongs to the hunk it was opened on.
+  useEffect(() => {
+    closeComposer();
+    setExplainOpen(false);
+  }, [index, cardPath]);
+  useEffect(() => {
+    if (explainOpen) {
+      explainWasOpen.current = true;
+      explainPanelRef.current?.focus();
+    } else if (explainWasOpen.current) {
+      explainWasOpen.current = false;
+      explainButtonRef.current?.focus();
+    }
+  }, [explainOpen]);
+  useEffect(() => {
+    if (!explainOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (explainPanelRef.current?.contains(target)) return;
+      if (explainButtonRef.current?.contains(target)) return;
+      setExplainOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+  }, [explainOpen]);
   const decide = async (value: Decision | "undo", reason?: string) => {
     const undo = value === "undo";
     const target = undo ? cards[index - 1] : card;
-    if (!target || busy || browsing || (undo && index <= initial.length) || (comment && !rejecting)) return;
+    if (!target || busy || browsing || explainOpen || (undo && index <= initial.length) || (comment && !rejecting)) return;
     setError("");
     if (value === "rejected" && reason === undefined) {
       setRejecting(true);
@@ -157,6 +387,14 @@ function Deck({layer, cards, initial, endpoint, stale, exit}: {layer: Layer; car
   };
   const cancel = () => {
     if (busy) return;
+    if (composer) {
+      closeComposer();
+      return;
+    }
+    if (explainOpen) {
+      setExplainOpen(false);
+      return;
+    }
     if (comment) {
       if (draft.trim() && !window.confirm("Discard this comment?")) return;
       setRejecting(false);
@@ -190,11 +428,67 @@ function Deck({layer, cards, initial, endpoint, stale, exit}: {layer: Layer; car
     drag.current = null;
     setOffset(0);
   }
+  const lineComposer =
+    composerHere && composer && !composer.fileLevel && composer.line !== 0 && !comment && card
+      ? {
+          kind: composer.kind === "del" ? ("del" as const) : ("add" as const),
+          line: composer.line,
+          endLine: composer.endLine,
+          node: (
+            <CommentComposer
+              key={`${composer.line}:${composer.endLine}`}
+              filePath={card.path}
+              anchorLine={composer.line}
+              endLine={composer.endLine}
+              fileLevel={false}
+            />
+          ),
+        }
+      : null;
+  const panelKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Tab") return;
+    const panel = explainPanelRef.current;
+    if (!panel) return;
+    const focusables = panel.querySelectorAll<HTMLElement>(
+      'button:not([disabled]),a[href],textarea,input,select,[tabindex]:not([tabindex="-1"])',
+    );
+    if (focusables.length === 0) {
+      event.preventDefault();
+      panel.focus();
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = document.activeElement;
+    if (event.shiftKey) {
+      if (active === panel || active === first) {
+        event.preventDefault();
+        last.focus();
+      }
+    } else if (active === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
   return <dialog ref={dialog} aria-label="Swipe review" onCancel={event => { event.preventDefault(); cancel(); }}
     onKeyDown={event => {
       event.stopPropagation();
+      if (event.key === "Escape") {
+        if (composer) {
+          event.preventDefault();
+          closeComposer();
+          return;
+        }
+        if (explainOpen) {
+          event.preventDefault();
+          setExplainOpen(false);
+          return;
+        }
+        return;
+      }
+      if (explainOpen || composer) return;
       if (event.repeat || comment || event.altKey || event.metaKey || event.ctrlKey ||
-        (event.target as HTMLElement).closest("textarea,input,[contenteditable]")) return;
+        (event.target as HTMLElement).closest("textarea,input,select,[contenteditable]")) return;
       // Arrows decide like a swipe. While looking back (nothing to decide),
       // or with Shift, they move through the hunks instead.
       const move = browsing || event.shiftKey;
@@ -222,35 +516,38 @@ function Deck({layer, cards, initial, endpoint, stale, exit}: {layer: Layer; car
         {canGoBack && !comment && <button className={`${action} !px-2`} disabled={busy} aria-label="Previous hunk" onClick={()=>visit(index-1)}>‹ Back<ShortcutKbd id="swipe.prev" className="ml-1.5" /></button>}
         <span className="pr-2 text-sm tabular-nums text-txt-mid" aria-live="polite">{Math.min(index+1,cards.length)} / {cards.length}</span>
       </header>
-      {layer.description && !comment && <div className={`shrink-0 overflow-y-auto overscroll-contain px-4 pb-3 text-sm leading-5 text-txt-mid ${expanded ? "max-h-[24dvh]" : "max-h-14"}`}>
+      {(layer.description || layer.check) && !comment && <div className={`shrink-0 overflow-y-auto overscroll-contain px-4 pb-3 text-sm leading-5 text-txt-mid ${expanded ? "max-h-[24dvh]" : "max-h-24"}`}>
         <p className={expanded ? "" : "line-clamp-2"}>{layer.description}</p>
+        {layer.check && <p className={`mt-1 text-txt-hi ${expanded ? "" : "line-clamp-2"}`}><span className="mr-1.5 inline-flex align-[-2px] text-[#ffce80]"><WarningIcon size={14} /></span>{layer.check}</p>}
       </div>}
       <div className="flex h-1 shrink-0 gap-0.5 bg-ink-950" aria-label="Layer progress">
         {cards.length <= 60 ? cards.map((_,i) => <span key={i} className={`flex-1 ${history[i] === "approved" ? "bg-[#62dfaa]" : history[i] === "rejected" ? "bg-[#ff9797]" : history[i] === "skipped" ? "bg-txt-lo" : i === index ? "bg-acc-blue" : "bg-ink-500"}`}/>) :
           <div className="flex-1 bg-ink-600"><div className="h-full bg-[#62dfaa]" style={{width:`${100*index/cards.length}%`}}/></div>}
       </div>
       {card ? <>
-        <section key={index} className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
-          style={{transform:`translateX(${offset}px)`,transition:offset || window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "none" : "transform 160ms ease-out"}}>
-          <div className="break-words bg-ink-900 px-4 py-4">
-            <div className="mb-2 flex items-baseline gap-2 text-xs tabular-nums">
-              <span className="min-w-0 flex-1 break-all font-mono text-txt-mid">{card.path}:{card.line}{card.endLine > card.line && `–${card.endLine}`}</span>
-              <span className="text-[#62dfaa]">+{card.added}</span><span className="text-[#ff9797]">−{card.deleted}</span>
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <section key={index} className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+            style={{transform:`translateX(${offset}px)`,transition:offset || window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "none" : "transform 160ms ease-out"}}>
+            <div className="break-words bg-ink-900 px-4 pb-3 pt-4">
+              <div className="mb-1 flex items-baseline gap-2 text-xs tabular-nums">
+                <span className="min-w-0 flex-1 break-all font-mono text-txt-mid">{card.path}:{card.line}{card.endLine > card.line && `–${card.endLine}`}</span>
+                <span className="text-[#62dfaa]">+{card.added}</span><span className="text-[#ff9797]">−{card.deleted}</span>
+              </div>
+              {browsing && <p role="status" className={`mb-1 text-sm font-semibold ${history[index]==="approved" ? "text-[#62dfaa]" : history[index]==="rejected" ? "text-[#ff9797]" : "text-txt-mid"}`}>{history[index]==="approved" ? "Approved" : history[index]==="rejected" ? "Changes requested" : "Skipped"}</p>}
+              {(!browsing || history[index]==="skipped") && card.stored?.decision && <div className="text-xs text-[#cbb6ff]">{card.stored.decision.decision === "approve" ? "Previously approved" : "Changes requested"}</div>}
             </div>
-            {browsing && <p role="status" className={`mb-2 text-sm font-semibold ${history[index]==="approved" ? "text-[#62dfaa]" : history[index]==="rejected" ? "text-[#ff9797]" : "text-txt-mid"}`}>{history[index]==="approved" ? "Approved" : history[index]==="rejected" ? "Changes requested" : "Skipped"}</p>}
-            {(!browsing || history[index]==="skipped") && card.stored?.decision && <div className="text-xs text-[#cbb6ff]">{card.stored.decision.decision === "approve" ? "Previously approved" : "Changes requested"}</div>}
-            {card.stored?.requiresAttention && <strong className="text-sm text-[#efbd6b]">Needs human review</strong>}
-            <p className="max-w-prose text-base font-medium leading-6">{card.stored?.explanation || card.summary?.text || context.description}</p>
-            {!card.stored?.risks?.length && context.checks.length > 0 && <p className="mt-2 max-w-prose text-sm leading-5 text-[#efbd6b]">{context.checks[0]}</p>}
-            {card.stored?.risks?.map((risk,i) => <p key={i} className="mt-2 max-w-prose text-sm text-[#efbd6b]">{risk.title} {risk.detail}</p>)}
-          </div>
-          <HunkCanvas card={card}/>
-          {card.stored && !stale && <div className="p-3">
-            <HunkQuestions hunkID={card.stored.id} filePath={card.path}/>
-          </div>}
-          {review.feedback.filter(f => f.filePath === card.path && f.startLine <= Math.max(card.endLine,card.end) && (f.endLine || f.startLine) >= Math.min(card.line,card.start)).map(f =>
-            <div className="m-3 rounded-lg bg-ink-800 p-3" key={f.id}><RichText text={f.body} ctx={f} /></div>)}
-        </section>
+            <HunkCanvas card={card} canComment={canComment && !comment}
+              commentsByLine={byNew} composer={lineComposer}
+              onCommentLine={onCommentLine} onResolve={resolve} onSend={send} />
+          </section>
+          <ExplanationBar card={card} open={explainOpen} onToggle={() => setExplainOpen(v => !v)}
+            buttonRef={explainButtonRef} panelId={explainPanelId} />
+          {explainOpen && <ExplanationPanel card={card} context={context}
+            questions={card.stored && !stale ? <HunkQuestions hunkID={card.stored.id} filePath={card.path}/> : null}
+            panelId={explainPanelId}
+            titleId={explainTitleId} panelRef={explainPanelRef} onClose={() => setExplainOpen(false)}
+            onKeyDown={panelKeyDown} />}
+        </div>
         {error && <p role="alert" className="px-4 text-sm text-crit">{error}</p>}
         <footer className="shrink-0 border-t border-ink-500 bg-ink-900 px-2 pb-[max(12px,env(safe-area-inset-bottom))]">
           {browsing ? <div className="flex items-center justify-between gap-2 pt-2">

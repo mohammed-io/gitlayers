@@ -59,6 +59,8 @@ export const COLORS = {
   cursorTint: "rgba(88, 166, 255, 0.16)",
   rangeTint: "rgba(88, 166, 255, 0.07)", // shift-selection rows
   threadTint: "rgba(203, 182, 255, 0.07)", // unresolved comment range
+  commentBadge: "#cbb6ff", // gutter comment-count badge (thread lavender)
+  commentBadgeText: "#0d0d0f",
 } as const;
 
 /** Expand tabs to the next 8-column stop, like `pre` rendering. */
@@ -182,7 +184,9 @@ export function wrapExtras(m: RowMetrics): Map<number, number> {
   return extra;
 }
 
-const GUTTER_PAD_L = 8;
+// Left padding leaves a small lane at the start of the gutter for the
+// comment-count badge without covering line numbers.
+const GUTTER_PAD_L = 24;
 const MIN_DIGITS = 3;
 /** Breathing room after the longest line so the final glyph never hugs the
  * horizontal scroll edge. */
@@ -195,24 +199,18 @@ const CODE_PAD_R = 12;
 export const MAX_CODE_COLS = 120;
 
 /**
- * Measure gutters and the content width of the row model. Short lines fit the
- * container (`availWidth` = card body clientWidth); any line wider than the
- * available code column widens `contentWidth` so native horizontal scrolling
- * can pan to its tail. Split mode is fixed: two equal halves of the available
- * width (the odd pixel goes right), never widened by the longest line. Long
- * split cells wrap inside their half instead, so each row grows to its
- * tallest wrapped cell.
+ * Measure gutters and line wrapping for the row model. Content is always as
+ * wide as the container (`availWidth` = card body clientWidth): long lines
+ * wrap, never scroll sideways. Split mode uses two equal halves (the odd
+ * pixel goes right), and each row grows to its tallest wrapped cell.
  */
 export function measureRows(rows: CanvasRow[], availWidth: number): RowMetrics {
   const cw = charWidth();
   let digits = MIN_DIGITS;
   const split = rows.some((r) => r.right !== undefined);
-  let maxCols = 0;
   for (const r of rows) {
     const d = String(Math.max(r.oldNo, r.newNo, r.right?.newNo ?? 0)).length;
     if (d > digits) digits = d;
-    if (r.kind === "collapsed" || split) continue;
-    if (r.text.length > maxCols) maxCols = r.text.length;
   }
   // A wholly new (or wholly deleted) file has only one line-number column.
   const hasOld = split || rows.some((r) => r.oldNo > 0);
@@ -250,21 +248,21 @@ export function measureRows(rows: CanvasRow[], availWidth: number): RowMetrics {
       rightCols,
     };
   }
-  const codeNeed = maxCols > 0 ? Math.ceil(gutterWidth + maxCols * cw + CODE_PAD_R) : 0;
-  const contentWidth = Math.max(baseWidth, codeNeed);
+  const cols = Math.max(1, Math.floor((baseWidth - gutterWidth - CODE_PAD_R) / cw));
+  const lineCounts = rows.map((r) => linesFor(r.text, cols));
   return {
     rows,
     lineHeight: LINE_HEIGHT,
-    totalHeight: rows.length * LINE_HEIGHT,
+    totalHeight: lineCounts.reduce((sum, n) => sum + n * LINE_HEIGHT, 0),
     gutterWidth,
     oldNumRight,
     newNumRight,
     markerX,
-    contentWidth,
+    contentWidth: baseWidth,
     splitMid: 0,
-    codeBudget: Math.max(0, contentWidth - gutterWidth),
-    lineCounts: null,
-    leftCols: 0,
+    codeBudget: Math.max(0, baseWidth - gutterWidth),
+    lineCounts,
+    leftCols: cols,
     rightCols: 0,
   };
 }

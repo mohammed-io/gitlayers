@@ -3,8 +3,9 @@ import type { LayerFile } from "../../types";
 import { useHunks } from "../../lib/hunk-questions";
 import { useReview } from "../../lib/feedback";
 import {
-  entriesForLayer,
-  entriesFromSummaries,
+  changedRange,
+  inDiffOrder,
+  layerEntries,
   type HunkEntry,
   type ReviewHunkItem,
 } from "./review-hunks-model";
@@ -22,18 +23,19 @@ export function useSessionHunks(): ReviewHunkItem[] {
 }
 
 /**
- * The layer's review hunk entries: live session hunks when the server has
- * them for this layer's files, otherwise the describe pass's per-hunk
- * summaries (even offline demo).
+ * The layer's review hunk entries, one per hunk on screen (see layerEntries).
  */
 export function useLayerHunkEntries(
   layerId: number | undefined,
   files: LayerFile[],
 ): HunkEntry[] {
   const hunks = useSessionHunks();
-  const sessionEntries = useMemo(
-    () => entriesForLayer(hunks, layerId, files),
+  return useMemo(
+    () =>
+      inDiffOrder(layerEntries(hunks, layerId, files), files).map((e) => ({
+        ...e,
+        changed: changedRange(files, e.filePath, e.start, e.end),
+      })),
     [hunks, layerId, files],
   );
-  return useMemo(() => sessionEntries.length ? sessionEntries : entriesFromSummaries(files), [sessionEntries, files]);
 }

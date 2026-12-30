@@ -31,6 +31,8 @@ import (
 	"github.com/mohammed-io/letsreview/internal/server/pipeline"
 	"github.com/mohammed-io/letsreview/internal/store"
 	"go.laravel.com/routing"
+	"go.laravel.com/schedule"
+	"go.laravel.com/validation/rule"
 )
 
 // The committed placeholder keeps the server bootable before the first
@@ -67,6 +69,8 @@ type Server struct {
 	mux router
 	// handler is the Laravel application that serves mux's routes.
 	handler http.Handler
+	// app is the Laravel application handle used to run the schedule.
+	app *framework.App
 	// guard is the Host/Origin check for the address being served; nil until
 	// serving starts (see guardedHandler).
 	guard  atomic.Pointer[requestGuard]
@@ -91,6 +95,9 @@ type Server struct {
 	reaperOnce    sync.Once
 	reaperStop    chan struct{}
 	reaperDone    sync.Once
+	reaperCtx     context.Context
+	reaperCancel  context.CancelFunc
+	reaperWG      sync.WaitGroup
 
 	// change-stack config + revision-keyed build cache. The layers/findings
 	// paths and baseRef describe startupRepo only; other projects must never
@@ -119,7 +126,11 @@ type Server struct {
 	// questionRuns holds in-flight hunk answers by explanation request id.
 	questionMu   sync.Mutex
 	questionRuns map[string]*questionRun
-	Runner       *runner.Manager
+	// diagramsMu serializes on-demand layer diagram writes.
+	diagramsMu sync.Mutex
+	// diagramJobs tracks on-demand draws that outlive their request.
+	diagramJobs diagramJobs
+	Runner      *runner.Manager
 	// Pipeline reconstructs the pipeline snapshot the UI polls — live
 	// pipe, newest run row, or persisted state machine — plus the stale
 	// flag and the layers-readiness/legacy-dir checks around it. The run
@@ -726,6 +737,7 @@ func New(repoPath string, opts ...Option) (*Server, error) {
 // newServer builds the server shell (no store yet); New opens the database,
 // NewWithStore receives one.
 func newServer(static fs.FS) *Server {
+	ctx, cancel := context.WithCancel(context.Background())
 	return &Server{
 		static:        static,
 		dist:          builtWebFS(),
@@ -734,6 +746,8 @@ func newServer(static fs.FS) *Server {
 		stackCache:    map[string]*stackCacheEntry{},
 		branchSeen:    map[string]string{},
 		reaperStop:    make(chan struct{}),
+		reaperCtx:     ctx,
+		reaperCancel:  cancel,
 	}
 }
 
@@ -792,6 +806,7 @@ func (s *Server) initRunner() {
 	// hash — everything else it needs is pure reconstruction.
 	s.Pipeline = &pipeline.Service{
 		Live:              s.Runner.Live,
+		Busy:              s.Runner.Busy,
 		ListRuns:          s.store.db.ListRuns,
 		LatestRunArtifact: s.store.db.LatestRunArtifact,
 		PassStates:        s.store.db.ListPassStates,
@@ -850,7 +865,16 @@ func (s *Server) Store() *Store {
 // Nil-ing here would race those readers AND hand them a nil pointer to
 // panic on. Closing the store's pool is idempotent, so repeated Closes are no-ops.
 func (s *Server) Close() error {
-	s.reaperDone.Do(func() { close(s.reaperStop) })
+	s.reaperDone.Do(func() {
+		if s.reaperCancel != nil {
+			s.reaperCancel()
+		}
+		if s.reaperStop != nil {
+			close(s.reaperStop)
+		}
+	})
+	s.reaperWG.Wait()
+	s.diagramJobs.cancelAll()
 	if s.Runner != nil {
 		s.Runner.StopBackground()
 	}
@@ -910,7 +934,20 @@ func (s *Server) ServeWithShutdown(ctx context.Context, listener net.Listener) e
 // that routes requests, plus the panic recovery middleware (JSON 500 on
 // /api/*, net/http default elsewhere).
 func (s *Server) Handler() http.Handler {
-	return withRecover(s.handler)
+	return withRecover(withoutWriteDeadlineOnPost(s.handler))
+}
+
+// withoutWriteDeadlineOnPost lifts the server's WriteTimeout for POSTs: some
+// run an AI tool or an install before answering, and past the deadline the
+// connection would drop with no response. Reads keep the deadline.
+func withoutWriteDeadlineOnPost(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			// Only test recorders cannot set a deadline, and they have none.
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // guardedHandler pins the Host/Origin checks to the address the listener
@@ -944,18 +981,25 @@ func (s *Server) guardMiddleware() web.Middleware {
 }
 
 // routes builds the Laravel application with every HTTP route registered
-// through its router. A route that fails to register is a programming
-// error (conflicting or malformed pattern), so it panics the way
-// http.ServeMux does.
+// through its router and the stale-project sweep registered on Laravel's
+// scheduler. A route that fails to register is a programming error
+// (conflicting or malformed pattern), so it panics the way http.ServeMux
+// does.
 func (s *Server) routes() {
-	handler, err := framework.New(Log, func(route *routing.Router) {
+	app, err := framework.NewApp(Log, func(route *routing.Router) {
 		s.mux = routeTable{route: route}
 		s.registerRoutes()
+	}, func(_ context.Context, scheduler *schedule.Schedule) {
+		scheduler.Call("prune-stale-projects", func(context.Context) error {
+			_, err := s.pruneStaleE(time.Now().UTC())
+			return err
+		}).EveryMinute()
 	}, s.guardMiddleware())
 	if err != nil {
 		panic(fmt.Sprintf("server: build HTTP routes: %v", err))
 	}
-	s.handler = handler
+	s.app = app
+	s.handler = app.Handler()
 }
 
 func (s *Server) registerRoutes() {
@@ -1008,6 +1052,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/projects/{projectID}/change-stack/overview", s.projectStackOverview)
 	s.mux.HandleFunc("GET /api/projects/{projectID}/change-stack/revision", s.projectStackRevision)
 	s.mux.HandleFunc("GET /api/projects/{projectID}/change-stack/layers/{id}", s.projectStackLayer)
+	s.mux.HandleFunc("POST /api/projects/{projectID}/change-stack/layers/{id}/diagrams", s.projectLayerDiagrams)
+	s.mux.HandleFunc("GET /api/projects/{projectID}/change-stack/layers/{id}/diagrams", s.projectLayerDiagramsStatus)
 	s.mux.HandleFunc("GET /api/projects/{projectID}/change-stack/blast", s.projectStackBlast)
 	s.mux.HandleFunc("GET /api/projects/{projectID}/change-stack/files", s.projectStackFiles)
 	s.mux.HandleFunc("GET /api/projects/{projectID}/change-stack/files/{path...}", s.projectStackFile)
@@ -1154,7 +1200,7 @@ func (s *Server) registerProject(r *web.Request) *web.Response {
 		// choice. Absent means on; false keeps this join from generating.
 		GenerateLayers *bool `json:"generateLayers"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := bindJSON(r, 0, &req); err != nil {
 		return errorResponse(http.StatusBadRequest, err)
 	}
 	project, err := NewProject(req.RepoPath)
@@ -1225,12 +1271,21 @@ func (s *Server) removeProject(r *web.Request) *web.Response {
 // IDs newly marked stale — the reaper's ticker calls it with time.Now,
 // tests call it with fixed clocks.
 func (s *Server) pruneStale(now time.Time) []string {
+	removed, _ := s.pruneStaleE(now)
+	return removed
+}
+
+// pruneStaleE is pruneStale with its first failure returned so the scheduled
+// task reports it (and Laravel's scheduler logs it); per-project failures are
+// still logged as they happen and do not stop the rest of the sweep.
+func (s *Server) pruneStaleE(now time.Time) ([]string, error) {
 	cutoff := now.Add(-s.staleAfter)
 	rows, err := s.store.db.ListProjects()
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("list projects: %w", err)
 	}
 	var removed []string
+	var firstErr error
 	for _, row := range rows {
 		if row.State != store.ProjectActive {
 			continue
@@ -1238,27 +1293,43 @@ func (s *Server) pruneStale(now time.Time) []string {
 		if row.LastPing.Before(cutoff) {
 			if err := s.store.db.SetProjectState(row.ID, store.ProjectStale); err != nil {
 				Log.Error("mark project stale", "project", row.ID, "err", err)
+				if firstErr == nil {
+					firstErr = fmt.Errorf("mark project %s stale: %w", row.ID, err)
+				}
 				continue
 			}
 			removed = append(removed, row.ID)
 		}
 	}
 	sort.Strings(removed)
-	return removed
+	return removed, firstErr
 }
 
-// startReaper periodically prunes projects whose CLI process died without
-// deregistering. Started with the HTTP server, exactly once per Server;
-// Close stops it.
+// startReaper periodically runs the scheduled stale-project sweep. Laravel's
+// scheduler is minute-based and waits for the next minute boundary, so a
+// small interval driver keeps letsreview's start-relative cadence (first sweep
+// after sweepInterval, tests may tighten it to milliseconds) while Laravel's
+// scheduler executes the registered task. Started with the HTTP server,
+// exactly once per Server; Close stops it and waits for an in-flight sweep.
 func (s *Server) startReaper() {
 	s.reaperOnce.Do(func() {
+		s.reaperWG.Add(1)
 		go func() {
+			defer s.reaperWG.Done()
 			ticker := time.NewTicker(s.sweepInterval)
 			defer ticker.Stop()
 			for {
 				select {
 				case <-ticker.C:
-					s.pruneStale(time.Now().UTC())
+					if s.app == nil {
+						if _, err := s.pruneStaleE(time.Now().UTC()); err != nil {
+							Log.Error("prune stale projects", "err", err)
+						}
+						continue
+					}
+					if err := s.app.RunSchedule(s.reaperCtx); err != nil && s.reaperCtx.Err() == nil {
+						Log.Error("run scheduled stale-project sweep", "err", err)
+					}
 				case <-s.reaperStop:
 					return
 				}
@@ -1334,7 +1405,7 @@ func (s *Server) createSessionFor(r *web.Request, projectID string) *web.Respons
 	}
 
 	var req gitdiff.Request
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := bindJSON(r, 0, &req); err != nil {
 		return errorResponse(http.StatusBadRequest, err)
 	}
 	stackScope := req.Mode == "stack"
@@ -1429,7 +1500,7 @@ func (s *Server) explainFor(r *web.Request, projectID string) *web.Response {
 		HunkID    string `json:"hunkId"`
 		Question  string `json:"question"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := bindJSON(r, 0, &req); err != nil {
 		return errorResponse(http.StatusBadRequest, err)
 	}
 	if req.HunkID != "" {
@@ -1499,11 +1570,8 @@ func (s *Server) addFeedbackFor(r *web.Request, projectID string) *web.Response 
 		EndLine   int    `json:"endLine"`
 		Body      string `json:"body"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := validateJSON(r, 0, &req, rule.Field(&req.Body, nonEmptyStringRule{message: "feedback body is required"})); err != nil {
 		return errorResponse(http.StatusBadRequest, err)
-	}
-	if req.Body == "" {
-		return errorResponse(http.StatusBadRequest, errors.New("feedback body is required"))
 	}
 
 	row, err := s.store.db.AddComment(store.Comment{
@@ -1747,11 +1815,8 @@ func (s *Server) addExplanationFor(r *web.Request, projectID string) *web.Respon
 		Body      string `json:"body"`
 		RequestID string `json:"requestId"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := validateJSON(r, 0, &req, rule.Field(&req.Body, nonEmptyStringRule{message: "explanation body is required"})); err != nil {
 		return errorResponse(http.StatusBadRequest, err)
-	}
-	if req.Body == "" {
-		return errorResponse(http.StatusBadRequest, errors.New("explanation body is required"))
 	}
 
 	// Answer one open request: a specific requestId when supplied, else the

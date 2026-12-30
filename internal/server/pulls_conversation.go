@@ -400,7 +400,7 @@ func (s *Server) handlePullConversation(r *web.Request) *web.Response {
 	var req struct {
 		URL string `json:"url"`
 	}
-	if err := decodePullJSON(r.Request, &req); err != nil {
+	if err := decodePullJSON(r, &req); err != nil {
 		return writePullError(err)
 	}
 	target, err := parsePullTarget(req.URL)

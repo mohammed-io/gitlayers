@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"go.laravel.com/db"
+	"go.laravel.com/model"
 )
 
 // PassACPSession is the ACP session a pipeline pass ran in. Cwd is the
@@ -26,18 +29,23 @@ func (d *DB) UpsertPassACPSession(s PassACPSession) error {
 	if s.ProjectID == "" || s.DiffHash == "" || s.Pass == "" || s.ACPSessionID == "" {
 		return errors.New("store: upsert pass acp session: project, diff hash, pass and session id required")
 	}
-	_, err := execRows(d.bind(context.Background()), `
-		INSERT INTO pass_acp_sessions
-			(project_id, diff_hash, pass, bin, model, reasoning, cwd, acp_session_id, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, unixepoch())
-		ON CONFLICT (project_id, diff_hash, pass) DO UPDATE SET
-			bin = excluded.bin,
-			model = excluded.model,
-			reasoning = excluded.reasoning,
-			cwd = excluded.cwd,
-			acp_session_id = excluded.acp_session_id,
-			created_at = excluded.created_at`,
-		s.ProjectID, s.DiffHash, s.Pass, s.Bin, s.Model, s.Reasoning, s.Cwd, s.ACPSessionID)
+	ctx := d.bind(context.Background())
+	_, err := db.Table("pass_acp_sessions").UpsertSet(ctx,
+		[]db.Values{{
+			"project_id": s.ProjectID, "diff_hash": s.DiffHash, "pass": s.Pass,
+			"bin": s.Bin, "model": s.Model, "reasoning": s.Reasoning,
+			"cwd": s.Cwd, "acp_session_id": s.ACPSessionID,
+		}},
+		[]string{"project_id", "diff_hash", "pass"},
+		db.Values{
+			"bin":            db.Excluded("bin"),
+			"model":          db.Excluded("model"),
+			"reasoning":      db.Excluded("reasoning"),
+			"cwd":            db.Excluded("cwd"),
+			"acp_session_id": db.Excluded("acp_session_id"),
+			"created_at":     db.Raw("unixepoch()"),
+		},
+	)
 	if err != nil {
 		return fmt.Errorf("store: upsert pass acp session: %w", err)
 	}
@@ -47,12 +55,13 @@ func (d *DB) UpsertPassACPSession(s PassACPSession) error {
 // GetPassACPSession returns the saved session for (project, diff, pass).
 // ok is false when none was recorded.
 func (d *DB) GetPassACPSession(projectID, diffHash, pass string) (PassACPSession, bool, error) {
-	row, err := selectRow[PassACPSession](d.bind(context.Background()), `
-		SELECT project_id, diff_hash, pass, bin, model, reasoning, cwd, acp_session_id
-		FROM pass_acp_sessions
-		WHERE project_id = ? AND diff_hash = ? AND pass = ?`,
-		projectID, diffHash, pass)
-	if errors.Is(err, ErrNotFound) {
+	row, err := db.Table("pass_acp_sessions").
+		Select("project_id", "diff_hash", "pass", "bin", "model", "reasoning", "cwd", "acp_session_id").
+		Where("project_id", "=", projectID).
+		Where("diff_hash", "=", diffHash).
+		Where("pass", "=", pass).
+		First[PassACPSession](d.bind(context.Background()))
+	if db.IsNotFound(err) {
 		return PassACPSession{}, false, nil
 	}
 	if err != nil {
@@ -68,6 +77,17 @@ type HunkQuestionOutcome struct {
 	Error  string
 }
 
+// hunkQuestionAnswerModel is the Laravel model of a hunk_question_answers row.
+type hunkQuestionAnswerModel struct {
+	model.Model
+	ID        string `db:"request_id"`
+	Forked    int    `db:"forked"`
+	Error     string `db:"error"`
+	UpdatedAt int64  `db:"updated_at"`
+}
+
+func (hunkQuestionAnswerModel) TableName() string { return "hunk_question_answers" }
+
 // SetHunkQuestionOutcome upserts the outcome for one explanation request.
 func (d *DB) SetHunkQuestionOutcome(requestID string, o HunkQuestionOutcome) error {
 	if requestID == "" {
@@ -77,14 +97,16 @@ func (d *DB) SetHunkQuestionOutcome(requestID string, o HunkQuestionOutcome) err
 	if o.Forked {
 		forked = 1
 	}
-	_, err := execRows(d.bind(context.Background()), `
-		INSERT INTO hunk_question_answers (request_id, forked, error, updated_at)
-		VALUES (?, ?, ?, unixepoch())
-		ON CONFLICT (request_id) DO UPDATE SET
-			forked = excluded.forked,
-			error = excluded.error,
-			updated_at = excluded.updated_at`,
-		requestID, forked, o.Error)
+	ctx := d.bind(context.Background())
+	_, err := db.Table("hunk_question_answers").UpsertSet(ctx,
+		[]db.Values{{"request_id": requestID, "forked": forked, "error": o.Error}},
+		[]string{"request_id"},
+		db.Values{
+			"forked":     db.Excluded("forked"),
+			"error":      db.Excluded("error"),
+			"updated_at": db.Raw("unixepoch()"),
+		},
+	)
 	if err != nil {
 		return fmt.Errorf("store: set hunk question outcome: %w", err)
 	}
@@ -94,19 +116,14 @@ func (d *DB) SetHunkQuestionOutcome(requestID string, o HunkQuestionOutcome) err
 // GetHunkQuestionOutcome returns the stored outcome; ok is false when the
 // request has never been answered by the server.
 func (d *DB) GetHunkQuestionOutcome(requestID string) (HunkQuestionOutcome, bool, error) {
-	row, err := selectRow[hunkOutcomeRow](d.bind(context.Background()),
-		`SELECT forked, error FROM hunk_question_answers WHERE request_id = ?`, requestID)
-	if errors.Is(err, ErrNotFound) {
+	row, err := model.Query[hunkQuestionAnswerModel]().
+		Where("request_id", "=", requestID).
+		First(d.bind(context.Background()))
+	if db.IsNotFound(err) {
 		return HunkQuestionOutcome{}, false, nil
 	}
 	if err != nil {
 		return HunkQuestionOutcome{}, false, fmt.Errorf("store: get hunk question outcome: %w", err)
 	}
 	return HunkQuestionOutcome{Forked: row.Forked == 1, Error: row.Error}, true, nil
-}
-
-// hunkOutcomeRow scans a hunk_question_answers row.
-type hunkOutcomeRow struct {
-	Forked int    `db:"forked"`
-	Error  string `db:"error"`
 }

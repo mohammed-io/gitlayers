@@ -15,6 +15,8 @@ export interface HunkEntry {
   filePath: string;
   start: number;
   end: number;
+  /** The changed lines, set once the diff is known; see changedRange. */
+  changed?: { start: number; end: number };
   explanation: string;
   title: string;
   body: string;
@@ -140,7 +142,8 @@ export function entriesFromSummaries(files: LayerFile[]): HunkEntry[] {
       cardsFor([file]).forEach((card, index) => {
         out.push(entryFromSummary(file.path, {
           start: card.line, end: card.endLine, severity: "",
-          text: explainCard(card).description,
+          // Nothing is made up from line counts: only the Summaries step explains.
+          text: "",
         }, index));
       });
       continue;
@@ -170,6 +173,61 @@ export function entriesForLayer(
       return layerId == null || h.layerId === layerId;
     })
     .map(entryFromReviewHunk);
+}
+
+/**
+ * One entry per hunk of the diff on screen. A saved session hunk is attached
+ * only when it is that same hunk (file and header): the session's diff can be
+ * older than the screen's, and its line ranges would then name other code, so
+ * several of them land on one hunk. Files that carry no diff fall back to the
+ * session's hunks, then to the layer's summaries.
+ */
+export function layerEntries(
+  hunks: ReviewHunkItem[],
+  layerId: number | undefined,
+  files: LayerFile[],
+): HunkEntry[] {
+  const cards = matchCards(cardsFor(files), hunks);
+  if (cards.length === 0) {
+    const saved = entriesForLayer(hunks, layerId, files);
+    return saved.length ? saved : entriesFromSummaries(files);
+  }
+  return cards.map((card, index) =>
+    card.stored
+      ? entryFromReviewHunk(card.stored)
+      : entryFromSummary(card.path, {
+          start: card.line,
+          end: card.endLine,
+          severity: card.summary?.severity ?? "",
+          text: card.summary?.text ?? "",
+        }, index),
+  );
+}
+
+/**
+ * The changed lines inside a hunk's range, without the context around them:
+ * what a reader is shown and jumped to. The range itself when the file has no
+ * diff to read.
+ */
+export function changedRange(
+  files: LayerFile[],
+  filePath: string,
+  start: number,
+  end: number,
+): { start: number; end: number } {
+  const inside = cardsFor(files.filter((f) => f.path === filePath)).filter(
+    (c) => c.start <= end && c.end >= start,
+  );
+  return inside.length
+    ? { start: inside[0].line, end: inside[inside.length - 1].endLine }
+    : { start, end };
+}
+
+/** Hunks in the order the diff shows them: by file as listed, then by line. */
+export function inDiffOrder<E extends { filePath: string; start: number }>(entries: E[], files: { path: string }[]): E[] {
+  const at = new Map(files.map((f, i) => [f.path, i]));
+  const rank = (e: E) => at.get(e.filePath) ?? files.length;
+  return [...entries].sort((a, b) => rank(a) - rank(b) || a.start - b.start);
 }
 
 /** `file:start` or `file:start–end` (en dash, full path). */
@@ -247,4 +305,4 @@ export function humanReviewLead(entries: HunkEntry[]): string {
     ? "1 hunk needs a human decision before approval."
     : `${attention.length} hunks need a human decision before approval.`;
 }
-import { cardsFor, explainCard } from "./deck.ts";
+import { cardsFor, matchCards } from "./deck.ts";

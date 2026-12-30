@@ -13,6 +13,9 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"go.laravel.com/db"
+	"go.laravel.com/model"
 )
 
 // Session modes (schema §2, sessions.mode). The column has no CHECK bound;
@@ -196,20 +199,36 @@ func nullableText(s string) any {
 	return s
 }
 
-// unixOrNil stores a nullable timestamp as Unix seconds, or NULL.
-func unixOrNil(ts *time.Time) any {
-	if ts == nil {
+// stringPtr maps an empty optional text column to a nil pointer (SQL NULL).
+func stringPtr(s string) *string {
+	if s == "" {
 		return nil
 	}
-	return ts.UTC().Truncate(time.Second).Unix()
+	return &s
 }
 
-// nullableInt maps a zero id to SQL NULL.
-func nullableInt(v int64) any {
+// int64Ptr maps a zero optional id to a nil pointer (SQL NULL).
+func int64Ptr(v int64) *int64 {
 	if v == 0 {
 		return nil
 	}
-	return v
+	return &v
+}
+
+// unixPtr stores a nullable timestamp as a pointer to Unix seconds.
+func unixPtr(ts *time.Time) *int64 {
+	if ts == nil {
+		return nil
+	}
+	v := ts.UTC().Truncate(time.Second).Unix()
+	return &v
+}
+
+func boolInt64(v bool) int64 {
+	if v {
+		return 1
+	}
+	return 0
 }
 
 // timeOrNil converts a nullable Unix-seconds column to a UTC time pointer.
@@ -225,11 +244,10 @@ func timeOrNil(v *int64) *time.Time {
 // Sessions
 // ---------------------------------------------------------------------------
 
-const sessionColumns = `id, project_id, branch_id, title, mode, base_ref,` +
-	` head_ref, diff, summary, stats, meta, created_at`
-
-// sessionRow scans a sessions row; stats and meta are JSON objects.
-type sessionRow struct {
+// sessionModel is the Laravel model of a sessions row; stats and meta are
+// JSON objects stored as text and created_at is Unix seconds.
+type sessionModel struct {
+	model.Model
 	ID        string `db:"id"`
 	ProjectID string `db:"project_id"`
 	BranchID  int64  `db:"branch_id"`
@@ -244,7 +262,9 @@ type sessionRow struct {
 	CreatedAt int64  `db:"created_at"`
 }
 
-func (r sessionRow) session() (Session, error) {
+func (sessionModel) TableName() string { return "sessions" }
+
+func (r sessionModel) session() (Session, error) {
 	s := Session{
 		ID: r.ID, ProjectID: r.ProjectID, BranchID: r.BranchID, Title: r.Title,
 		Mode: r.Mode, BaseRef: r.BaseRef, HeadRef: r.HeadRef, Diff: r.Diff,
@@ -292,12 +312,13 @@ func (d *DB) CreateSessionWithHunks(s Session, hunkIDs []string) (Session, error
 		return Session{}, fmt.Errorf("store: create session %s: meta: %w", s.ID, err)
 	}
 	err = d.inTx(func(ctx context.Context) error {
-		if _, err := execRows(ctx, `
-			INSERT INTO sessions (`+sessionColumns+`)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, s.ID, s.ProjectID, s.BranchID, s.Title, s.Mode, s.BaseRef,
-			s.HeadRef, s.Diff, s.Summary, string(stats), string(meta), s.CreatedAt.Unix(),
-		); err != nil {
+		sm := sessionModel{
+			ID: s.ID, ProjectID: s.ProjectID, BranchID: s.BranchID, Title: s.Title,
+			Mode: s.Mode, BaseRef: s.BaseRef, HeadRef: s.HeadRef, Diff: s.Diff,
+			Summary: s.Summary, Stats: string(stats), Meta: string(meta),
+			CreatedAt: s.CreatedAt.Unix(),
+		}
+		if err := model.Create(ctx, &sm); err != nil {
 			return fmt.Errorf("store: create session %s: %w", s.ID, err)
 		}
 		if len(hunkIDs) == 0 {
@@ -307,15 +328,25 @@ func (d *DB) CreateSessionWithHunks(s Session, hunkIDs []string) (Session, error
 		if err != nil {
 			return err
 		}
-		if _, err := execRows(ctx, `
-			INSERT INTO hunk_decisions(session_id,hunk_id,decision,created_at,updated_at)
-			SELECT ?,hunk_id,decision,created_at,updated_at FROM hunk_decisions
-			WHERE session_id = (
-				SELECT id FROM sessions WHERE project_id=? AND branch_id=? AND mode=?
-				AND base_ref=? AND head_ref=? AND id<>?
-				ORDER BY created_at DESC, rowid DESC LIMIT 1
-			) AND hunk_id IN (SELECT value FROM json_each(?))`,
-			s.ID, s.ProjectID, s.BranchID, s.Mode, s.BaseRef, s.HeadRef, s.ID, string(ids)); err != nil {
+		previous := db.Table("sessions").
+			Select("id").
+			Where("project_id", "=", s.ProjectID).
+			Where("branch_id", "=", s.BranchID).
+			Where("mode", "=", s.Mode).
+			Where("base_ref", "=", s.BaseRef).
+			Where("head_ref", "=", s.HeadRef).
+			Where("id", "<>", s.ID).
+			OrderByDesc("created_at").
+			OrderByRaw("rowid DESC").
+			Limit(1)
+		carry := db.Table("hunk_decisions").
+			SelectRaw("? AS session_id", s.ID).
+			Select("hunk_id", "decision", "created_at", "updated_at").
+			Where("session_id", "=", previous).
+			WhereRaw("hunk_id IN (SELECT value FROM json_each(?))", string(ids))
+		if _, err := db.Table("hunk_decisions").InsertUsing(ctx,
+			[]string{"session_id", "hunk_id", "decision", "created_at", "updated_at"}, carry,
+		); err != nil {
 			return fmt.Errorf("carry review decisions: %w", err)
 		}
 		return nil
@@ -328,12 +359,9 @@ func (d *DB) CreateSessionWithHunks(s Session, hunkIDs []string) (Session, error
 
 // GetSession returns the session with id, or ErrNotFound.
 func (d *DB) GetSession(id string) (Session, error) {
-	row, err := selectRow[sessionRow](d.bind(context.Background()), `
-		SELECT `+sessionColumns+`
-		FROM sessions WHERE id = ?
-	`, id)
+	row, err := model.Query[sessionModel]().Where("id", "=", id).First(d.bind(context.Background()))
 	if err != nil {
-		if errors.Is(err, ErrNotFound) {
+		if db.IsNotFound(err) {
 			return Session{}, fmt.Errorf("store: session %s: %w", id, ErrNotFound)
 		}
 		return Session{}, fmt.Errorf("store: get session %s: %w", id, err)
@@ -344,12 +372,11 @@ func (d *DB) GetSession(id string) (Session, error) {
 // ListSessions returns the project's sessions newest-first (created_at
 // DESC, insertion order as the same-second tiebreak).
 func (d *DB) ListSessions(projectID string) ([]Session, error) {
-	rows, err := selectRows[sessionRow](d.bind(context.Background()), `
-		SELECT `+sessionColumns+`
-		FROM sessions
-		WHERE project_id = ?
-		ORDER BY created_at DESC, rowid DESC
-	`, projectID)
+	rows, err := model.Query[sessionModel]().
+		Where("project_id", "=", projectID).
+		OrderByDesc("created_at").
+		OrderByRaw("rowid DESC").
+		Get(d.bind(context.Background()))
 	if err != nil {
 		return nil, fmt.Errorf("store: list sessions of %s: %w", projectID, err)
 	}
@@ -369,44 +396,42 @@ func (d *DB) ListSessions(projectID string) ([]Session, error) {
 // carry no separate hash column; pipeline_runs.diff_hash is the harness
 // side's identity for the same content.) Unknown sessions are ErrNotFound.
 func (d *DB) UpdateSessionDiff(id, diff, baseRef, headRef string) error {
-	return updateOne(d, "update session diff",
-		`UPDATE sessions SET diff = ?, base_ref = ?, head_ref = ? WHERE id = ?`,
-		diff, baseRef, headRef, id)
+	n, err := model.Query[sessionModel]().Where("id", "=", id).
+		Update(d.bind(context.Background()), db.Values{"diff": diff, "base_ref": baseRef, "head_ref": headRef})
+	return checkedUpdate("update session diff", n, err)
 }
 
 // DeleteSession removes the session row. Explanations, explanation
 // requests, and events cascade; comments survive detached (session_id set
 // NULL). Unknown sessions are ErrNotFound.
 func (d *DB) DeleteSession(id string) error {
-	return deleteOne(d, "delete session", `DELETE FROM sessions WHERE id = ?`, id)
+	n, err := model.Query[sessionModel]().Where("id", "=", id).Delete(d.bind(context.Background()))
+	return checkedDelete("delete session", n, err)
 }
 
 // ---------------------------------------------------------------------------
 // Comments
 // ---------------------------------------------------------------------------
 
-const commentColumns = `id, session_id, branch_id, branch_name, pipeline_run_id,` +
-	` project_id, file_name, from_line, to_line, body, source, created_at,` +
-	` resolved, resolved_at, applied_at, applied_note, test_evidence,` +
-	` verification, verification_note, verified_at`
-
-// commentRow scans a comments row. Optional links and timestamps are nil
-// while NULL.
-type commentRow struct {
+// commentModel is the Laravel model of a comments row. Optional links and
+// timestamps are nil while NULL; null timestamps are Unix seconds.
+type commentModel struct {
+	model.Model
 	ID               string  `db:"id"`
 	SessionID        *string `db:"session_id"`
 	BranchID         *int64  `db:"branch_id"`
 	BranchName       string  `db:"branch_name"`
 	PipelineRunID    *int64  `db:"pipeline_run_id"`
 	ProjectID        string  `db:"project_id"`
-	FilePath         string  `db:"file_name"`
-	StartLine        int     `db:"from_line"`
-	EndLine          int     `db:"to_line"`
+	FileName         string  `db:"file_name"`
+	FromLine         int     `db:"from_line"`
+	ToLine           int     `db:"to_line"`
 	Body             string  `db:"body"`
 	Source           string  `db:"source"`
 	CreatedAt        int64   `db:"created_at"`
 	Resolved         int64   `db:"resolved"`
 	ResolvedAt       *int64  `db:"resolved_at"`
+	SentAt           *int64  `db:"sent_at"`
 	AppliedAt        *int64  `db:"applied_at"`
 	AppliedNote      string  `db:"applied_note"`
 	TestEvidence     string  `db:"test_evidence"`
@@ -415,14 +440,16 @@ type commentRow struct {
 	VerifiedAt       *int64  `db:"verified_at"`
 }
 
-func (r commentRow) comment() Comment {
+func (commentModel) TableName() string { return "comments" }
+
+func (r commentModel) comment() Comment {
 	c := Comment{
 		ID:               r.ID,
 		BranchName:       r.BranchName,
 		ProjectID:        r.ProjectID,
-		FilePath:         r.FilePath,
-		StartLine:        r.StartLine,
-		EndLine:          r.EndLine,
+		FilePath:         r.FileName,
+		StartLine:        r.FromLine,
+		EndLine:          r.ToLine,
 		Body:             r.Body,
 		Source:           r.Source,
 		CreatedAt:        time.Unix(r.CreatedAt, 0).UTC(),
@@ -468,15 +495,18 @@ func insertComment(ctx context.Context, c Comment) (Comment, error) {
 		c.Source = CommentSourceHuman
 	}
 	c.CreatedAt = stampTS(c.CreatedAt)
-	if _, err := execRows(ctx, `
-		INSERT INTO comments (`+commentColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, c.ID, nullableText(c.SessionID), nullableInt(c.BranchID), c.BranchName,
-		nullableInt(c.PipelineRunID), c.ProjectID,
-		c.FilePath, c.StartLine, c.EndLine, c.Body, c.Source, c.CreatedAt.Unix(),
-		c.Resolved, unixOrNil(c.ResolvedAt), unixOrNil(c.AppliedAt), c.AppliedNote, c.TestEvidence,
-		c.Verification, c.VerificationNote, unixOrNil(c.VerifiedAt),
-	); err != nil {
+	cm := commentModel{
+		ID: c.ID, SessionID: stringPtr(c.SessionID), BranchID: int64Ptr(c.BranchID),
+		BranchName: c.BranchName, PipelineRunID: int64Ptr(c.PipelineRunID),
+		ProjectID: c.ProjectID, FileName: c.FilePath, FromLine: c.StartLine,
+		ToLine: c.EndLine, Body: c.Body, Source: c.Source,
+		CreatedAt: c.CreatedAt.Unix(), Resolved: boolInt64(c.Resolved),
+		ResolvedAt: unixPtr(c.ResolvedAt), AppliedAt: unixPtr(c.AppliedAt),
+		AppliedNote: c.AppliedNote, TestEvidence: c.TestEvidence,
+		Verification: c.Verification, VerificationNote: c.VerificationNote,
+		VerifiedAt: unixPtr(c.VerifiedAt),
+	}
+	if err := model.Create(ctx, &cm); err != nil {
 		return Comment{}, err
 	}
 	return c, nil
@@ -484,12 +514,9 @@ func insertComment(ctx context.Context, c Comment) (Comment, error) {
 
 // GetComment returns the comment with id, or ErrNotFound.
 func (d *DB) GetComment(id string) (Comment, error) {
-	row, err := selectRow[commentRow](d.bind(context.Background()), `
-		SELECT `+commentColumns+`
-		FROM comments WHERE id = ?
-	`, id)
+	row, err := model.Query[commentModel]().Where("id", "=", id).First(d.bind(context.Background()))
 	if err != nil {
-		if errors.Is(err, ErrNotFound) {
+		if db.IsNotFound(err) {
 			return Comment{}, fmt.Errorf("store: comment %s: %w", id, ErrNotFound)
 		}
 		return Comment{}, fmt.Errorf("store: get comment %s: %w", id, err)
@@ -500,39 +527,34 @@ func (d *DB) GetComment(id string) (Comment, error) {
 // ListComments returns the session's comments chronologically (created_at
 // ASC, insertion order as the same-second tiebreak).
 func (d *DB) ListComments(sessionID string) ([]Comment, error) {
-	return d.listComments(`
-		SELECT `+commentColumns+`
-		FROM comments
-		WHERE session_id = ?
-		ORDER BY created_at, rowid
-	`, sessionID)
+	return d.listComments(model.Query[commentModel]().
+		Where("session_id", "=", sessionID).
+		OrderBy("created_at").
+		OrderByRaw("rowid"))
 }
 
 // ListUnresolvedComments returns the session's comments with resolved = 0,
 // in ListComments order.
 func (d *DB) ListUnresolvedComments(sessionID string) ([]Comment, error) {
-	return d.listComments(`
-		SELECT `+commentColumns+`
-		FROM comments
-		WHERE session_id = ? AND resolved = 0
-		ORDER BY created_at, rowid
-	`, sessionID)
+	return d.listComments(model.Query[commentModel]().
+		Where("session_id", "=", sessionID).
+		Where("resolved", "=", 0).
+		OrderBy("created_at").
+		OrderByRaw("rowid"))
 }
 
 // ListCommentsByProject returns every comment ever made on the project —
 // including rows detached from deleted sessions/branches — newest-first
 // (created_at DESC, insertion order as the same-second tiebreak).
 func (d *DB) ListCommentsByProject(projectID string) ([]Comment, error) {
-	return d.listComments(`
-		SELECT `+commentColumns+`
-		FROM comments
-		WHERE project_id = ?
-		ORDER BY created_at DESC, rowid DESC
-	`, projectID)
+	return d.listComments(model.Query[commentModel]().
+		Where("project_id", "=", projectID).
+		OrderByDesc("created_at").
+		OrderByRaw("rowid DESC"))
 }
 
-func (d *DB) listComments(query string, args ...any) ([]Comment, error) {
-	rows, err := selectRows[commentRow](d.bind(context.Background()), query, args...)
+func (d *DB) listComments(q *model.Builder[commentModel]) ([]Comment, error) {
+	rows, err := q.Get(d.bind(context.Background()))
 	if err != nil {
 		return nil, err
 	}
@@ -546,19 +568,46 @@ func (d *DB) listComments(query string, args ...any) ([]Comment, error) {
 // ResolveComment marks the comment resolved and stamps resolved_at with ts
 // (zero = now). Unknown comments are ErrNotFound.
 func (d *DB) ResolveComment(id string, ts time.Time) error {
-	return updateOne(d, "resolve comment",
-		`UPDATE comments SET resolved = 1, resolved_at = ? WHERE id = ?`,
-		stampTS(ts).Unix(), id)
+	n, err := model.Query[commentModel]().Where("id", "=", id).
+		Update(d.bind(context.Background()), db.Values{"resolved": 1, "resolved_at": stampTS(ts).Unix()})
+	return checkedUpdate("resolve comment", n, err)
 }
 
 // DeleteComment removes the comment row. Unknown comments are ErrNotFound.
 func (d *DB) DeleteComment(id string) error {
-	return deleteOne(d, "delete comment", `DELETE FROM comments WHERE id = ?`, id)
+	n, err := model.Query[commentModel]().Where("id", "=", id).Delete(d.bind(context.Background()))
+	return checkedDelete("delete comment", n, err)
 }
 
 // ---------------------------------------------------------------------------
 // Summaries
 // ---------------------------------------------------------------------------
+
+// summaryModel is the Laravel model of a summaries row.
+type summaryModel struct {
+	model.Model
+	ID            int64  `db:"id"`
+	PipelineRunID int64  `db:"pipeline_run_id"`
+	ProjectID     string `db:"project_id"`
+	FileName      string `db:"file_name"`
+	FromLine      int    `db:"from_line"`
+	ToLine        int    `db:"to_line"`
+	Severity      string `db:"severity"`
+	Text          string `db:"text"`
+	Kind          string `db:"kind"`
+	CreatedAt     int64  `db:"created_at"`
+}
+
+func (summaryModel) TableName() string { return "summaries" }
+
+func (r summaryModel) summary() Summary {
+	return Summary{
+		ID: r.ID, PipelineRunID: r.PipelineRunID, ProjectID: r.ProjectID,
+		FileName: r.FileName, FromLine: r.FromLine, ToLine: r.ToLine,
+		Severity: r.Severity, Text: r.Text, Kind: r.Kind,
+		CreatedAt: time.Unix(r.CreatedAt, 0).UTC(),
+	}
+}
 
 // AddSummary inserts one summary row and returns it with the generated id
 // and store-side defaults applied (severity info, kind hunk, created_at
@@ -573,70 +622,37 @@ func (d *DB) AddSummary(s Summary) (Summary, error) {
 		s.Kind = SummaryKindHunk
 	}
 	s.CreatedAt = stampTS(s.CreatedAt)
-	id, err := execInsertID(d.bind(context.Background()), `
-		INSERT INTO summaries
-			(pipeline_run_id, project_id, file_name, from_line, to_line,
-			 severity, text, kind, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, s.PipelineRunID, s.ProjectID, s.FileName, s.FromLine, s.ToLine,
-		s.Severity, s.Text, s.Kind, s.CreatedAt.Unix(),
-	)
-	if err != nil {
+	m := summaryModel{
+		PipelineRunID: s.PipelineRunID, ProjectID: s.ProjectID, FileName: s.FileName,
+		FromLine: s.FromLine, ToLine: s.ToLine, Severity: s.Severity,
+		Text: s.Text, Kind: s.Kind, CreatedAt: s.CreatedAt.Unix(),
+	}
+	if err := model.Create(d.bind(context.Background()), &m); err != nil {
 		return Summary{}, fmt.Errorf("store: add summary: %w", err)
 	}
-	s.ID = id
+	s.ID = m.ID
 	return s, nil
-}
-
-// summaryRow scans a summaries row.
-type summaryRow struct {
-	ID            int64  `db:"id"`
-	PipelineRunID int64  `db:"pipeline_run_id"`
-	ProjectID     string `db:"project_id"`
-	FileName      string `db:"file_name"`
-	FromLine      int    `db:"from_line"`
-	ToLine        int    `db:"to_line"`
-	Severity      string `db:"severity"`
-	Text          string `db:"text"`
-	Kind          string `db:"kind"`
-	CreatedAt     int64  `db:"created_at"`
-}
-
-func (r summaryRow) summary() Summary {
-	return Summary{
-		ID: r.ID, PipelineRunID: r.PipelineRunID, ProjectID: r.ProjectID,
-		FileName: r.FileName, FromLine: r.FromLine, ToLine: r.ToLine,
-		Severity: r.Severity, Text: r.Text, Kind: r.Kind,
-		CreatedAt: time.Unix(r.CreatedAt, 0).UTC(),
-	}
 }
 
 // ListSummariesByRun returns the run's summaries in generation order (row
 // id ASC).
 func (d *DB) ListSummariesByRun(pipelineRunID int64) ([]Summary, error) {
-	return d.listSummaries(`
-		SELECT id, pipeline_run_id, project_id, file_name, from_line, to_line,
-		       severity, text, kind, created_at
-		FROM summaries
-		WHERE pipeline_run_id = ?
-		ORDER BY id
-	`, pipelineRunID)
+	return d.listSummaries(model.Query[summaryModel]().
+		Where("pipeline_run_id", "=", pipelineRunID).
+		OrderBy("id"))
 }
 
 // ListSummariesByProject returns every summary anchored to the project's
 // runs, newest-first (created_at DESC, row id DESC as tiebreak).
 func (d *DB) ListSummariesByProject(projectID string) ([]Summary, error) {
-	return d.listSummaries(`
-		SELECT id, pipeline_run_id, project_id, file_name, from_line, to_line,
-		       severity, text, kind, created_at
-		FROM summaries
-		WHERE project_id = ?
-		ORDER BY created_at DESC, id DESC
-	`, projectID)
+	return d.listSummaries(model.Query[summaryModel]().
+		Where("project_id", "=", projectID).
+		OrderByDesc("created_at").
+		OrderByDesc("id"))
 }
 
-func (d *DB) listSummaries(query string, arg any) ([]Summary, error) {
-	rows, err := selectRows[summaryRow](d.bind(context.Background()), query, arg)
+func (d *DB) listSummaries(q *model.Builder[summaryModel]) ([]Summary, error) {
+	rows, err := q.Get(d.bind(context.Background()))
 	if err != nil {
 		return nil, fmt.Errorf("store: list summaries: %w", err)
 	}
@@ -651,6 +667,22 @@ func (d *DB) listSummaries(query string, arg any) ([]Summary, error) {
 // Explanations
 // ---------------------------------------------------------------------------
 
+// explanationModel is the Laravel model of an explanations row.
+type explanationModel struct {
+	model.Model
+	ID        string `db:"id"`
+	SessionID string `db:"session_id"`
+	FileName  string `db:"file_name"`
+	FromLine  int    `db:"from_line"`
+	ToLine    int    `db:"to_line"`
+	Body      string `db:"body"`
+	HunkID    string `db:"hunk_id"`
+	RequestID string `db:"request_id"`
+	CreatedAt int64  `db:"created_at"`
+}
+
+func (explanationModel) TableName() string { return "explanations" }
+
 // AddExplanation inserts one explanation and returns it with created_at
 // applied. The caller supplies the id; an empty one is an error. Unknown
 // sessions violate the foreign key and error.
@@ -659,48 +691,33 @@ func (d *DB) AddExplanation(e Explanation) (Explanation, error) {
 		return Explanation{}, errors.New("store: add explanation: id required")
 	}
 	e.CreatedAt = stampTS(e.CreatedAt)
-	if _, err := execRows(d.bind(context.Background()), `
-		INSERT INTO explanations
-			(id, session_id, file_name, from_line, to_line, body, hunk_id, request_id, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, e.ID, e.SessionID, e.FilePath, e.StartLine, e.EndLine, e.Body,
-		e.HunkID, e.RequestID, e.CreatedAt.Unix(),
-	); err != nil {
+	m := explanationModel{
+		ID: e.ID, SessionID: e.SessionID, FileName: e.FilePath,
+		FromLine: e.StartLine, ToLine: e.EndLine, Body: e.Body,
+		HunkID: e.HunkID, RequestID: e.RequestID, CreatedAt: e.CreatedAt.Unix(),
+	}
+	if err := model.Create(d.bind(context.Background()), &m); err != nil {
 		return Explanation{}, fmt.Errorf("store: add explanation %s: %w", e.ID, err)
 	}
 	return e, nil
 }
 
-// explanationRow scans an explanations row.
-type explanationRow struct {
-	ID        string `db:"id"`
-	SessionID string `db:"session_id"`
-	FilePath  string `db:"file_name"`
-	StartLine int    `db:"from_line"`
-	EndLine   int    `db:"to_line"`
-	Body      string `db:"body"`
-	HunkID    string `db:"hunk_id"`
-	RequestID string `db:"request_id"`
-	CreatedAt int64  `db:"created_at"`
-}
-
 // ListExplanations returns the session's explanations chronologically
 // (created_at ASC, insertion order as the same-second tiebreak).
 func (d *DB) ListExplanations(sessionID string) ([]Explanation, error) {
-	rows, err := selectRows[explanationRow](d.bind(context.Background()), `
-		SELECT id, session_id, file_name, from_line, to_line, body, hunk_id, request_id, created_at
-		FROM explanations
-		WHERE session_id = ?
-		ORDER BY created_at, rowid
-	`, sessionID)
+	rows, err := model.Query[explanationModel]().
+		Where("session_id", "=", sessionID).
+		OrderBy("created_at").
+		OrderByRaw("rowid").
+		Get(d.bind(context.Background()))
 	if err != nil {
 		return nil, fmt.Errorf("store: list explanations of %s: %w", sessionID, err)
 	}
 	out := make([]Explanation, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, Explanation{
-			ID: r.ID, SessionID: r.SessionID, FilePath: r.FilePath,
-			StartLine: r.StartLine, EndLine: r.EndLine, Body: r.Body,
+			ID: r.ID, SessionID: r.SessionID, FilePath: r.FileName,
+			StartLine: r.FromLine, EndLine: r.ToLine, Body: r.Body,
 			HunkID: r.HunkID, RequestID: r.RequestID,
 			CreatedAt: time.Unix(r.CreatedAt, 0).UTC(),
 		})
@@ -712,6 +729,23 @@ func (d *DB) ListExplanations(sessionID string) ([]Explanation, error) {
 // Explanation requests
 // ---------------------------------------------------------------------------
 
+// explanationRequestModel is the Laravel model of an explanation_requests
+// row.
+type explanationRequestModel struct {
+	model.Model
+	ID        string `db:"id"`
+	SessionID string `db:"session_id"`
+	FileName  string `db:"file_name"`
+	FromLine  int    `db:"from_line"`
+	ToLine    int    `db:"to_line"`
+	Resolved  int64  `db:"resolved"`
+	HunkID    string `db:"hunk_id"`
+	Question  string `db:"question"`
+	CreatedAt int64  `db:"created_at"`
+}
+
+func (explanationRequestModel) TableName() string { return "explanation_requests" }
+
 // AddExplanationRequest inserts one explanation request and returns it with
 // created_at applied. The caller supplies the id; an empty one is an error.
 // Unknown sessions violate the foreign key and error.
@@ -720,49 +754,34 @@ func (d *DB) AddExplanationRequest(r ExplanationRequest) (ExplanationRequest, er
 		return ExplanationRequest{}, errors.New("store: add explanation request: id required")
 	}
 	r.CreatedAt = stampTS(r.CreatedAt)
-	if _, err := execRows(d.bind(context.Background()), `
-		INSERT INTO explanation_requests
-			(id, session_id, file_name, from_line, to_line, resolved, hunk_id, question, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, r.ID, r.SessionID, r.FilePath, r.StartLine, r.EndLine, r.Resolved,
-		r.HunkID, r.Question, r.CreatedAt.Unix(),
-	); err != nil {
+	m := explanationRequestModel{
+		ID: r.ID, SessionID: r.SessionID, FileName: r.FilePath,
+		FromLine: r.StartLine, ToLine: r.EndLine, Resolved: boolInt64(r.Resolved),
+		HunkID: r.HunkID, Question: r.Question, CreatedAt: r.CreatedAt.Unix(),
+	}
+	if err := model.Create(d.bind(context.Background()), &m); err != nil {
 		return ExplanationRequest{}, fmt.Errorf("store: add explanation request %s: %w", r.ID, err)
 	}
 	return r, nil
-}
-
-// explanationRequestRow scans an explanation_requests row.
-type explanationRequestRow struct {
-	ID        string `db:"id"`
-	SessionID string `db:"session_id"`
-	FilePath  string `db:"file_name"`
-	StartLine int    `db:"from_line"`
-	EndLine   int    `db:"to_line"`
-	Resolved  int64  `db:"resolved"`
-	HunkID    string `db:"hunk_id"`
-	Question  string `db:"question"`
-	CreatedAt int64  `db:"created_at"`
 }
 
 // ListExplanationRequests returns the session's explanation requests
 // chronologically (created_at ASC, insertion order as the same-second
 // tiebreak).
 func (d *DB) ListExplanationRequests(sessionID string) ([]ExplanationRequest, error) {
-	rows, err := selectRows[explanationRequestRow](d.bind(context.Background()), `
-		SELECT id, session_id, file_name, from_line, to_line, resolved, hunk_id, question, created_at
-		FROM explanation_requests
-		WHERE session_id = ?
-		ORDER BY created_at, rowid
-	`, sessionID)
+	rows, err := model.Query[explanationRequestModel]().
+		Where("session_id", "=", sessionID).
+		OrderBy("created_at").
+		OrderByRaw("rowid").
+		Get(d.bind(context.Background()))
 	if err != nil {
 		return nil, fmt.Errorf("store: list explanation requests of %s: %w", sessionID, err)
 	}
 	out := make([]ExplanationRequest, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, ExplanationRequest{
-			ID: r.ID, SessionID: r.SessionID, FilePath: r.FilePath,
-			StartLine: r.StartLine, EndLine: r.EndLine, HunkID: r.HunkID,
+			ID: r.ID, SessionID: r.SessionID, FilePath: r.FileName,
+			StartLine: r.FromLine, EndLine: r.ToLine, HunkID: r.HunkID,
 			Question: r.Question, CreatedAt: time.Unix(r.CreatedAt, 0).UTC(),
 			Resolved: r.Resolved != 0,
 		})
@@ -774,13 +793,28 @@ func (d *DB) ListExplanationRequests(sessionID string) ([]ExplanationRequest, er
 // resolved_at column for requests, so only the flag flips. Unknown
 // requests are ErrNotFound.
 func (d *DB) ResolveExplanationRequest(id string) error {
-	return updateOne(d, "resolve explanation request",
-		`UPDATE explanation_requests SET resolved = 1 WHERE id = ?`, id)
+	n, err := model.Query[explanationRequestModel]().Where("id", "=", id).
+		Update(d.bind(context.Background()), db.Values{"resolved": 1})
+	return checkedUpdate("resolve explanation request", n, err)
 }
 
 // ---------------------------------------------------------------------------
 // Events
 // ---------------------------------------------------------------------------
+
+// eventModel is the Laravel model of an events row; the AUTOINCREMENT key
+// column seq is the model's ID.
+type eventModel struct {
+	model.Model
+	ID        int64  `db:"seq"`
+	Type      string `db:"type"`
+	ProjectID string `db:"project_id"`
+	SessionID string `db:"session_id"`
+	Payload   string `db:"payload"`
+	CreatedAt int64  `db:"created_at"`
+}
+
+func (eventModel) TableName() string { return "events" }
 
 // PublishEvent appends one review event and returns its global sequence
 // number. Payload must be valid JSON; an empty payload stores the empty
@@ -804,44 +838,30 @@ func (d *DB) PublishEvent(eventType, projectID, sessionID string, payload json.R
 // order. afterSeq 0 returns the whole log. This is the restart-safe replay
 // read: the same call after reopen yields the identical rows.
 func (d *DB) ListEvents(projectID string, afterSeq int64) ([]ReviewEvent, error) {
-	return d.listEvents(`
-		SELECT seq, type, project_id, session_id, payload, created_at
-		FROM events
-		WHERE project_id = ? AND seq > ?
-		ORDER BY seq
-	`, projectID, afterSeq)
+	return d.listEvents(model.Query[eventModel]().
+		Where("project_id", "=", projectID).
+		Where("seq", ">", afterSeq).
+		OrderBy("seq"))
 }
 
 // ListEventsBySession returns one session's events with seq > afterSeq in
 // sequence order.
 func (d *DB) ListEventsBySession(sessionID string, afterSeq int64) ([]ReviewEvent, error) {
-	return d.listEvents(`
-		SELECT seq, type, project_id, session_id, payload, created_at
-		FROM events
-		WHERE session_id = ? AND seq > ?
-		ORDER BY seq
-	`, sessionID, afterSeq)
+	return d.listEvents(model.Query[eventModel]().
+		Where("session_id", "=", sessionID).
+		Where("seq", ">", afterSeq).
+		OrderBy("seq"))
 }
 
-// eventRow scans an events row.
-type eventRow struct {
-	Seq       int64  `db:"seq"`
-	Type      string `db:"type"`
-	ProjectID string `db:"project_id"`
-	SessionID string `db:"session_id"`
-	Payload   string `db:"payload"`
-	CreatedAt int64  `db:"created_at"`
-}
-
-func (d *DB) listEvents(query string, args ...any) ([]ReviewEvent, error) {
-	rows, err := selectRows[eventRow](d.bind(context.Background()), query, args...)
+func (d *DB) listEvents(q *model.Builder[eventModel]) ([]ReviewEvent, error) {
+	rows, err := q.Get(d.bind(context.Background()))
 	if err != nil {
 		return nil, fmt.Errorf("store: list events: %w", err)
 	}
 	out := make([]ReviewEvent, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, ReviewEvent{
-			Seq: r.Seq, Type: r.Type, ProjectID: r.ProjectID, SessionID: r.SessionID,
+			Seq: r.ID, Type: r.Type, ProjectID: r.ProjectID, SessionID: r.SessionID,
 			Payload:   json.RawMessage(r.Payload),
 			CreatedAt: time.Unix(r.CreatedAt, 0).UTC(),
 		})
@@ -851,10 +871,14 @@ func (d *DB) listEvents(query string, args ...any) ([]ReviewEvent, error) {
 
 func insertEvent(ctx context.Context, eventType, projectID, sessionID string, payload json.RawMessage, ts time.Time) (int64, error) {
 	ts = stampTS(ts)
-	return execInsertID(ctx, `
-		INSERT INTO events (type, project_id, session_id, payload, created_at)
-		VALUES (?, ?, ?, ?, ?)
-	`, eventType, projectID, sessionID, string(payload), ts.Unix())
+	m := eventModel{
+		Type: eventType, ProjectID: projectID, SessionID: sessionID,
+		Payload: string(payload), CreatedAt: ts.Unix(),
+	}
+	if err := model.Create(ctx, &m); err != nil {
+		return 0, err
+	}
+	return m.ID, nil
 }
 
 // normalizePayload applies the payload column's JSON contract: empty
@@ -912,17 +936,4 @@ func (d *DB) SubmitReview(sub ReviewSubmission) (int64, error) {
 		return 0, err
 	}
 	return seq, nil
-}
-
-// deleteOne runs a single-row DELETE and maps an affected-rows count of
-// zero to ErrNotFound.
-func deleteOne(d *DB, what, query string, args ...any) error {
-	n, err := execRows(d.bind(context.Background()), query, args...)
-	if err != nil {
-		return fmt.Errorf("store: %s: %w", what, err)
-	}
-	if n == 0 {
-		return fmt.Errorf("store: %s: %w", what, ErrNotFound)
-	}
-	return nil
 }

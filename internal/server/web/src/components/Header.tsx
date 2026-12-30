@@ -43,7 +43,8 @@ export function HeaderActions({ docked = false }: { docked?: boolean }) {
   };
   return (
       <div className={`ml-auto flex shrink-0 items-center gap-2 ${docked ? "" : "px-3 md:px-4"}`}>
-        {staleness.stale && staleness.staleness ? (
+        {/* Docked in the sidebar footer there is no room: the sidebar shows it on top. */}
+        {!docked && staleness.stale && staleness.staleness ? (
           <StaleBadge staleness={staleness.staleness} />
         ) : null}
         <button

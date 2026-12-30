@@ -345,6 +345,8 @@ export async function retryPipeline(
     }
     throw new Error(detail);
   }
+  // A poll sent before the 202 must not land on top of the running state.
+  await queryClient.cancelQueries({ queryKey: keys.pipeline(projectID) });
   queryClient.setQueryData<PipelineSnapshot>(keys.pipeline(projectID), (prev) =>
     prev
       ? {

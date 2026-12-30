@@ -29,6 +29,7 @@ type GroupingFile struct {
 type GroupingLayer struct {
 	Title       string         `json:"title"`
 	Description string         `json:"description"`
+	Check       string         `json:"check,omitempty"`
 	Files       []GroupingFile `json:"files"`
 }
 
@@ -165,6 +166,9 @@ func DecodeGrouping(raw []byte) (GroupingOutput, error) {
 		if err := checkText("layer description", l.Description, maxSummaryLen); err != nil {
 			return GroupingOutput{}, fmt.Errorf("layer %d: %w", i+1, err)
 		}
+		if err := checkText("layer check", l.Check, maxSummaryLen); err != nil {
+			return GroupingOutput{}, fmt.Errorf("layer %d: %w", i+1, err)
+		}
 		// Empty layers and empty file ids are tolerated here —
 		// ValidateGrouping drops them with a warning (a wrong id must not
 		// fail the pass).
@@ -289,11 +293,14 @@ type DiagramOutput struct {
 type DiagramLayer struct {
 	LayerID  int             `json:"layerId"`
 	Diagrams []DiagramDetail `json:"diagrams"`
+	// Screens is the layer's UX flow, when it changes what a person sees.
+	Screens *changestack.Screens `json:"screens,omitempty"`
 }
 
 // DiagramDetail is one validated sequence diagram.
 type DiagramDetail struct {
 	Title        string           `json:"title"`
+	Note         string           `json:"note,omitempty"`
 	Participants []string         `json:"participants"`
 	Messages     []DiagramMessage `json:"messages"`
 }
@@ -327,13 +334,14 @@ func DecodeDiagrams(raw []byte, validLayerIDs map[int]bool) ([]changestack.Layer
 			return nil, fmt.Errorf("duplicate diagrams for layer id %d", l.LayerID)
 		}
 		seen[l.LayerID] = true
-		if len(l.Diagrams) == 0 {
+		screens := l.Screens.Clean()
+		if len(l.Diagrams) == 0 && screens == nil {
 			return nil, fmt.Errorf("layer id %d carries an empty diagrams array", l.LayerID)
 		}
 		if len(l.Diagrams) > maxDiagramsPerLayer {
 			return nil, fmt.Errorf("layer id %d has %d diagrams (max %d)", l.LayerID, len(l.Diagrams), maxDiagramsPerLayer)
 		}
-		entry := changestack.LayerDiagramsIn{LayerID: l.LayerID}
+		entry := changestack.LayerDiagramsIn{LayerID: l.LayerID, Screens: screens}
 		for _, d := range l.Diagrams {
 			if err := checkText("diagram title", d.Title, maxTitleLen); err != nil {
 				return nil, err
@@ -349,7 +357,12 @@ func DecodeDiagrams(raw []byte, validLayerIDs map[int]bool) ([]changestack.Layer
 			if len(d.Messages) == 0 || len(d.Messages) > maxDiagramMessages {
 				return nil, fmt.Errorf("diagram %q needs 1-%d messages, got %d", d.Title, maxDiagramMessages, len(d.Messages))
 			}
-			detail := changestack.DiagramDetailIn{Title: d.Title, Participants: d.Participants}
+			if d.Note != "" {
+				if err := checkText("diagram note", d.Note, 4*maxTitleLen); err != nil {
+					return nil, err
+				}
+			}
+			detail := changestack.DiagramDetailIn{Title: d.Title, Note: d.Note, Participants: d.Participants}
 			for _, m := range d.Messages {
 				if m.From < 0 || m.From >= len(d.Participants) || m.To < 0 || m.To >= len(d.Participants) {
 					return nil, fmt.Errorf("diagram %q message indexes out of range", d.Title)
@@ -647,7 +660,7 @@ func sharedTokens(stem, text string) int {
 func HydrateLayersJSON(m DiffManifest, g GroupingOutput) (*changestack.LayersJSON, error) {
 	var out strictLayers
 	for i, l := range g.Layers {
-		layer := strictLayersLayer{ID: i + 1, Title: l.Title, Description: l.Description}
+		layer := strictLayersLayer{ID: i + 1, Title: l.Title, Description: l.Description, Check: l.Check}
 		for _, f := range l.Files {
 			mf, ok := m.FileByID(f.ID)
 			if !ok {

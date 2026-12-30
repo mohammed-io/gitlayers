@@ -2,8 +2,9 @@ package store
 
 import (
 	"context"
-	"errors"
 	"fmt"
+
+	"go.laravel.com/db"
 )
 
 // Artifact kinds for pipeline_artifacts (QALAMIO-54): the validated pass
@@ -19,11 +20,12 @@ func (d *DB) SetRunArtifact(runRowID int64, kind string, content []byte) error {
 	if kind != ArtifactLayers && kind != ArtifactFindings {
 		return fmt.Errorf("store: unknown artifact kind %q", kind)
 	}
-	_, err := execRows(d.bind(context.Background()), `
-		INSERT INTO pipeline_artifacts (run_row_id, kind, json) VALUES (?, ?, ?)
-		ON CONFLICT(run_row_id, kind) DO UPDATE SET json = excluded.json, updated_at = unixepoch()
-	`, runRowID, kind, string(content))
-	if err != nil {
+	ctx := d.bind(context.Background())
+	if _, err := db.Table("pipeline_artifacts").UpsertSet(ctx,
+		[]db.Values{{"run_row_id": runRowID, "kind": kind, "json": string(content)}},
+		[]string{"run_row_id", "kind"},
+		db.Values{"json": db.Excluded("json"), "updated_at": db.Raw("unixepoch()")},
+	); err != nil {
 		return fmt.Errorf("store: set %s artifact of run %d: %w", kind, runRowID, err)
 	}
 	return nil
@@ -32,12 +34,12 @@ func (d *DB) SetRunArtifact(runRowID int64, kind string, content []byte) error {
 // GetRunArtifact returns the stored artifact document for one run row, or
 // ErrNotFound.
 func (d *DB) GetRunArtifact(runRowID int64, kind string) ([]byte, error) {
-	content, err := selectRow[string](d.bind(context.Background()),
-		`SELECT json FROM pipeline_artifacts WHERE run_row_id = ? AND kind = ?`,
-		runRowID, kind,
-	)
+	content, err := db.Table("pipeline_artifacts").
+		Where("run_row_id", "=", runRowID).
+		Where("kind", "=", kind).
+		Value[string](d.bind(context.Background()), "json")
 	if err != nil {
-		return nil, fmt.Errorf("store: get %s artifact of run %d: %w", kind, runRowID, err)
+		return nil, fmt.Errorf("store: get %s artifact of run %d: %w", kind, runRowID, notFound(err))
 	}
 	return []byte(content), nil
 }
@@ -47,16 +49,16 @@ func (d *DB) GetRunArtifact(runRowID int64, kind string) ([]byte, error) {
 // run has content. Runs are ordered newest-first; errored runs with partial
 // content (layers done, a later pass failed) still serve.
 func (d *DB) LatestRunArtifact(projectID, kind string) (PipelineRun, []byte, error) {
-	row, err := selectRow[latestArtifactRow](d.bind(context.Background()), `
-		SELECT `+runColumns+`, a.json
-		FROM pipeline_runs r
-		JOIN pipeline_artifacts a ON a.run_row_id = r.id AND a.kind = ?
-		WHERE r.project_id = ?
-		ORDER BY r.created_at DESC, r.id DESC
-		LIMIT 1
-	`, kind, projectID)
+	row, err := db.Table("pipeline_runs as r").
+		Join("pipeline_artifacts as a", "a.run_row_id", "=", "r.id").
+		Select("r.*", "a.json").
+		Where("a.kind", "=", kind).
+		Where("r.project_id", "=", projectID).
+		OrderByDesc("r.created_at").
+		OrderByDesc("r.id").
+		First[latestArtifactRow](d.bind(context.Background()))
 	if err != nil {
-		if errors.Is(err, ErrNotFound) {
+		if db.IsNotFound(err) {
 			return PipelineRun{}, nil, ErrNotFound
 		}
 		return PipelineRun{}, nil, fmt.Errorf("store: latest %s artifact of %s: %w", kind, projectID, err)
@@ -66,6 +68,6 @@ func (d *DB) LatestRunArtifact(projectID, kind string) (PipelineRun, []byte, err
 
 // latestArtifactRow is a run row joined with its artifact document.
 type latestArtifactRow struct {
-	runRow
+	runModel
 	JSON string `db:"json"`
 }

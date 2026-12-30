@@ -1,12 +1,12 @@
 package githubpr
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/mohammed-io/letsreview/internal/proc"
+	"go.laravel.com/httpclient"
 	"io"
 	"net/http"
 	"net/url"
@@ -269,28 +269,42 @@ type apiErrorPayload struct {
 }
 
 func (b *RESTBackend) do(ctx context.Context, method, path string, body any, out any) error {
-	var reader io.Reader
+	var payload []byte
 	if body != nil {
-		payload, err := json.Marshal(body)
+		var err error
+		payload, err = json.Marshal(body)
 		if err != nil {
 			return err
 		}
-		reader = bytes.NewReader(payload)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, b.baseURL+path, reader)
-	if err != nil {
+	full := b.baseURL + path
+	if _, err := url.Parse(full); err != nil {
 		return err
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", githubAPIVersion)
-	req.Header.Set("User-Agent", "letsreview")
+	base := b.client
+	if base == nil {
+		base = &http.Client{Timeout: 30 * time.Second}
+	}
+	client := httpclient.New(httpclient.Options{}).
+		Transport(base.Transport).
+		CheckRedirect(base.CheckRedirect).
+		Timeout(base.Timeout).
+		Header("Accept", "application/vnd.github+json").
+		Header("X-GitHub-Api-Version", githubAPIVersion).
+		Header("User-Agent", "letsreview")
 	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		client = client.Body(payload, "application/json")
 	}
 	if b.token != "" {
-		req.Header.Set("Authorization", "Bearer "+b.token)
+		client = client.Header("Authorization", "Bearer "+b.token)
 	}
-	resp, err := b.client.Do(req)
+	reqCtx := ctx
+	if base.Timeout > 0 {
+		var cancel context.CancelFunc
+		reqCtx, cancel = context.WithTimeout(ctx, base.Timeout)
+		defer cancel()
+	}
+	resp, err := client.Stream(reqCtx, method, full)
 	if err != nil {
 		return fmt.Errorf("GitHub API request failed: %s", SanitizeError(err.Error(), b.token))
 	}
