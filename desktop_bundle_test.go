@@ -58,6 +58,24 @@ func TestWriteAppBundleCopiesExecutableIntoNamedBundle(t *testing.T) {
 	}
 }
 
+func TestWriteAppBundleShipsTheIconItsPlistNames(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "gitlayers")
+	if err := os.WriteFile(src, []byte("binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Join(t.TempDir(), "GitLayers.app")
+	if _, err := writeAppBundle(bundle, src, "v1.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(infoPlist("v1.0.0"), "<key>CFBundleIconFile</key>\n\t<string>appicon</string>") {
+		t.Fatal("Info.plist must name the icon")
+	}
+	icon, err := os.ReadFile(filepath.Join(bundle, "Contents", "Resources", "appicon.icns"))
+	if err != nil || !strings.HasPrefix(string(icon), "icns") {
+		t.Fatalf("bundle must ship an icns icon: %v", err)
+	}
+}
+
 func TestWriteAppBundleReplacesAnExistingCopy(t *testing.T) {
 	src := filepath.Join(t.TempDir(), "gitlayers")
 	bundle := filepath.Join(t.TempDir(), "GitLayers.app")

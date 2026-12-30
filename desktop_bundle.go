@@ -43,6 +43,7 @@ func infoPlist(version string) string {
 		{"CFBundleDisplayName", appDisplayName},
 		{"CFBundleIdentifier", appBundleID},
 		{"CFBundleExecutable", appDisplayName},
+		{"CFBundleIconFile", appIconName},
 		{"CFBundlePackageType", "APPL"},
 		{"CFBundleShortVersionString", short},
 		{"CFBundleVersion", short},
@@ -78,6 +79,13 @@ func writeAppBundle(bundleDir string, exePath string, version string) (string, e
 	bundleExe := filepath.Join(macOS, appDisplayName)
 	if err := copyExecutable(exePath, bundleExe); err != nil {
 		return "", fmt.Errorf("copy executable into app bundle: %w", err)
+	}
+	resources := filepath.Join(bundleDir, "Contents", "Resources")
+	if err := os.MkdirAll(resources, 0o755); err != nil {
+		return "", fmt.Errorf("create app bundle: %w", err)
+	}
+	if err := replaceFile(filepath.Join(resources, appIconName+".icns"), appIcon, 0o644); err != nil {
+		return "", fmt.Errorf("write app icon: %w", err)
 	}
 	plist := filepath.Join(bundleDir, "Contents", "Info.plist")
 	if err := replaceFile(plist, []byte(infoPlist(version)), 0o644); err != nil {

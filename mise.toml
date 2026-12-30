@@ -1,0 +1,4 @@
+[tools]
+go = "1.27"
+node = "22"
+air = "latest" # live reload for `make go-watch`

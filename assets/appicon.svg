@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a3150"/>
+      <stop offset="1" stop-color="#0d0d0f"/>
+    </linearGradient>
+    <linearGradient id="top" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#d6e6ff"/>
+      <stop offset="1" stop-color="#7aa8ff"/>
+    </linearGradient>
+    <linearGradient id="middle" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6f8fe8"/>
+      <stop offset="1" stop-color="#4a5fd0"/>
+    </linearGradient>
+    <linearGradient id="bottom" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4250a8"/>
+      <stop offset="1" stop-color="#2b3482"/>
+    </linearGradient>
+    <filter id="soft" x="-30%" y="-60%" width="160%" height="220%">
+      <feGaussianBlur stdDeviation="26"/>
+    </filter>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#ground)"/>
+  <rect x="102" y="102" width="820" height="820" rx="184" fill="none" stroke="#ffffff" stroke-opacity="0.12" stroke-width="4"/>
+  <g stroke-linejoin="round" stroke-width="28">
+    <!-- bottom plate: shadow, edge, face -->
+    <path d="M512 526 782 666 512 806 242 666Z" fill="#000000" fill-opacity="0.55" filter="url(#soft)"/>
+    <path d="M512 500 782 640 512 780 242 640Z" fill="#1d245c" stroke="#1d245c"/>
+    <path d="M512 476 782 616 512 756 242 616Z" fill="url(#bottom)" stroke="url(#bottom)"/>
+    <!-- middle plate -->
+    <path d="M512 380 782 520 512 660 242 520Z" fill="#2f3c96" stroke="#2f3c96"/>
+    <path d="M512 356 782 496 512 636 242 496Z" fill="url(#middle)" stroke="url(#middle)"/>
+    <!-- top plate -->
+    <path d="M512 260 782 400 512 540 242 400Z" fill="#5478cf" stroke="#5478cf"/>
+    <path d="M512 236 782 376 512 516 242 376Z" fill="url(#top)" stroke="url(#top)"/>
+  </g>
+</svg>

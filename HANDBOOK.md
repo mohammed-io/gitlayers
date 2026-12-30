@@ -54,6 +54,10 @@ The web UI is a vite + React (TypeScript + Tailwind) SPA under
 per-layer diffs with sequence diagrams, security blast radius, and a per-file
 diff view.
 
+First-time setup needs only [mise](https://mise.jdx.dev): `make setup`
+installs the tools in `mise.toml` (Go, Node, air), downloads Go and web
+dependencies, builds the web UI and installs the binary.
+
 Production build (two steps — the Go binary embeds `web/dist`):
 
 ```sh
@@ -72,7 +76,7 @@ Development (HMR + Go live reload):
 
 ```sh
 # terminal 1 — Go API on :55492, rebuilt/restarted on every .go change
-# (needs `air`: go install github.com/air-verse/air@latest)
+# (needs `air`, which `make setup` installs through mise)
 make go-watch REPO=/path/to/git/repo
 
 # terminal 2 — vite dev server on :55491 (prod port minus one), proxying /api to :55492
@@ -197,7 +201,7 @@ Shows the same web UI as the browser in a native window (Wails v3, WebKit on mac
 
 macOS takes the menu-bar title, About box, and Dock name from an app bundle's `Info.plist`; a bare binary shows its file name (`gitlayers`). So on macOS `gitlayers app` writes `GitLayers.app` to `<UserCacheDir>/gitlayers/` (`~/Library/Caches/gitlayers/` on a Mac), copies the running executable into it with its `Info.plist` (`CFBundleName` `GitLayers`, bundle ID `io.github.mohammed-io.gitlayers`), and runs that copy. The command waits for the window process and exits with its status. The bundle is replaced on every launch, so it follows the installed version. The window process sets `GITLAYERS_APP_BUNDLE=1`, so it does not relaunch itself.
 
-There is no app icon: the repo has none, so the Dock shows the default app icon.
+The bundle carries the GitLayers icon (`assets/appicon.icns`, rebuilt from `assets/appicon.svg` with `make icon`), so the Dock and app switcher show it.
 
 The menu bar is the standard macOS set:
 
@@ -210,7 +214,7 @@ The menu bar is the standard macOS set:
 
 Settings… asks the page to open its settings overlay on the current page (the same `…/settings/models` suffix the sidebar's Settings button uses). The page underneath stays mounted and nothing reloads, from the projects page or a review. Pressing it again leaves the same route. The menu sends the event `gitlayers:open-settings` to the page.
 
-Quitting (Cmd+Q, or closing the last window) first shuts down the server: pipelines are cancelled, the store closes with its WAL checkpoint, and the pid entry is removed. Only then does the process exit.
+Quitting (Cmd+Q, or closing the last window) first shuts down the server: pipelines, diagram draws and hunk answers are cancelled, open streams are closed, the store closes with its WAL checkpoint, and the pid entry is removed. Only then does the process exit. Meanwhile the window stays open and responsive, showing "Shutting down gracefully…" with each step as it runs.
 
 Platform support is set by the build, not the command:
 

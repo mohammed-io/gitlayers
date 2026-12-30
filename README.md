@@ -1,6 +1,17 @@
-# gitlayers
+<p align="center">
+  <img src="./assets/appicon.svg" alt="" width="160" height="160">
+</p>
 
-Review what your AI agent wrote, in a browser, before it lands.
+<h1 align="center">gitlayers</h1>
+
+<p align="center"><b>Review what your AI agent wrote, in a browser, before it lands.</b></p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#features">Features</a> ·
+  <a href="./HANDBOOK.md">Handbook</a>
+</p>
 
 `gitlayers` opens your Git diff as a short list of **layers**, one per thing the change does. Read them in order, comment on the exact lines, and send the comments back to your agent. No pull request needed.
 
@@ -16,13 +27,12 @@ go install github.com/mohammed-io/gitlayers@v0.1.2
 
 Upgrading from v0.0.7 or earlier: your old review history is not carried over. The old database file is kept, and a new one is started.
 
-Or build from source (needs Node with npm for the web interface), which puts `gitlayers` in `$(go env GOPATH)/bin`:
+Or build from source with [mise](https://mise.jdx.dev). `make setup` installs Go, Node and air, builds the web interface and runs `go install`:
 
 ```sh
 git clone https://github.com/mohammed-io/gitlayers.git
 cd gitlayers
-make web-build
-make install
+make setup
 ```
 
 Make sure that directory is on your `PATH`, then check your setup:
@@ -189,3 +199,7 @@ make build
 | `internal/gitdiff` | Git diff reading and parsing |
 
 Project rules are in [AGENTS.md](./AGENTS.md), design rules in [DESIGN.md](./DESIGN.md) and [PRODUCT.md](./PRODUCT.md).
+
+## License
+
+gitlayers is free and open source under the [GNU AGPL 3.0](./LICENSE). You may use it at work. If you change it and let others use your version over a network, you must share your source.
