@@ -1,3 +1,20 @@
+## [v0.2.0] - 2026-12-30
+
+[Full Changelog](https://github.com/mohammed-io/gitlayers.git/compare/v0.1.2...v0.2.0)
+
+### Added
+- app icon, AGPL-3.0 license and make setup [skip ci] ([6f60f81](https://github.com/mohammed-io/gitlayers.git/commit/6f60f813f1489107556abb826102890772b3fc64))
+- rename letsreview to gitlayers, with a new icon; MCP accepts claude ([93affb7](https://github.com/mohammed-io/gitlayers.git/commit/93affb7146008f2ba6f253e3e84e04f497d0ef0b))
+- layer checks, plain-language prompts, and Laravel-backed server and store ([e9c118a](https://github.com/mohammed-io/gitlayers.git/commit/e9c118a051d434c968e29da749f43173d8856ff5))
+
+### Fixed
+- quit at once and cleanly, with a shutdown screen ([bfca636](https://github.com/mohammed-io/gitlayers.git/commit/bfca6368ead6f81fb6751fd8476cea6c7e4a9003))
+
+### Changed
+- drop the macOS desktop job ([fc9131f](https://github.com/mohammed-io/gitlayers.git/commit/fc9131f43c4b162496d308d199321a199fac8048))
+- databases from v0.0.7 and earlier are no longer upgraded; the old file is kept and a new one started ([dccac52](https://github.com/mohammed-io/gitlayers.git/commit/dccac523d1e664af77e3fddc4498bbacc3f2887b))
+
+
 ## [v0.1.2] - 2026-12-28
 
 [Full Changelog](https://github.com/mohammed-io/letsreview/compare/v0.1.1...v0.1.2)

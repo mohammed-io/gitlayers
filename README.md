@@ -22,7 +22,7 @@
 You need Git and Go 1.27 or later.
 
 ```sh
-go install github.com/mohammed-io/gitlayers@v0.1.2
+go install github.com/mohammed-io/gitlayers@v0.2.0
 ```
 
 Upgrading from v0.0.7 or earlier: your old review history is not carried over. The old database file is kept, and a new one is started.
