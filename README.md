@@ -4,7 +4,7 @@
 
 <h1 align="center">gitlayers</h1>
 
-<p align="center"><b>Review what your AI agent wrote, in a browser, before it lands.</b></p>
+<p align="center"><b>Your agent wrote 13,642 lines. Read them before you ship.</b></p>
 
 <p align="center">
   <a href="#install">Install</a> ·
@@ -13,13 +13,21 @@
   <a href="./HANDBOOK.md">Handbook</a>
 </p>
 
-`gitlayers` opens your Git diff as a short list of **layers**, one per thing the change does. Read them in order, comment on the exact lines, and send the comments back to your agent. No pull request needed.
+`gitlayers` is a free, open source meta-harness for code review. It runs the coding agent you already use and helps you review any change: your agent's work, your own, or a GitHub pull request.
+
+It opens a Git diff or a pull request as a short list of **layers**, one per thing the change does. Read them in order and comment on the exact lines. Send the comments back to your agent, or post them on the pull request.
 
 ![A layer: its diff, with every changed hunk listed beside it](./docs/images/layer.png)
 
 ## Install
 
 You need Git and Go 1.27 or later.
+
+```sh
+go install github.com/mohammed-io/gitlayers@latest
+```
+
+To install a pinned version, run this instead:
 
 ```sh
 go install github.com/mohammed-io/gitlayers@v0.2.0
@@ -52,7 +60,7 @@ Layers, explanations, findings and diagrams are written by a coding tool you alr
 | OpenCode | nothing |
 | Antigravity (`agy`) | nothing |
 
-Reading diffs and commenting work without any of them (`--generate-layers=false`).
+You can also read diffs and comment without any AI tool. Use `--generate-layers=false`.
 
 ## Quick start
 
@@ -63,7 +71,17 @@ gitlayers /path/to/repo --open --base main...HEAD     # a branch
 
 The page is at `http://127.0.0.1:55492`. Running the command again for another repository adds it to the same server.
 
+No account needed. It works with or without a pull request.
+
+1. Open your repo or a GitHub pull request, and pick a layer.
+2. Read the code, ask questions and comment on the lines you want changed.
+3. Send your notes to your agent, or post them on the pull request. Check the agent's test evidence, or reopen the comment.
+
+To send notes to an agent, [connect it over MCP](#connect-your-agent-mcp).
+
 ## Features
+
+Read one layer at a time, then send your notes where they need to go.
 
 ### Layers
 The diff is grouped by capability instead of by folder, with product and test line counts kept apart. Each layer can be marked as reviewed, and each file as viewed.
@@ -82,20 +100,24 @@ When a picture helps, a layer shows the flow it changes as a sequence diagram, o
 ![A layer's flow as a sequence diagram](./docs/images/diagrams.png)
 
 ### Findings and security
-Optional review and security steps pin findings to the lines they are about, with a blast-radius view for security.
+Optional review and security checks pin notes to the lines they are about. Security checks also show a blast-radius view.
 
 ### Comments back to your agent
 Comment on lines, then submit. Your agent reads the comments over MCP, applies them, and reports its test evidence, which you verify or reopen.
 
 ### GitHub pull requests
-Open **Projects** to browse pull requests and stacks, or go to `/gh/owner/repo/pulls`, `/gh/owner/repo/stacks` or `/gh/owner/repo/pull/42`. Publishing comments uses your signed-in `gh` account or the GitHub API.
+Open **Projects** to see pull requests and stacks. Or go to `/gh/owner/repo/pulls`, `/gh/owner/repo/stacks` or `/gh/owner/repo/pull/42`. Read the description, conversation and checks, and review the change in layers. Request reviewers, comment and merge from the same place. To post comments, gitlayers uses your signed-in `gh` account or the GitHub API.
 
 ### Desktop window
 `gitlayers app [<repo>]` shows the same interface in a native window (macOS, needs Xcode Command Line Tools).
 
+See [how gitlayers compares](https://gitlayers.com/compare) with CodeRabbit, Greptile and the `/review` commands in coding agents.
+
 ## Privacy
 
-The server listens on your machine only and stores everything in `~/.gitlayers/`. It has no account and no hosted service. Generating a review sends your diff and related files to the AI tool you chose, and GitHub features talk to GitHub.
+The server listens on your machine only and stores everything in `~/.gitlayers/`. It has no account and no hosted service.
+
+When gitlayers generates a review, it sends your diff and related files to the AI tool you chose. GitHub features talk to GitHub.
 
 ## Connect your agent (MCP)
 
@@ -130,11 +152,11 @@ Then ask your agent to request a code review.
 | Tool | What it does |
 |------|-------------|
 | `request_code_review` | Clarifies harness/model when unconfigured (`needs_input`) — harnesses: `agy`, `codex`, `opencode`, `claude` — then creates session, opens browser, echoes what runs + returns `sessionId` + `lastEventSeq` |
-| `get_pending_events` | Non-blocking poll for new events since last `seq` (including hunk questions as `explanation_requested`) |
-| `get_review_result` | Returns latest submitted review with unresolved comments, plus session staleness (`stale`/`staleReason` and a `warning` to relay when stale) |
-| `get_review_progress` | Read-only hunk priorities, decisions, questions, and progress; optional exact `filePath` filter (progress totals remain session-wide) |
+| `get_pending_events` | Returns new events since `seq`, without waiting. This includes questions about a hunk (`explanation_requested`). |
+| `get_review_result` | Returns the latest review sent, with open comments. Also says if it is out of date (`stale` and `staleReason`, plus a `warning` to pass on). |
+| `get_review_progress` | Read only. Returns hunk priorities, decisions, questions and progress. Optional exact `filePath` filter. Progress totals still cover the whole review. |
 | `get_feedback` | Returns the comments the reviewer sent to the agent ("Send to agent" gate), with fresh/stale anchors and session staleness; reopened comments include the reviewer's note and prior test evidence |
-| `mark_feedback_applied` | Closes a sent comment after applying it: resolves it, records the agent's note and optional `testEvidence`, and marks human verification pending |
+| `mark_feedback_applied` | Closes a sent comment after the agent makes the change. Saves the agent's note and optional `testEvidence`. Waits for the reviewer to check it. |
 | `resolve_feedback` | Marks a comment as resolved after agent applies the change |
 | `submit_explanation` | Responds to an explanation request or hunk question (optional `requestId`) from the reviewer |
 | `cancel_review` | Cancels a review session (deletes it server-side; comment history survives) |
@@ -203,3 +225,11 @@ Project rules are in [AGENTS.md](./AGENTS.md), design rules in [DESIGN.md](./DES
 ## License
 
 gitlayers is free and open source under the [GNU AGPL 3.0](./LICENSE). You may use it at work. If you change it and let others use your version over a network, you must share your source.
+
+## Contributing
+
+Found a bug or have an idea? [Open an issue](https://github.com/mohammed-io/gitlayers/issues). To set up the project and run the tests, see [Development](#development). Read [AGENTS.md](./AGENTS.md) before you send a pull request.
+
+---
+
+Made by [Mohammed Abdulkareem](https://github.com/mohammed-io) at [Qalam I/O](https://qalamio.com).
