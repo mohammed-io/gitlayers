@@ -30,7 +30,7 @@ go install github.com/mohammed-io/gitlayers@latest
 To install a pinned version, run this instead:
 
 ```sh
-go install github.com/mohammed-io/gitlayers@v0.2.0
+go install github.com/mohammed-io/gitlayers@v0.2.1
 ```
 
 Upgrading from v0.0.7 or earlier: your old review history is not carried over. The old database file is kept, and a new one is started.

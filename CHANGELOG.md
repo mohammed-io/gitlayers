@@ -1,3 +1,14 @@
+## [v0.2.1] - 2026-12-31
+
+[Full Changelog](https://github.com/mohammed-io/gitlayers.git/compare/v0.2.0...v0.2.1)
+
+### Added
+- review on your phone over Cloudflare or Tailscale, and no agent processes left after quitting [skip ci] ([0bc87bf](https://github.com/mohammed-io/gitlayers.git/commit/0bc87bf6316c50ff8a3467e81fbe13fb99be926b))
+
+### Changed
+- hook, pull request reviews and contributing notes in the README [skip ci] ([a15e1e8](https://github.com/mohammed-io/gitlayers.git/commit/a15e1e89fc680e85a0037660aced2f20db9249ad))
+
+
 ## [v0.2.0] - 2026-12-30
 
 [Full Changelog](https://github.com/mohammed-io/gitlayers.git/compare/v0.1.2...v0.2.0)

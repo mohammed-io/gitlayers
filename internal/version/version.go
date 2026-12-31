@@ -5,7 +5,7 @@ package version
 
 // Version is the release tag (e.g. "v0.1.0"). A plain `go build .` leaves it
 // at the value last written by scripts/release.sh.
-var Version = "v0.2.0"
+var Version = "v0.2.1"
 
 // Commit and Date are injected at link time:
 //
