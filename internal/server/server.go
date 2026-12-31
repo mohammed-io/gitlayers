@@ -75,6 +75,7 @@ type Server struct {
 	// guard is the Host/Origin check for the address being served; nil until
 	// serving starts (see guardedHandler).
 	guard  atomic.Pointer[requestGuard]
+	share  share // the phone link's tunnel
 	store  *Store
 	static fs.FS
 	// dist is the built SPA filesystem (local web/dist or release bundle);
@@ -880,6 +881,7 @@ func (s *Server) Close() error {
 	s.reaperWG.Wait()
 	s.lifetime.stop()
 	s.diagramJobs.cancelAll()
+	s.share.stop()
 	if s.Runner != nil {
 		s.Runner.StopBackground()
 	}
@@ -926,8 +928,11 @@ func (s *Server) ServeWithShutdown(ctx context.Context, listener net.Listener) e
 	case err := <-errCh:
 		return err
 	case <-ctx.Done():
-		s.shutdownStep("Stopping review runs")
 		s.lifetime.stop()
+		if s.share.stop() {
+			s.shutdownStep("Closing the phone link")
+		}
+		s.shutdownStep("Stopping review runs")
 		s.diagramJobs.cancelAll()
 		s.Runner.CancelAll()
 		s.shutdownStep("Closing open connections")
@@ -1018,6 +1023,10 @@ func (s *Server) routes() {
 func (s *Server) registerRoutes() {
 	s.registerPullRoutes()
 	s.mux.HandleFunc("GET /api/health", s.health)
+	s.mux.HandleFunc("GET /api/tunnel", s.getTunnel)
+	s.mux.HandleFunc("POST /api/tunnel", s.startTunnel)
+	s.mux.HandleFunc("DELETE /api/tunnel", s.stopTunnel)
+	s.mux.HandleFunc("POST /api/tunnel/install", s.installTunnel)
 	s.mux.HandleFunc("GET /api/status", s.status)
 	s.mux.HandleFunc("GET /api/harnesses", s.handleHarnesses)
 	s.mux.HandleFunc("POST /api/harnesses/{id}/install", s.installHarnessAdapter)

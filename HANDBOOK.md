@@ -223,6 +223,35 @@ Platform support is set by the build, not the command:
 
 `scripts/release.sh build darwin <arch>` keeps cgo on; every other target stays `CGO_ENABLED=0`. Because cgo does not cross-compile for macOS from Linux, darwin binaries must be built on a Mac. CI only runs tests: it builds and publishes no binaries, and `scripts/release.sh <version>` cuts a release (tag plus release notes) locally.
 
+## Review on your phone
+
+The phone button next to Settings makes a QR code that opens the review on your phone. Nothing is exposed until you press **Show QR code**.
+
+**Which projects.** From a project's page the link opens only that project; the server refuses anything belonging to another one. From the projects page it opens every open project. All links share one tunnel, so **Stop all sharing** ends them all.
+
+**Ways to connect.** Pick one in the dialog:
+
+| Provider | Who can open the link | Needs |
+|---|---|---|
+| Cloudflare ([quick tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)) | Anyone with the link and key, on any network | `cloudflared`, no account |
+| Tailscale ([`tailscale serve`](https://tailscale.com/kb/1242/tailscale-serve), port 8443) | Only devices on your tailnet, with the key | Tailscale signed in on both |
+
+**Installing.** If `cloudflared` is missing, the dialog shows `brew install cloudflared` and runs it only when you press **Install it**. Tailscale needs you to sign in, so the dialog links to its download page.
+
+**Never left running.** The provider's program runs under a small watcher that ends it when gitlayers stops or dies, including a force-kill (macOS and Linux). On Windows a force-kill can leave it running.
+
+**What the tunnel reaches.** It does not reach the server's own address. It reaches a separate gate on a random loopback port which:
+
+- asks for the random key carried by the QR code (stored on the phone as an `HttpOnly` cookie). Each new tunnel has a new key and a new address;
+- lets the phone read the review, add, resolve and delete comments, decide hunks, ask about a hunk, send comments to the agent and submit;
+- refuses everything else, including settings, installs, adding or closing projects, applying suggestions, starting or stopping pipelines, drawing diagrams and GitHub actions.
+
+Anyone who has the QR code or link can do what the phone can, within that link's projects, until you stop sharing or quit. With Cloudflare, Cloudflare terminates the connection, so it can see the traffic.
+
+**Limits.** Quick tunnels have no uptime guarantee, allow 200 requests in flight and do not carry server-sent events. A phone page therefore opens no streams and polls at most every 10 seconds, whichever provider is used. Starting the tunnel is one request that answers when the program reports a connection; nothing polls the provider. Starts are at least 10 seconds apart, and 5 minutes apart after Cloudflare rate limits one.
+
+**Adding a provider.** Describe it in one file in `internal/tunnel` (program, arguments, how to read its output, how to install it) and list it in `Providers()`. The program must run in the foreground and stop serving when it exits.
+
 ## CLI Flags
 
 ```sh
@@ -2455,6 +2484,17 @@ Recommended agent flow:
 6. Update `afterSeq` from `lastSeq` after each poll
 
 ## HTTP API Summary
+
+### Phone link
+
+These answer only to requests from this computer, and never through the tunnel.
+
+All take `?project=<id>` to scope the link to one project.
+
+- `GET /api/tunnel` — `{state: "off"|"starting"|"on", provider?, url?, error?, providers: [{id, name, about, private, installed, installCommand?, downloadUrl}]}`. `url` is the pairing link and carries the key.
+- `POST /api/tunnel?provider=<id>` — start; answers when the tunnel is connected. A tunnel already running is reused. `409` when the program is missing, `429` when starts are too close or rate limited, `502` when it failed.
+- `DELETE /api/tunnel` — stop, or cancel a start.
+- `POST /api/tunnel/install?provider=<id>` — run that provider's install command.
 
 ### Model settings
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useProjectID, queryClient } from "./query";
 import { useReview } from "./feedback";
+import { isRemote } from "./remote.ts";
 
 /** The answer to one question as it is written, over server-sent events. */
 export function useAnswerStream(questionID: string, active: boolean) {
@@ -9,7 +10,8 @@ export function useAnswerStream(questionID: string, active: boolean) {
   const [state, setState] = useState({ text: "", error: "" });
 
   useEffect(() => {
-    if (!active || !projectID || !sessionID) return;
+    // A phone link carries no streams: the answer arrives with the next poll.
+    if (isRemote || !active || !projectID || !sessionID) return;
     const source = new EventSource(
       `/api/projects/${projectID}/sessions/${sessionID}/questions/${questionID}/stream`,
     );

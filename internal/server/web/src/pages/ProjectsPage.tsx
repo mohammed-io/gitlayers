@@ -6,6 +6,7 @@ import { navigate } from "../router";
 import { projectsHash, type PipelineSnapshot, type Stack } from "../types";
 import { closeProject, useProjects, type ProjectInfo } from "../lib/projects";
 import { keys } from "../lib/query";
+import { pollEvery } from "../lib/remote.ts";
 import { IconX } from "../ui/icons";
 import GithubBrowser from "./projects/GithubBrowser";
 import ProjectRow, { type Progress } from "./ProjectRow";
@@ -29,7 +30,7 @@ function useProgress(projects: ProjectInfo[]): Record<string, Progress> {
   const results = useQueries({
     queries: projects.map(({ id }) => ({
       queryKey: keys.progress(id),
-      refetchInterval: 10_000,
+      refetchInterval: pollEvery(10_000),
       queryFn: async (): Promise<Progress> => {
         const [pipeline, stack, unresolved] = await Promise.all([
           getJSON<PipelineSnapshot>(`/api/projects/${id}/change-stack/pipeline`),

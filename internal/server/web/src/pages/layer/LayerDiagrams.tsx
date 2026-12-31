@@ -4,6 +4,7 @@ import type { Diagram, Screens } from "../../types";
 import { LayerScreens } from "./LayerScreens";
 import { diagramJob, drawLayerDiagrams } from "../../lib/draw-diagrams";
 import { queryClient, useProjectID } from "../../lib/query";
+import { pollEvery } from "../../lib/remote.ts";
 import { IconDiagram, IconSpinner } from "../../ui/icons";
 import { DiagramsView } from "./DiagramsView";
 import { control, quietControl } from "../../ui/kit";
@@ -18,7 +19,7 @@ export function LayerDiagrams({ layerID, diagrams, screens }: { layerID: number;
     queryFn: () => diagramJob(projectID!, layerID),
     enabled: !!projectID,
     staleTime: 0,
-    refetchInterval: (query) => (query.state.data?.drawing ? 2000 : false),
+    refetchInterval: (query) => (query.state.data?.drawing ? pollEvery(2000) : false),
   });
   const draw = useMutation({
     mutationFn: () => drawLayerDiagrams(projectID!, layerID),

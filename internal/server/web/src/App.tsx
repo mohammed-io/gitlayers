@@ -7,6 +7,7 @@ import "./shell.css";
 import { bus } from "./lib/bus";
 import Header from "./components/Header";
 import Sidebar, { SettingsRail } from "./components/Sidebar";
+import PhoneShare from "./components/PhoneShare";
 import SearchModal from "./components/SearchModal";
 import KeyboardHint from "./components/KeyboardHint";
 import ShortcutSheet from "./components/ShortcutSheet";
@@ -108,6 +109,7 @@ export default function App() {
       )}
       <SearchModal />
       <ShortcutSheet />
+      <PhoneShare />
       <SettingsModal />
       <KeyboardHint />
     </div>

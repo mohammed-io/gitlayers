@@ -18,6 +18,7 @@ import { StaleBadge } from "./StaleBadge";
 import { GenerationHover, GenerationMark, LayerListStatus } from "./PipelineStatus";
 import Brand from "./Brand";
 import { HeaderActions } from "./Header";
+import { PhoneButton } from "./PhoneShare";
 import { Dot, IconBtn, Popover } from "../ui/kit";
 import {
   IconCheck,
@@ -460,7 +461,8 @@ export default function Sidebar({
         <IconBtn label="Search" onClick={() => setUi({ searchOpen: true })}>
           <IconSearch />
         </IconBtn>
-        <span className="mt-auto">
+        <span className="mt-auto flex flex-col items-center gap-1">
+          <PhoneButton />
           <IconBtn label="Settings" onClick={() => openSettings()}>
             <SlidersIcon />
           </IconBtn>
@@ -824,6 +826,7 @@ export default function Sidebar({
           <IconBtn label="Review history" onClick={() => go(routeToHash({ name: "history", projectID: route.projectID }))}>
             <IconClock size={16} />
           </IconBtn>
+          <PhoneButton />
           <HeaderActions docked />
         </div>
 
@@ -846,8 +849,9 @@ export function SettingsRail() {
   return (
     <nav
       aria-label="Application"
-      className="flex h-full w-12 shrink-0 flex-col items-center justify-end border-r border-ink-700 bg-ink-900 py-2"
+      className="flex h-full w-12 shrink-0 flex-col items-center justify-end gap-1 border-r border-ink-700 bg-ink-900 py-2"
     >
+      <PhoneButton />
       <IconBtn label="Settings" onClick={() => openSettings()}>
         <SlidersIcon />
       </IconBtn>

@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { getProjectID } from "./api";
+import { pollEvery } from "./remote.ts";
 import {
   requestAskQuestion,
   requestHunks,
@@ -37,7 +38,7 @@ export function useHunks(sessionID: string | null): HunksState {
     enabled: !!projectID && !!sessionID,
     queryFn: () => requestHunks(projectID!, sessionID!),
     staleTime: Infinity,
-    refetchInterval: q => q.state.data?.progress?.openQuestions ? 2000 : false,
+    refetchInterval: q => q.state.data?.progress?.openQuestions ? pollEvery(2000) : false,
   });
   if (!sessionID || query.isPending) return { status: "loading", hunks: [] };
   if (query.isError) return { status: "error", hunks: [] };

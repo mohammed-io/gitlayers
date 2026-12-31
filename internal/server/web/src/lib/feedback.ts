@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { Feedback, ReviewSession } from "../types";
 import { getProjectID, refreshStack } from "./api";
 import { keys, queryClient, useProjectID } from "./query";
+import { pollEvery } from "./remote.ts";
 import {
   requestVerifyFeedback,
   type FeedbackEvidenceFields,
@@ -334,7 +335,7 @@ export function useReview(): ReviewState {
     // The agent resolves comments out-of-band (resolve_feedback /
     // mark_feedback_applied); poll with the app's 2s cadence so resolved
     // chips and the unresolved count keep up without a reload.
-    refetchInterval: 2000,
+    refetchInterval: pollEvery(2000),
   });
   if (!projectID) {
     return {
@@ -417,7 +418,7 @@ export function useAppliedNotes(sessionID: string | null): AppliedNote[] {
       if (!res.ok) throw new Error(String(res.status));
       return (await res.json()) as AppliedNote[];
     },
-    refetchInterval: 2000,
+    refetchInterval: pollEvery(2000),
   });
   return appliedQuery.data ?? [];
 }
@@ -469,7 +470,7 @@ export function useSessionStaleness(sessionID: string | null): SessionStaleness 
       if (!res.ok) throw new Error(String(res.status));
       return (await res.json()) as { staleness?: Staleness };
     },
-    refetchInterval: 2000,
+    refetchInterval: pollEvery(2000),
   });
   const staleness = stalenessQuery.data?.staleness ?? null;
   return {

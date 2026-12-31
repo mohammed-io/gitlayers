@@ -1,5 +1,6 @@
 import { useEffect, useReducer, useRef } from "react";
 import { keys, queryClient, useProjectID } from "./query";
+import { isRemote, pollEvery } from "./remote.ts";
 import { useQuery } from "@tanstack/react-query";
 import type { PipelinePass, PipelineSnapshot } from "../types";
 
@@ -41,7 +42,7 @@ export function usePassLog(
     queryFn: () => fetchPassLog(projectID, pass),
     // SSE log frames update the cache while the stream is open; the poll
     // is only the fallback for a closed stream.
-    refetchInterval: running && !live ? 2_000 : false,
+    refetchInterval: running && !live ? pollEvery(2_000) : false,
     enabled: enabled && !!projectID,
   });
   return query.data;
@@ -99,7 +100,7 @@ export function usePassInputs(
   const query = useQuery({
     queryKey: keys.passInputs(projectID, pass),
     queryFn: () => fetchPassInputs(projectID, pass),
-    refetchInterval: running && !live ? 2_000 : false,
+    refetchInterval: running && !live ? pollEvery(2_000) : false,
   });
   return query.data;
 }
@@ -219,7 +220,8 @@ function applyLog(projectID: string, data: string) {
 }
 
 function openPipelineStream(projectID: string) {
-  if (stream?.projectID === projectID) return;
+  // A phone link carries no streams; reopening a refused one would loop.
+  if (isRemote || stream?.projectID === projectID) return;
   closePipelineStream();
   const es = new EventSource(
     `/api/projects/${projectID}/change-stack/pipeline/stream`,
@@ -266,7 +268,7 @@ export function usePipeline(): PipelineEntry {
     // The SSE stream owns freshness while it is open; polling stays the
     // fallback for idle/terminal states and stream errors.
     // Poll while running even with the stream open, so no pass is missed.
-    refetchInterval: (q) => (streaming && q.state.data?.overall !== "running" ? false : 1500),
+    refetchInterval: (q) => (streaming && q.state.data?.overall !== "running" ? false : pollEvery(1500)),
     queryFn: () => fetchPipeline(projectID!),
   });
 

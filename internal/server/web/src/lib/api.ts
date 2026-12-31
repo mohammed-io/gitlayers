@@ -4,6 +4,7 @@ import type { Stack } from "../types";
 import { projectsHash } from "../types";
 import { navigate } from "../router";
 import { keys, queryClient, useProjectID } from "./query";
+import { pollEvery } from "./remote.ts";
 
 /**
  * Change-stack data via TanStack Query. The overview is cached by project;
@@ -65,7 +66,7 @@ function useRevisionSync(projectID: string | null, watching: boolean) {
   useQuery({
     queryKey: projectID ? keys.revision(projectID) : ["revision", "none"],
     enabled: !!projectID && watching,
-    refetchInterval: 2000,
+    refetchInterval: pollEvery(2000),
     // Revisions are cheap markers, not display data — keep polling even
     // when the tab regains focus mid-review.
     refetchOnWindowFocus: true,

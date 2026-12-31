@@ -677,12 +677,18 @@ func (a *acpConn) stop() {
 		if a.cmd.Process != nil {
 			_ = terminateProcessGroup(a.cmd.Process.Pid)
 		}
+		exited := false
 		select {
 		case <-a.waitCh:
+			exited = true
 		case <-time.After(4 * time.Second):
-			if a.cmd.Process != nil {
-				_ = killProcessGroup(a.cmd.Process.Pid)
-			}
+		}
+		// Sweep the group even when the agent itself has exited: children
+		// that ignore SIGTERM outlive it, and WaitDelay kills only the agent.
+		if a.cmd.Process != nil {
+			_ = killProcessGroup(a.cmd.Process.Pid)
+		}
+		if !exited {
 			<-a.waitCh
 		}
 	})

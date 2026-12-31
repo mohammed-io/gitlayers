@@ -111,13 +111,14 @@ Open **Projects** to see pull requests and stacks. Or go to `/gh/owner/repo/pull
 ### Desktop window
 `gitlayers app [<repo>]` shows the same interface in a native window (macOS, needs Xcode Command Line Tools).
 
+### Review on your phone
+Press the phone button, scan the QR code and review from your phone. From a project it shares only that project. Connect through Cloudflare or your own Tailscale network.
+
 See [how gitlayers compares](https://gitlayers.com/compare) with CodeRabbit, Greptile and the `/review` commands in coding agents.
 
 ## Privacy
 
-The server listens on your machine only and stores everything in `~/.gitlayers/`. It has no account and no hosted service.
-
-When gitlayers generates a review, it sends your diff and related files to the AI tool you chose. GitHub features talk to GitHub.
+The server listens on your machine only and stores everything in `~/.gitlayers/`. It has no account and no hosted service. The one exception is the phone link, off until you press it: it opens a tunnel that needs the key in the QR code. Through Cloudflare, Cloudflare can see that traffic. Generating a review sends your diff and related files to the AI tool you chose, and GitHub features talk to GitHub.
 
 ## Connect your agent (MCP)
 

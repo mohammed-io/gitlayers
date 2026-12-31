@@ -18,6 +18,13 @@ function base(p: P) {
   };
 }
 
+export const IconPhone = (p: P) => (
+  <svg {...base(p)}>
+    <rect x="6" y="2" width="12" height="20" rx="2" />
+    <path d="M11 18h2" />
+  </svg>
+);
+
 export const IconLayers = (p: P) => (
   <svg {...base(p)}>
     <path d="M12 3 3 8l9 5 9-5-9-5Z" />

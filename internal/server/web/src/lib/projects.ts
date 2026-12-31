@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { keys, queryClient } from "./query";
+import { pollEvery } from "./remote.ts";
 
 /**
  * The registry of projects this server is reviewing. There is no default
@@ -39,7 +40,7 @@ export async function closeProject(projectID: string): Promise<void> {
 export function useProjects(): ProjectsState {
   const query = useQuery({
     queryKey: keys.projects,
-    refetchInterval: 2000,
+    refetchInterval: pollEvery(2000),
     queryFn: fetchProjects,
   });
   return { projects: query.data ?? [], loaded: query.isSuccess };

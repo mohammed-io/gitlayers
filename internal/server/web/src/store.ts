@@ -7,6 +7,8 @@ export interface UiState {
   searchOpen: boolean;
   /** Searchable shortcut sheet, opened by holding Cmd/Ctrl or from the menu. */
   shortcutsOpen: boolean;
+  /** The "Review on your phone" dialog. */
+  phoneOpen: boolean;
   detailRailOpen: boolean; // right "review details" rail on overview
   summariesRailOpen: boolean; // right summaries/comments rail on layer + files views
   layerView: "files" | "diagrams";
@@ -55,6 +57,7 @@ let state: UiState = {
   sidebarWidth: 260,
   searchOpen: false,
   shortcutsOpen: false,
+  phoneOpen: false,
   detailRailOpen: false,
   summariesRailOpen: true,
   layerView: "files",
