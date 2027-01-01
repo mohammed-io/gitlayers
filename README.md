@@ -4,7 +4,7 @@
 
 <h1 align="center">gitlayers</h1>
 
-<p align="center"><b>Your agent wrote 13,642 lines. Read them before you ship.</b></p>
+<p align="center"><b>Your agent wrote 13,642 lines. They are now reviewable.</b></p>
 
 <p align="center">
   <a href="#install">Install</a> ·
