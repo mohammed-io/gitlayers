@@ -1,3 +1,11 @@
+## [v0.3.0] - 2027-01-01
+
+[Full Changelog](https://github.com/mohammed-io/gitlayers.git/compare/v0.2.1...v0.3.0)
+
+### Added
+- readable project links, wait_for_review for agents, and a rewritten handbook [skip ci] ([582035e](https://github.com/mohammed-io/gitlayers.git/commit/582035e3c0ba8399fa751c64cc4406902be10423))
+
+
 ## [v0.2.1] - 2026-12-31
 
 [Full Changelog](https://github.com/mohammed-io/gitlayers.git/compare/v0.2.0...v0.2.1)
