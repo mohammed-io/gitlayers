@@ -240,7 +240,7 @@ func TestProjectRegistrationUsesPathPlusBranchIDAndReusesDuplicates(t *testing.T
 
 	first := postJSON[Project](t, app.Handler(), "/api/projects", map[string]string{"repoPath": repo})
 	second := postJSON[Project](t, app.Handler(), "/api/projects", map[string]string{"repoPath": repo})
-	expected := mustProjectID(t, repo) // md5(path + NUL + current branch)
+	expected := mustProjectID(t, repo) // local/<folder>: no remote
 
 	if first.ID != expected {
 		t.Fatalf("expected path+branch project id %q, got %q", expected, first.ID)

@@ -92,33 +92,14 @@ func (r projectModel) project() Project {
 
 // UpsertProject registers the repo at path checked out on branch with the
 // given state and returns its id plus whether the row already existed.
-// Path and branch are absolutized/derived by the store, so every spelling
-// of the same repo maps to the same id and the call is idempotent. An
-// existing row has its state and last_ping refreshed to the call's
-// arguments: state changes are explicit here. Heartbeats that must leave
-// the state alone (e.g. not clobber ProjectPinned set by the MCP
-// registration) use TouchProject.
+// Path and branch are absolutized by the store, so every spelling of the
+// same repo maps to the same row and the call is idempotent. An existing row
+// has its state and last_ping refreshed to the call's arguments: state
+// changes are explicit here. Heartbeats that must leave the state alone
+// (e.g. not clobber ProjectPinned set by the MCP registration) use
+// TouchProject.
 func (d *DB) UpsertProject(path, branch, state string) (string, bool, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return "", false, fmt.Errorf("store: resolve project path %q: %w", path, err)
-	}
-	id := projectIdentity(abs, branch)
-	ctx := d.bind(context.Background())
-
-	found, err := model.Query[projectModel]().Where("id", "=", id).Exists(ctx)
-	if err != nil {
-		return "", false, fmt.Errorf("store: lookup project %s: %w", id, err)
-	}
-
-	if _, err := db.Table("projects").UpsertSet(ctx,
-		[]db.Values{{"id": id, "path": abs, "branch": branch, "state": state}},
-		[]string{"id"},
-		db.Values{"state": db.Excluded("state"), "last_ping": db.Raw("unixepoch()")},
-	); err != nil {
-		return "", false, fmt.Errorf("store: upsert project %s: %w", abs, err)
-	}
-	return id, found, nil
+	return d.UpsertProjectAs("", path, branch, state)
 }
 
 // GetProject returns the project with id, or ErrNotFound.

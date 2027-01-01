@@ -306,9 +306,11 @@ export interface ReviewSession {
 // ---------- app routes (hash based, per project) ----------
 // Hashes carry the project ID so a review session is a shareable URL:
 //   #/projects
-//   #/project/<id>/overview
-//   #/project/<id>/blast-radius
-//   #/project/<id>/layers/<n>[?view=files|diagrams][&fileIndex=<i> | &file=<path>]
+//   #/<id>/overview
+//   #/<id>/blast-radius
+//   #/<id>/layers/<n>[?view=files|diagrams][&fileIndex=<i> | &file=<path>]
+// <id> is a path such as gh/owner/repo, gh/owner/repo/pulls/332 or
+// local/folder. Older hashed IDs live under #/project/<id>/.
 // Project-less forms (#/overview, #/layers/1) only exist in static demo
 // preview; with a server the app redirects them to #/projects.
 
@@ -330,7 +332,7 @@ export type Route =
  * navigates with project-less hashes by design.
  */
 export function routeToHash(r: Route): string {
-  const base = r.projectID ? `#/project/${r.projectID}` : "";
+  const base = r.projectID ? `#${projectPath(r.projectID)}` : "";
   const sep = base ? "/" : "/";
   switch (r.name) {
     case "projects":
@@ -361,6 +363,28 @@ export function routeToHash(r: Route): string {
   }
 }
 
+/** The browser path of a project's pages, without the page. */
+export function projectPath(id: string): string {
+  return id.includes("/") ? `/${id}` : `/project/${id}`;
+}
+
+// A readable ID may itself contain words such as "files", so the page is
+// matched at the end of the route.
+// GitHub IDs are matched exactly, so the GitHub browser's own paths
+// (…/pull/3/files) are not taken for projects.
+const SLUG_ROUTE =
+  /^(gh\/[^/?]+\/[^/?]+(?:\/tree\/[^?]+?|\/pulls\/\d+(?:~\d+)?)?|(?:gl|bb|git|local)\/[^?]+?)\/((?:overview|blast-radius|comments|history|files|pipeline(?:\/(?:layers|describe|security|review|diagrams))?|layers\/\d+)(?:\?.*)?)$/;
+// A pull request's address with no page opens its overview.
+const BARE_PULL = /^gh\/[^/?]+\/[^/?]+\/pulls\/\d+(?:~\d+)?$/;
+
+function splitProject(h: string): { projectID?: string; rest: string } {
+  const slug = h.match(SLUG_ROUTE);
+  if (slug) return { projectID: slug[1], rest: slug[2] };
+  if (BARE_PULL.test(h)) return { projectID: h, rest: "" };
+  const hashed = h.match(/^project\/([^/]+)\/?(.*)$/);
+  return hashed ? { projectID: hashed[1], rest: hashed[2] } : { rest: h };
+}
+
 export function projectsHash(): string {
   return "#/projects";
 }
@@ -370,12 +394,12 @@ export function parseHash(hash: string): Route {
   const fragment = full.match(/#L(\d+)$/);
   const h = full.replace(/#L\d+$/, "");
   const target = fragment ? Number(fragment[1]) : undefined;
-  if (h === "projects" || h.startsWith("projects?") || h.startsWith("gh/")) return { name: "projects" };
-  const projectMatch = h.match(/^project\/([^/]+)\/?(.*)$/);
-  const projectID = projectMatch ? projectMatch[1] : undefined;
-  const rest = projectMatch ? projectMatch[2] : h;
+  if (h === "projects" || h.startsWith("projects?")) return { name: "projects" };
+  const { projectID, rest } = splitProject(h);
+  // Any other gh/ path is the GitHub browser on the projects page.
+  if (!projectID && h.startsWith("gh/")) return { name: "projects" };
 
-  if (rest === "" || rest.includes("overview")) return { name: "overview", projectID };
+  if (rest === "" || rest.startsWith("overview")) return { name: "overview", projectID };
   if (rest.includes("blast-radius")) return { name: "blast", projectID };
   if (rest === "pipeline" || rest.startsWith("pipeline/")) {
     const seg = rest.split("/")[1] ?? "";

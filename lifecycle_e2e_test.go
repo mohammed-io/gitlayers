@@ -271,7 +271,7 @@ func TestServerSIGTERMGracefulShutdown(t *testing.T) {
 		t.Fatalf("open db: %v", err)
 	}
 	defer sdb.Close()
-	runs, err := sdb.ListRuns(projectID(repo), 1)
+	runs, err := sdb.ListRuns(registeredID(t, sdb, repo), 1)
 	if err != nil || len(runs) != 1 {
 		t.Fatalf("expected the run row, err=%v rows=%d", err, len(runs))
 	}
@@ -332,7 +332,7 @@ func TestServerSIGKILLRecoversOrphanRunOnRestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	runs, err := sdb.ListRuns(projectID(repo), 1)
+	runs, err := sdb.ListRuns(registeredID(t, sdb, repo), 1)
 	if err != nil || len(runs) != 1 {
 		t.Fatalf("expected the crashed run row, err=%v rows=%d", err, len(runs))
 	}
@@ -369,7 +369,7 @@ func TestServerSIGKILLRecoversOrphanRunOnRestart(t *testing.T) {
 		t.Fatalf("reopen db: %v", err)
 	}
 	defer sdb2.Close()
-	runs, err = sdb2.ListRuns(projectID(repo), 1)
+	runs, err = sdb2.ListRuns(registeredID(t, sdb2, repo), 1)
 	if err != nil || len(runs) != 1 {
 		t.Fatalf("expected the recovered run row, err=%v rows=%d", err, len(runs))
 	}
@@ -379,4 +379,14 @@ func TestServerSIGKILLRecoversOrphanRunOnRestart(t *testing.T) {
 	if runs[0].ErrorMessage != "interrupted by server restart" {
 		t.Fatalf("expected restart message, got %q", runs[0].ErrorMessage)
 	}
+}
+
+// registeredID is the ID the server gave the repo.
+func registeredID(t *testing.T, db *store.DB, repo string) string {
+	t.Helper()
+	projects, err := db.ListProjects()
+	if err != nil || len(projects) != 1 {
+		t.Fatalf("expected one project for %s, got %+v (err=%v)", repo, projects, err)
+	}
+	return projects[0].ID
 }

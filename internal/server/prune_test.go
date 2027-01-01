@@ -477,6 +477,7 @@ func TestBootPruneKeepsNewestAndRecent(t *testing.T) {
 	app := newTestServer(t, repo, WithDBPath(dbPath))
 	defer app.Close()
 	db := app.store.db
+	pid = app.ProjectIDFor(repo)
 
 	if got := sweepCount(t, db, `SELECT COUNT(*) FROM pipeline_runs WHERE project_id = ?`, pid); got != 20 {
 		t.Fatalf("runs after boot = %d, want 20 (10 newest old + 10 recent)", got)

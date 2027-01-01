@@ -247,7 +247,7 @@ func TestJoiningProcessSharesServerDB(t *testing.T) {
 
 	registered := postJSON[Project](t, app.Handler(), "/api/projects", map[string]string{"repoPath": repoB})
 	if registered.ID != mustProjectID(t, repoB) {
-		t.Fatalf("expected md5 id for repo B, got %s", registered.ID)
+		t.Fatalf("expected the readable id for repo B, got %s", registered.ID)
 	}
 	session := postJSON[Session](t, app.Handler(), "/api/projects/"+registered.ID+"/sessions", map[string]string{"mode": "working"})
 	postJSON[Feedback](t, app.Handler(), "/api/projects/"+registered.ID+"/sessions/"+session.ID+"/feedback", map[string]any{
@@ -282,9 +282,5 @@ func ptrTime(ts time.Time) *time.Time { return &ts }
 // mustProjectID derives the identity the same way the server does.
 func mustProjectID(t *testing.T, repo string) string {
 	t.Helper()
-	id, err := store.ProjectID(repo, gitdiff.Branch(context.Background(), repo))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return id
+	return projectSlug(context.Background(), repo, gitdiff.Branch(context.Background(), repo))
 }

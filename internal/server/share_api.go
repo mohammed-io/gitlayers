@@ -96,7 +96,7 @@ func (s *Server) startTunnel(r *web.Request) *web.Response {
 	}
 	local := net.JoinHostPort("localhost", guard.bindPort)
 	err := s.share.open(s.lifetime.context(), provider, func() (*shareGate, error) {
-		return newShareGate(s.Handler(), local)
+		return newShareGate(s.Handler(), local, s.canonicalProjectRequest)
 	})
 	switch {
 	case errors.Is(err, errShareCooldown), errors.Is(err, tunnel.ErrRateLimited):

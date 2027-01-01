@@ -10,7 +10,7 @@
 // The package stays standalone on purpose: it never imports
 // internal/layergen or internal/store, so harness names are only checked
 // for emptiness here. Validating them against the harness capability table
-// (agy, codex, opencode) and applying env/default tiers is the caller's
+// (agy, claude, codex, opencode) and applying env/default tiers is the caller's
 // job — main.go feeds the values into the existing layergen seam, which
 // already fails closed on unsupported harnesses at launch.
 package config
@@ -57,7 +57,7 @@ type DB struct {
 type Harness struct {
 	// Name / Model / Reasoning / Timeout are the shared defaults for every
 	// pass. Name must be a harness whose CLI the pipeline can sandbox
-	// (agy, codex, opencode) — enforced fail-closed at launch by
+	// (agy, claude, codex, opencode) — enforced fail-closed at launch by
 	// internal/layergen. Reasoning "" means the harness default; Timeout
 	// parses as a Go duration ("30m") and bounds each pass.
 	Name      string `toml:"name"`
@@ -343,7 +343,7 @@ path = "~/.gitlayers/gitlayers-v2.db"  # ~ expands; ":memory:" = ephemeral
 # Shared defaults for every pipeline pass (layers, describe, security,
 # review).
 [harness]
-name      = "agy"                    # agy | codex | opencode — claude is not supported
+name      = "agy"                    # agy | claude | codex | opencode
 model     = "gemini-3.8-flash-low"   # model id the harness CLI accepts
 reasoning = ""                       # low | medium | high — empty = harness default
 timeout   = "30m"
@@ -351,19 +351,19 @@ timeout   = "30m"
 # Per-pass overrides. Only name / model may be set here; anything left
 # commented inherits from [harness] above. Uncomment to diverge one pass.
 [harness.layers]
-# name  = "agy"   # agy | codex | opencode — claude is not supported
+# name  = "agy"   # agy | claude | codex | opencode
 # model = "gemini-3.8-flash-low"
 
 [harness.describe]
-# name  = "agy"   # agy | codex | opencode — claude is not supported
+# name  = "agy"   # agy | claude | codex | opencode
 # model = "gemini-3.8-flash-low"
 
 [harness.security]
-# name  = "agy"   # agy | codex | opencode — claude is not supported
+# name  = "agy"   # agy | claude | codex | opencode
 # model = "gemini-3.8-flash-low"
 
 [harness.review]
-# name  = "codex" # agy | codex | opencode — claude is not supported
+# name  = "codex" # agy | claude | codex | opencode
 # model = "gpt-5.6-terra"
 
 # Corroborating second-opinion models for the security and review passes.
@@ -373,11 +373,11 @@ timeout   = "30m"
 mode = "off"                       # auto | always | off
 
 [second_opinion.security]
-# name  = "agy"   # agy | codex | opencode — claude is not supported
+# name  = "agy"   # agy | claude | codex | opencode
 # model = "gpt-5.6-terra"
 
 [second_opinion.review]
-# name  = "agy"   # agy | codex | opencode — claude is not supported
+# name  = "agy"   # agy | claude | codex | opencode
 # model = "gpt-5.6-terra"
 `
 }

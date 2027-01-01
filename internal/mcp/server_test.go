@@ -182,7 +182,7 @@ func addFeedback(t *testing.T, base, scope, sessionID string) string {
 func TestMCPToolsRegistered(t *testing.T) {
 	srv := newTestMCPServer(t, "127.0.0.1:0")
 	names := toolNames(t, srv)
-	expected := []string{"request_code_review", "get_pending_events", "get_review_result", "get_review_progress", "cancel_review", "resolve_feedback", "submit_explanation", "get_feedback", "mark_feedback_applied"}
+	expected := []string{"request_code_review", "get_pending_events", "wait_for_review", "get_review_result", "get_review_progress", "cancel_review", "resolve_feedback", "submit_explanation", "get_feedback", "mark_feedback_applied"}
 	for _, name := range expected {
 		found := false
 		for _, n := range names {
@@ -207,8 +207,8 @@ func TestMCPToolsRegistered(t *testing.T) {
 
 func TestMCPToolsDescriptionsMentionGetPendingEvents(t *testing.T) {
 	srv := newTestMCPServer(t, "127.0.0.1:0")
-	if desc := toolDescription(t, srv, "request_code_review"); !strings.Contains(desc, "get_pending_events") {
-		t.Fatal("request_code_review must mention get_pending_events")
+	if desc := toolDescription(t, srv, "request_code_review"); !strings.Contains(desc, "wait_for_review") {
+		t.Fatal("request_code_review must mention wait_for_review")
 	}
 	if desc := toolDescription(t, srv, "get_pending_events"); !strings.Contains(desc, "never blocks") {
 		t.Fatal("get_pending_events must say it never blocks")

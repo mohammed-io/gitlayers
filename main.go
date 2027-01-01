@@ -1014,6 +1014,11 @@ func runServer(ctx context.Context, stdout io.Writer, addr string, repoPath stri
 	// The note prints under the header; progress and results follow from
 	// startReport.
 	var pipelineNote string
+	// The server names the project; the hash above only stands in if the
+	// lookup finds nothing.
+	if id := app.ProjectIDFor(absRepo); id != "" {
+		project.ID = id
+	}
 	startPipeline := func() {
 		_, err := app.AutoGenerate(serveCtx, project.ID)
 		switch {
@@ -1389,7 +1394,7 @@ func printProject(stdout io.Writer, addr string, project projectResponse, open b
 
 // projectURL is the review UI entry for one project on the server at addr.
 func projectURL(addr string, projectID string) string {
-	return fmt.Sprintf("http://%s/project/%s/overview", addr, projectID)
+	return fmt.Sprintf("http://%s%s/overview", addr, server.ProjectPath(projectID))
 }
 
 func notifyReady(onReady func(url string), addr string, projectID string) {

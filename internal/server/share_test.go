@@ -45,7 +45,7 @@ func shared(t *testing.T) (gate *shareGate, seen *[]*http.Request) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
-	gate, err := newShareGate(next, "localhost:55492")
+	gate, err := newShareGate(next, "localhost:55492", func(r *http.Request) *http.Request { return r })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,9 @@ func TestGateRefusesOtherHosts(t *testing.T) {
 
 func gateOf(t *testing.T) func() (*shareGate, error) {
 	t.Helper()
-	return func() (*shareGate, error) { return newShareGate(http.NotFoundHandler(), "localhost:1") }
+	return func() (*shareGate, error) {
+		return newShareGate(http.NotFoundHandler(), "localhost:1", func(r *http.Request) *http.Request { return r })
+	}
 }
 
 func TestConcurrentStartsMakeOneTunnel(t *testing.T) {

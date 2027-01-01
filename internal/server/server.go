@@ -493,7 +493,7 @@ func decodeStoreEvent(row store.ReviewEvent) ReviewEvent {
 // stale reaper never expires them.
 func (s *Store) RegisterProject(project Project) {
 	branch := gitdiff.Branch(context.Background(), project.RepoPath)
-	id, _, err := s.db.UpsertProject(project.RepoPath, branch, store.ProjectPinned)
+	id, err := upsertProject(context.Background(), s.db, project.RepoPath, branch, store.ProjectPinned)
 	if err != nil {
 		Log.Error("register project", "path", project.RepoPath, "err", err)
 		return
@@ -952,7 +952,7 @@ func (s *Server) ServeWithShutdown(ctx context.Context, listener net.Listener) e
 // that routes requests, plus the panic recovery middleware (JSON 500 on
 // /api/*, net/http default elsewhere).
 func (s *Server) Handler() http.Handler {
-	return withRecover(withoutWriteDeadlineOnPost(s.handler))
+	return withRecover(withoutWriteDeadlineOnPost(s.withProjectIDs(s.handler)))
 }
 
 // withoutWriteDeadlineOnPost lifts the server's WriteTimeout for POSTs: some
@@ -1179,7 +1179,9 @@ func (s *Server) spaHandler() http.Handler {
 			http.FileServer(http.FS(dist)).ServeHTTP(w, r)
 			return
 		}
-		if strings.Contains(name, ".") {
+		// A dot in the last segment means a missing file. Earlier segments
+		// may be repository or branch names, which often have dots.
+		if strings.Contains(path.Base(name), ".") {
 			http.NotFound(w, r)
 			return
 		}
@@ -1203,7 +1205,7 @@ func (s *Server) health(r *web.Request) *web.Response {
 // is idempotent per repo spelling and per branch.
 func (s *Server) registerProjectRow(ctx context.Context, repoPath string, projectState string) (store.Project, error) {
 	branch := gitdiff.Branch(ctx, repoPath)
-	id, _, err := s.store.db.UpsertProject(repoPath, branch, projectState)
+	id, err := upsertProject(ctx, s.store.db, repoPath, branch, projectState)
 	if err != nil {
 		return store.Project{}, err
 	}

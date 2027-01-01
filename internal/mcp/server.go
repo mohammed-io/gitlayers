@@ -57,6 +57,10 @@ type MCPServer struct {
 	hbMu     sync.Mutex
 	hbActive map[string]bool
 
+	// Cadence of a blocked wait_for_review; fields so tests can shorten it.
+	pollEvery     time.Duration
+	progressEvery time.Duration
+
 	mcpsrv *mcpserver.MCPServer
 }
 
@@ -81,6 +85,9 @@ func newMCPServer(addr, dbPath string) *MCPServer {
 		addr:     addr,
 		dbPath:   dbPath,
 		hbActive: map[string]bool{},
+
+		pollEvery:     waitPollInterval,
+		progressEvery: waitProgressInterval,
 	}
 	s := mcpserver.NewMCPServer(
 		"gitlayers",
@@ -89,7 +96,7 @@ func newMCPServer(addr, dbPath string) *MCPServer {
 		mcpserver.WithRecovery(),
 	)
 	s.AddTool(mcp.NewTool("request_code_review",
-		mcp.WithDescription("Start a human code review session. Opens a browser UI for the reviewer and returns a session ID with the last event sequence (lastEventSeq). Choose the agent harness with harness (and optionally model); if you omit harness, the repo's .gitlayers/config.toml and the global config decide. When neither configures a harness, the tool returns a normal result with status=needs_input, a question, and the available options — relay the question to the user, then call request_code_review again with their chosen harness. Every start echoes what will run: status=started with harness, model, and per-pass passes. An unknown harness is rejected with the supported list (agy, codex, opencode, claude). IMPORTANT: After starting, periodically call get_pending_events with the sessionId and lastEventSeq to check for new events. The reviewer may ask for explanations (explanation_requested) or submit their review (review_submitted). You can call get_pending_events between responding to the user — it never blocks."),
+		mcp.WithDescription("Start a human code review session. Opens a browser UI for the reviewer and returns a session ID with the last event sequence (lastEventSeq). Choose the agent harness with harness (and optionally model); if you omit harness, the repo's .gitlayers/config.toml and the global config decide. When neither configures a harness, the tool returns a normal result with status=needs_input, a question, and the available options — relay the question to the user, then call request_code_review again with their chosen harness. Every start echoes what will run: status=started with harness, model, and per-pass passes. An unknown harness is rejected with the supported list (agy, codex, opencode, claude). IMPORTANT: After starting, call wait_for_review with the sessionId and lastEventSeq. It returns when the reviewer asks for an explanation (explanation_requested), sends comments (feedback_sent) or submits the review (review_submitted). Use get_pending_events only to check without waiting."),
 		mcp.WithString("repoPath", mcp.Required(), mcp.Description("Absolute path to the git repository to review")),
 		mcp.WithString("mode", mcp.Description("Diff mode: working tree vs HEAD, staged changes, or two refs"), mcp.Enum("working", "staged", "refs")),
 		mcp.WithString("baseRef", mcp.Description("Base ref for refs mode")),
@@ -102,6 +109,7 @@ func newMCPServer(addr, dbPath string) *MCPServer {
 		mcp.WithString("sessionId", mcp.Required(), mcp.Description("Session ID from request_code_review")),
 		mcp.WithInteger("afterSeq", mcp.Required(), mcp.Description("Last event sequence number processed. Use lastEventSeq from request_code_review initially, then update from returned events.")),
 	), m.handleGetPendingEvents)
+	s.AddTool(m.waitTool())
 	s.AddTool(mcp.NewTool("get_review_result",
 		mcp.WithDescription("Get the latest submitted review result with all comments. Call after get_pending_events returns a review_submitted event. Returns the most recent review for the session. Multiple reviews can be submitted per session. Each comment includes an `id` field — after applying a comment's change, call `resolve_feedback` with that id to mark it resolved. The result also carries staleness: stale=true with staleReason \"diff_changed\" (the diff changed since this review) or \"superseded\" (a newer review exists for this project). When stale, relay the `warning` field to the user and confirm before editing code against this review."),
 		mcp.WithString("sessionId", mcp.Required(), mcp.Description("Session ID from request_code_review")),
@@ -543,7 +551,7 @@ func (m *MCPServer) doRequestCodeReview(ctx context.Context, repoPath, mode, bas
 
 	// Hash route keeps the URL shareable and project-explicit; the session
 	// ID travels in the tool result for the agent.
-	url := fmt.Sprintf("http://%s/project/%s/overview", m.httpAddr(), project.ID)
+	url := fmt.Sprintf("http://%s%s/overview", m.httpAddr(), server.ProjectPath(project.ID))
 	openBrowser(url)
 	// status=started always echoes the harness decision — the layers pass
 	// on top, every pass in passes[] — so the calling agent can state what
@@ -575,18 +583,11 @@ func (m *MCPServer) doGetPendingEvents(ctx context.Context, sessionID string, af
 		return nil, err
 	}
 
-	lastSeq := afterSeq
-	for _, e := range events {
-		if e.Seq > lastSeq {
-			lastSeq = e.Seq
-		}
-	}
-
 	return map[string]any{
 		"sessionId": sessionID,
 		"events":    events,
 		"count":     len(events),
-		"lastSeq":   lastSeq,
+		"lastSeq":   lastSeq(afterSeq, events),
 	}, nil
 }
 

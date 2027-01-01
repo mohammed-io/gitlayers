@@ -67,6 +67,9 @@ var shareCommonReads = []string{"GET /api/health", "GET /api/harnesses", "GET /a
 type shareScope struct{}
 
 type shareGate struct {
+	// canonical resolves project IDs before the allow-list reads them.
+	canonical func(*http.Request) *http.Request
+
 	secret   []byte
 	listener net.Listener
 	server   *http.Server
@@ -77,7 +80,7 @@ type shareGate struct {
 
 // newShareGate listens on a fresh loopback port and forwards what passes to
 // next, addressed as localHost so the server's own Host guard accepts it.
-func newShareGate(next http.Handler, localHost string) (*shareGate, error) {
+func newShareGate(next http.Handler, localHost string, canonical func(*http.Request) *http.Request) (*shareGate, error) {
 	secret := make([]byte, 32)
 	if _, err := rand.Read(secret); err != nil {
 		return nil, err
@@ -86,7 +89,7 @@ func newShareGate(next http.Handler, localHost string) (*shareGate, error) {
 	if err != nil {
 		return nil, err
 	}
-	g := &shareGate{secret: secret, listener: listener, every: http.NewServeMux(), one: http.NewServeMux()}
+	g := &shareGate{canonical: canonical, secret: secret, listener: listener, every: http.NewServeMux(), one: http.NewServeMux()}
 
 	forward := func(w http.ResponseWriter, r *http.Request) {
 		out := r.Clone(r.Context())
@@ -188,6 +191,7 @@ func (g *shareGate) pairURL(public, scope string) string {
 func (g *shareGate) close() { _ = g.server.Close() }
 
 func (g *shareGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	r = g.canonical(r)
 	public := g.public.Load()
 	if public == nil || r.Host != public.Host {
 		http.Error(w, "Not found", http.StatusNotFound)

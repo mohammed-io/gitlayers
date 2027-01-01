@@ -69,7 +69,7 @@ gitlayers /path/to/repo --open                        # your uncommitted changes
 gitlayers /path/to/repo --open --base main...HEAD     # a branch
 ```
 
-The page is at `http://127.0.0.1:55492`. Running the command again for another repository adds it to the same server.
+The page is at `http://127.0.0.1:55492`. Running the command again for another repository adds it to the same server. Each project has a readable link, such as `/gh/owner/repo`, `/gh/owner/repo/pulls/42` for a pull request, or `/local/folder` with no remote.
 
 No account needed. It works with or without a pull request.
 
@@ -153,6 +153,7 @@ Then ask your agent to request a code review.
 | Tool | What it does |
 |------|-------------|
 | `request_code_review` | Clarifies harness/model when unconfigured (`needs_input`) — harnesses: `agy`, `codex`, `opencode`, `claude` — then creates session, opens browser, echoes what runs + returns `sessionId` + `lastEventSeq` |
+| `wait_for_review` | Waits until you ask a question, send comments or submit, then returns those events. The agent does not have to poll. |
 | `get_pending_events` | Returns new events since `seq`, without waiting. This includes questions about a hunk (`explanation_requested`). |
 | `get_review_result` | Returns the latest review sent, with open comments. Also says if it is out of date (`stale` and `staleReason`, plus a `warning` to pass on). |
 | `get_review_progress` | Read only. Returns hunk priorities, decisions, questions and progress. Optional exact `filePath` filter. Progress totals still cover the whole review. |

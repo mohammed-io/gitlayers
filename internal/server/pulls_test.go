@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -669,6 +670,11 @@ func TestOpenPullIntegrationWithExistingViewsAndHunks(t *testing.T) {
 	}](t, decisionRec, http.StatusOK)
 	if decided.Progress.Decided != 1 || decided.Progress.Approved != 1 {
 		t.Fatalf("progress after approval = %+v", decided.Progress)
+	}
+
+	// A pull request's ID is the path it has in the browser.
+	if !regexp.MustCompile(`^gh/[^/]+/[^/]+/pulls/[0-9]+$`).MatchString(opened.Project.ID) {
+		t.Fatalf("pull project id = %q, want gh/owner/repo/pulls/N", opened.Project.ID)
 	}
 
 	// Stored manifest endpoint reads local state only (no provider calls).

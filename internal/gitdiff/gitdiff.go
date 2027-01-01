@@ -176,6 +176,25 @@ func Branch(ctx context.Context, repoPath string) string {
 	return strings.TrimSpace(branch)
 }
 
+// OriginURL returns the clone URL of the origin remote, or "".
+func OriginURL(ctx context.Context, repoPath string) string {
+	out, err := runGit(ctx, repoPath, "config", "--get", "remote.origin.url")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+// DefaultBranch returns the branch origin's HEAD points at, or "" when the
+// clone does not record it.
+func DefaultBranch(ctx context.Context, repoPath string) string {
+	out, err := runGit(ctx, repoPath, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimPrefix(strings.TrimSpace(out), "origin/")
+}
+
 // HeadCommit returns the repository's current HEAD sha, or "" when git
 // cannot answer (unborn HEAD, missing repo). QALAMIO-50 records it per run
 // so an amended or rebased HEAD invalidates results even when the diff
